@@ -406,7 +406,8 @@ mod tests {
             }
             (0..240).for_each(|_| g.step_world(&Input::default()));
             let l = hill.local(flat(g.player.pos));
-            assert_eq!(g.player.state, State::Ground, "seed {seed}: bei {l}, {} über Grund, {:?}, Neigung {}, Auflage {:?}", g.player.pos.y - g.world.height(g.player.pos.x, g.player.pos.z), g.player.vel, g.world.slope(g.player.pos.x, g.player.pos.z, 0.6), g.things.support(g.player.pos));
+            // Im Auslauf kann eine Felswand kommen, dann klettert die Figur
+            assert!(matches!(g.player.state, State::Ground | State::Climb), "seed {seed}: bei {l}, {} über Grund, {:?}, Neigung {}, Auflage {:?}", g.player.pos.y - g.world.height(g.player.pos.x, g.player.pos.z), g.player.vel, g.world.slope(g.player.pos.x, g.player.pos.z, 0.6), g.things.support(g.player.pos));
             assert!(g.sports.points >= points + 20 && g.sports.runs == 1, "seed {seed}: Abfahrt zählt nicht");
         }
     }

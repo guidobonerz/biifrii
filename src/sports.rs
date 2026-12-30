@@ -65,6 +65,8 @@ pub enum Act {
     Drink { t: f32 },
     /// Hackt sich durchs Gestrüpp.
     Hack { t: f32 },
+    /// Spannt den Bogen und zielt.
+    Aim { t: f32 },
     /// Greift in ein Versteck.
     Take { at: Vec3, t: f32 },
     /// Schneidet Schilf und schnitzt eine Flöte daraus.
@@ -184,6 +186,7 @@ const NO_GAME: u32 = 5;
 const NO_GEAR: u32 = 5;
 const NO_KNIFE: u32 = 4;
 const NO_MACHETE: u32 = 6;
+const NO_BOW: u32 = 8;
 const TAKE: (f32, f32) = (1.3, 0.62);
 /// Salz, sobald die Ziege hinterherläuft
 const NO_SALT: u32 = 4;
@@ -283,6 +286,12 @@ pub struct Sports {
     pub knife: bool,
     pub machete: bool,
     no_machete: u32,
+    pub bow: bool,
+    no_bow: u32,
+    /// Fadenkreuz beim Zielen, Zeit seit dem letzten Schuss
+    pub sight: Option<Vec3>,
+    bow_t: f32,
+    pub bulls: u32,
     /// Geleerte Verstecke unter Kisten
     pub caches: u32,
     pub flute: bool,
@@ -713,6 +722,7 @@ impl Sports {
     pub fn extra(&mut self, luck: u32, at: Vec3) -> bool {
         self.no_knife += !self.knife as u32;
         self.no_machete += !self.machete as u32;
+        self.no_bow += !self.bow as u32;
         self.no_salt += (self.haunted && self.salt == 0) as u32;
         let text = if !self.knife && ((luck >> 19).is_multiple_of(5) || self.no_knife >= NO_KNIFE) {
             self.knife = true;
@@ -720,6 +730,9 @@ impl Sports {
         } else if !self.machete && ((luck >> 12).is_multiple_of(6) || self.no_machete >= NO_MACHETE) {
             self.machete = true;
             "MACHETE GEFUNDEN!"
+        } else if !self.bow && ((luck >> 10).is_multiple_of(7) || self.no_bow >= NO_BOW) {
+            self.bow = true;
+            "PFEIL UND BOGEN GEFUNDEN!"
         } else if self.salt < 3 && ((luck >> 6).is_multiple_of(9) || self.no_salt >= NO_SALT) {
             self.salt += 1;
             self.no_salt = 0;
@@ -1089,6 +1102,13 @@ impl Sports {
                 self.noises.push(Noise::Rustle);
             }
         }
+        for (off, far) in std::mem::take(&mut things.scores) {
+            let (_, n) = *crate::archery::RINGS.iter().find(|(r, _)| off < *r).unwrap_or(&crate::archery::RINGS[2]);
+            self.points += n;
+            self.bulls += (n == 15) as u32;
+            self.noises.push(if n == 15 { Noise::Found } else { Noise::Splat });
+            self.message = Some((format!("{} AUS {} M! +{n}", if n == 15 { "INS SCHWARZE" } else { "TREFFER" }, far.round() as i32), 2.4));
+        }
         if let Some((drop, top)) = p.done.take() {
             self.runs += 1;
             self.points += 20;
@@ -1292,6 +1312,12 @@ impl Sports {
                         self.act = Act::Take { at: things.caches.remove(i).pos, t: 0.0 };
                     }
                     Some(Offer::Feed) => self.act = Act::Feed { t: 0.0 },
+                    Some(Offer::Use(Tool::Bow)) => {
+                        if let Some(q) = crate::archery::target(p, things) {
+                            p.face = flat(q.pos - p.pos).normalize_or(p.face);
+                        }
+                        self.act = Act::Aim { t: 0.0 };
+                    }
                     Some(Offer::Use(Tool::Flute)) => {
                         self.act = Act::Flute { t: 0.0 };
                         self.noises.push(Noise::Flute);
@@ -1471,6 +1497,21 @@ impl Sports {
                 }
                 if next >= SWING {
                     self.act = if input.act && near { Act::Hack { t: 0.0 } } else { Act::None };
+                }
+            }
+            Act::Aim { t } => {
+                let at = crate::archery::sight(p, things, t);
+                if p.state != State::Ground {
+                    self.act = Act::None;
+                } else if !input.act && t > crate::archery::DRAW {
+                    let from = p.pos + vec3(p.face.x * 0.55, 1.18, p.face.y * 0.55);
+                    things.loose(from, at);
+                    self.noises.push(Noise::Pop);
+                    self.bow_t = 0.4;
+                    self.act = Act::None;
+                } else {
+                    self.act = Act::Aim { t: t + dt };
+                    turn(p, input.dir, dt);
                 }
             }
             Act::Take { at, t } => {
@@ -1800,12 +1841,16 @@ impl Sports {
             }
             _ => {}
         }
+        self.bow_t = (self.bow_t - dt).max(0.0);
+        self.sight = if let Act::Aim { t } = self.act { Some(crate::archery::sight(p, things, t)) } else { None };
         p.lie = match self.act {
             Act::Angel { t } => crate::world::smooth(0.05, ANGEL.0, t) * (1.0 - crate::world::smooth(ANGEL.1, ANGEL.2 - 0.05, t)),
             _ => 0.0,
         };
         p.gesture = match self.act {
             Act::Hack { t } => Gesture::Hack(t / SWING),
+            Act::Aim { t } => Gesture::Bow((t / crate::archery::DRAW).min(1.0)),
+            _ if self.bow_t > 0.0 => Gesture::Bow(-self.bow_t),
             Act::Take { t, .. } => Gesture::Work(t / TAKE.0),
             Act::Carve { t, .. } => Gesture::Carve(t / CARVE),
             Act::Flute { t } => Gesture::Flute(t / TUNE),
@@ -1841,7 +1886,7 @@ impl Sports {
             _ if self.swing_throw > 0.0 => Gesture::Throw(1.0 - self.swing_throw / 0.9),
             _ => Gesture::None,
         };
-        let busy = matches!(self.act, Act::Chop { .. } | Act::Pick { .. } | Act::Dig { .. } | Act::Smash { .. } | Act::Saw { .. } | Act::Spray { .. } | Act::Search { .. } | Act::Fling { .. } | Act::Light { .. } | Act::Coin { .. } | Act::Drink { .. } | Act::Camp { .. } | Act::Angel { .. } | Act::Carve { .. } | Act::Flute { .. } | Act::Feed { .. } | Act::Hack { .. } | Act::Take { .. });
+        let busy = matches!(self.act, Act::Chop { .. } | Act::Pick { .. } | Act::Dig { .. } | Act::Smash { .. } | Act::Saw { .. } | Act::Spray { .. } | Act::Search { .. } | Act::Fling { .. } | Act::Light { .. } | Act::Coin { .. } | Act::Drink { .. } | Act::Camp { .. } | Act::Angel { .. } | Act::Carve { .. } | Act::Flute { .. } | Act::Feed { .. } | Act::Hack { .. } | Act::Take { .. } | Act::Aim { .. });
         if busy || self.charging().is_some() || self.swing_putt > 0.1 || self.swing_throw > 0.1 {
             input.dir = Vec2::ZERO;
             input.jump = false;

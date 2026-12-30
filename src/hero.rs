@@ -312,6 +312,22 @@ fn driving(k: f32) -> Pose {
     p
 }
 
+/// Bogen nach vorn gestreckt, die andere Hand zieht die Sehne zum Kinn.
+fn drawing(t: f32) -> Pose {
+    let mut p = Pose::STAND;
+    let k = ease(0.0, 1.0, t);
+    p.pelvis.y = 0.25;
+    p.chest = vec3(0.0, 0.20, 0.0);
+    p.head.y = -0.35;
+    p.foot = [vec3(0.14, 0.0, -0.12), vec3(-0.13, 0.0, 0.14)];
+    p.hand[1] = vec3(-0.08, 0.10, 0.38);
+    p.hand[0] = vec3(0.04, 0.10, 0.34).lerp(vec3(0.12, 0.12, 0.06), k);
+    if t < 0.0 {
+        p.hand[0] = vec3(0.24, 0.14, -0.02);
+    }
+    p
+}
+
 /// Schilf abschneiden, dann vor der Brust schnitzen.
 fn carving(t: f32) -> Pose {
     let mut p = Pose::STAND;
@@ -751,6 +767,7 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
         Gesture::Work(t) => return picking(t),
         Gesture::Angel(k) => return angel(k),
         Gesture::Carve(t) => return carving(t),
+        Gesture::Bow(t) => return drawing(t),
         Gesture::Hack(t) => return chopping(t),
         Gesture::Flute(t) => return fluting(t),
         Gesture::Feed(t) => return feeding(t),
@@ -1002,6 +1019,8 @@ impl Hero {
             Gesture::Fling(t) if t < 0.52 => hold(Item::Duck, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Light(_) => hold(Item::Match, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Drink(t) if t < 0.92 => hold(Item::Drink, n.shaft, n.edge),
+            // Der Bogen zeigt genau in Blickrichtung
+            Gesture::Bow(t) => hold(if t > 0.6 { Item::BowDrawn } else { Item::Bow }, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Hack(_) => hold(Item::Machete, n.shaft, n.edge),
             Gesture::Carve(_) => hold(Item::Knife, n.shaft, n.edge),
             Gesture::Flute(_) => hold(Item::Flute, n.shaft, n.edge),
@@ -1087,7 +1106,7 @@ mod tests {
                 ("gehen", stride(t, 0.0)), ("rennen", stride(t, 1.0)), ("hochziehen", mantling(t)), ("hacken", chopping(t)),
                 ("graben", digging(t)), ("pflücken", picking(t)), ("werfen", throwing(t)), ("golf", golf(-2.5 + 5.0 * t, 1.0)), ("putten", golf(t - 0.5, 0.0)),
                 ("hämmern", hammering(t)), ("schlagen", batting(t)), ("sägen", sawing(t)), ("sprühen", spraying(t)), ("wühlen", rummaging(t)), ("schießen", shooting(t, stride(t, 1.0))),
-                ("stein", stone(t, stride(t, 1.0))), ("fahren", driving(t * 2.0 - 1.0)), ("springen", diving(t > 0.5)), ("trinken", drinking(t)), ("engel", angel(t)), ("schnitzen", carving(t)), ("flöten", fluting(t)), ("füttern", feeding(t)),
+                ("stein", stone(t, stride(t, 1.0))), ("fahren", driving(t * 2.0 - 1.0)), ("springen", diving(t > 0.5)), ("trinken", drinking(t)), ("engel", angel(t)), ("schnitzen", carving(t)), ("flöten", fluting(t)), ("füttern", feeding(t)), ("bogen", drawing(t)),
             ] {
                 poses.push((format!("{n} {t:.2}"), q));
             }

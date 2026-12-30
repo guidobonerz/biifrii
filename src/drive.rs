@@ -636,11 +636,11 @@ mod tests {
                     g.things.caches.remove(0);
                     continue;
                 }
-                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.ski, g.sports.sled);
+                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled);
                 press(&mut g);
                 hold(&mut g, Input::default(), 240, |_| false);
                 let s = &g.sports;
-                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.ski, s.sled), "seed {seed}: Loch war leer");
+                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled), "seed {seed}: Loch war leer");
                 found += 1;
             }
         }

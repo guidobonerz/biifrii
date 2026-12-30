@@ -7,7 +7,7 @@ import re, subprocess, sys, wave
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/trailer")
@@ -37,12 +37,12 @@ CUT = [
     ("drink:30:250", 0, 4, "WAS IST EIGENTLICH IN DIESER DOSE?", 0, [(8, "Fizz", .7)]),
     ("fly:0:560", 40, 8, "ACH SO.", 30, [(0, "Whistle", .5)]),
     ("chute:120:560", 20, 4, "UND WIEDER RUNTER.", 0, [(2, "Rustle", .9)]),
-    ("cave:0:220", 12, 3, "HINTER DEN KISTEN IST NICHTS.", 0, []),
+    ("cave:0:220", 1, 4, "HINTER DEN KISTEN IST NICHTS.", 0, []),
     ("console:0:220", 18, 3, "ÜBERHAUPT NICHTS.", 0, [(60, "Coin", .9)]),
-    ("playmine:900:1340", 100, 3, "NA GUT. EIN SPIEL IM SPIEL.", 0, [(24, "Pop", .7), (60, "Coin", .5)]),
+    ("playmine:900:1340", 100, 4, "NA GUT. EIN SPIEL IM SPIEL.", 0, [(24, "Pop", .7), (60, "Coin", .5)]),
     ("playworks:60:280", 55, 2, "ODER ZWEI.", 0, [(12, "Coin", .5)]),
     ("firework:380:1000", 0, 9, "KEIN ZIEL. KEINE EILE. NUR DU.", 20, [(0, "Whistle", .7), (48, "Bang", 1), (100, "Bang", .9), (118, "Bang", .7), (152, "Bang", .9), (204, "Bang", 1)]),
-    ("fly:0:560", 60, 14, None, 0, [(0, "Bang", .9)]),
+    ("fly:0:560", 20, 14, None, 0, [(0, "Bang", .9)]),
 ]
 
 
@@ -72,31 +72,21 @@ def text(im, y, s, t, color, x=None):
         im[py:py + s, px:px + s] = color
 
 
-# Kleinbuchstaben für die Adresse, die Spielschrift kennt nur große; acht Zeilen, die letzten zwei unter der Linie
-LINK = "https://github.com/guidobonerz/biifrii"
-SMALL = {
-    "h": "#..,#..,##.,#.#,#.#,#.#", "t": ".#.,.#.,###,.#.,.#.,.##", "p": "...,...,##.,#.#,#.#,##.,#..,#..", "s": "...,...,.##,##.,.##,##.",
-    ":": ".,.,.,#,.,#", "/": "..#,..#,.#.,.#.,#..,#..", "g": "...,...,.##,#.#,#.#,.##,..#,##.", "i": "#,.,#,#,#,#", "u": "...,...,#.#,#.#,#.#,.##",
-    "b": "#..,#..,##.,#.#,#.#,##.", ".": ".,.,.,.,.,#", "c": "...,...,.##,#..,#..,.##", "o": "...,...,.#.,#.#,#.#,.#.", "m": ".....,.....,##.#.,#.#.#,#.#.#,#.#.#",
-    "d": "..#,..#,.##,#.#,#.#,.##", "n": "...,...,##.,#.#,#.#,#.#", "e": "...,...,.#.,###,#..,.##", "r": "...,...,#.#,##.,#..,#..",
-    "z": "...,...,###,.##,##.,###", "f": ".##,.#.,###,.#.,.#.,.#.",
-}
-
-
-def link_wide():
-    return sum(len(SMALL[c].split(",")[0]) + 1 for c in LINK) - 1
-
-
-def link(im, y, s):
-    x, spots = (W - link_wide() * s) // 2, []
-    for c in LINK:
-        rows = SMALL[c].split(",")
-        spots += [(x + i * s, y + j * s) for j, r in enumerate(rows) for i, q in enumerate(r) if q == "#"]
-        x += (len(rows[0]) + 1) * s
-    for px, py in spots:
-        im[py - 2:py + s + 3, px - 2:px + s + 2] = DARK
-    for px, py in spots:
-        im[py:py + s, px:px + s] = GOLD
+def link():
+    """Adresse in gewöhnlicher serifenloser Schrift, weiß mit schwarzem Rand: Bild und Deckung in voller Auflösung."""
+    for name in ("arial.ttf", "DejaVuSans.ttf", "Helvetica.ttc"):
+        try:
+            font = ImageFont.truetype(name, 58)
+            break
+        except OSError:
+            continue
+    else:
+        raise SystemExit("Keine serifenlose Schrift gefunden")
+    im = Image.new("RGBA", (1920, 1080))
+    ImageDraw.Draw(im).text((960, 980), "https://github.com/guidobonerz/biifrii", font=font, anchor="mm", fill="white", stroke_width=5, stroke_fill="black")
+    # Unter dem Rand ist Schwarz, sonst schimmern die Kanten
+    im = np.array(im).astype(np.float32)
+    return im[..., :3], im[..., 3:] / 255
 
 
 def logo(im, y, s):
@@ -107,6 +97,9 @@ def logo(im, y, s):
     top, low = np.array([255, 226, 96]), np.array([220, 56, 62])
     for x, yy, j in spots:
         im[yy:yy + s, x:x + s] = top + (low - top) * j / 8
+
+
+LINK = link()
 
 
 def path(take):
@@ -139,12 +132,13 @@ def render(jobs, to):
         "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-threads", "3", "-pix_fmt", "yuv420p",
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", str(to)], stdin=subprocess.PIPE)
     for c, a, b in jobs:
+        last = c == CUT[-1]
         film = np.memmap(path(c[0]), np.uint8, "r").reshape(-1, H, W, 4)
         for k in range(b - a):
             # Das Schlussbild fliegt in halbem Tempo, damit die Adresse lange genug steht
-            im = grab(film, c[1] + (k // 2 if c[3] is None else k))
+            im = grab(film, c[1] + (k // 2 if last else k))
             left = b - a - k
-            if c[3] is None:
+            if last:
                 # Schlussbild
                 im = (im * 0.55).astype(np.uint8)
                 logo(im, 62 + max(0, 8 - k) * 3, 9)
@@ -152,8 +146,6 @@ def render(jobs, to):
                     text(im, 172, 4, "DAS ALLES IST MÖGLICH.", GOLD)
                 if k >= 4 * BEAT:
                     text(im, 206, 2, "EINE ENDLOSE WELT. MIT ENTEN.", CREAM)
-                if k >= 5 * BEAT:
-                    link(im, 228, 3 if link_wide() * 3 <= W - 24 else 2)
                 if left < 50:
                     im = (im * (left / 50)).astype(np.uint8)
             elif k >= c[4]:
@@ -162,7 +154,11 @@ def render(jobs, to):
                 text(im, 222 + max(0, 4 - age) * 4, s, t, GOLD if age < 6 else CREAM)
             if a and k < 3:
                 im = (im + (255 - im.astype(int)) * (0.55 - 0.18 * k)).astype(np.uint8)
-            enc.stdin.write(big(im, 1 + 0.07 * max(0, 1 - k / 9) ** 2 * (a > 0)).tobytes())
+            full = big(im, 1 + 0.07 * max(0, 1 - k / 9) ** 2 * (a > 0))
+            if last and k >= 5 * BEAT:
+                ink, cover = LINK
+                full = (full * (1 - cover) + ink * min(1, left / 50) * cover).astype(np.uint8)
+            enc.stdin.write(full.tobytes())
     enc.stdin.close()
     assert enc.wait() == 0
 

@@ -200,6 +200,11 @@ pub struct Things {
     pub lift: Option<crate::mountain::Lift>,
     pub goat: Option<crate::goat::Goat>,
     pub thicket: Option<Thicket>,
+    pub targets: Vec<crate::archery::Target>,
+    pub shafts: Vec<crate::archery::Shaft>,
+    /// Frische Treffer auf Scheiben und Einschläge anderswo
+    pub scores: Vec<crate::archery::Score>,
+    pub thuds: Vec<Vec3>,
     pub caches: Vec<Cache>,
     /// Hier wurde gerade ein Versteck frei.
     pub bared: Option<Vec3>,
@@ -652,6 +657,11 @@ impl Things {
             Spawn::Wreck(p, yaw, normal, seed) => {
                 self.wrecks.push(Wreck::new(p, yaw, normal, seed));
                 self.refresh();
+            }
+            Spawn::Target(n) => {
+                if let Some((i, q)) = self.walls.iter().enumerate().next_back() {
+                    self.targets.push(crate::archery::Target::on(q.pos, n, q.high, i));
+                }
             }
             Spawn::Gun(p) => self.guns.push(p),
             Spawn::Bridge(a, b) => self.bridges.push(Bridge::new(a, b)),

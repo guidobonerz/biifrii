@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod arcade;
+mod archery;
 mod drive;
 mod fireworks;
 mod game;
@@ -187,6 +188,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Cache(_)) => "INS LOCH GREIFEN",
             Some(Offer::Carve(..)) => "FLÖTE SCHNITZEN",
             Some(Offer::Feed) => "DER ZIEGE SALZ GEBEN",
+            Some(Offer::Use(inventory::Tool::Bow)) => "BOGEN SPANNEN",
             Some(Offer::Use(inventory::Tool::Flute)) => "FLÖTE SPIELEN",
             Some(Offer::Flop) => "IN DIE BLUMEN WERFEN",
             Some(Offer::Lift) if g.sports.queue => "GLEICH KOMMT EIN SESSEL",
@@ -231,6 +233,18 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
     if let Some((m, t)) = &g.sports.message {
         let up = ((2.2 - t) * 60.0).min(14.0) as i32;
         c.text_center(c.h / 3 - up, 4, m, [255, 226, 96]);
+    }
+    if let Some(at) = g.sports.sight {
+        // Fadenkreuz des Bogens
+        let (q, seen) = render::project(g, at, c.w as f32, c.h as f32);
+        if seen {
+            let (x, y) = (q.x as i32, q.y as i32);
+            for (dx, dy, w, h) in [(-7, 0, 4, 1), (4, 0, 4, 1), (0, -7, 1, 4), (0, 4, 1, 4), (0, 0, 1, 1)] {
+                c.rect(x + dx - 1, y + dy - 1, w + 2, h + 2, [24, 26, 44]);
+                c.rect(x + dx, y + dy, w, h, [255, 226, 96]);
+            }
+        }
+        c.text_center(c.h - 30, 1, "LOSLASSEN, WENN DAS KREUZ AUF DER MITTE STEHT", WHITE);
     }
     if let Some(k) = g.sports.charging() {
         // Druckanzeige; die gelbe Marke zeigt den idealen Druck

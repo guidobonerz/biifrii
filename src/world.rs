@@ -206,6 +206,8 @@ pub struct World {
 pub enum Spawn {
     Ball(Vec3, Kind),
     Crate(Vec3),
+    /// Zielscheibe an der zuletzt genannten Mauer: Richtung von der Mauer weg.
+    Target(Vec2),
     Duck(Vec3),
     /// Mauerstück: Fuß, Drehung, halbe Länge, Höhe, brüchig, Zufall
     Wall(Vec3, f32, f32, f32, bool, u32),
@@ -680,6 +682,11 @@ impl World {
                 for (k, (at, yaw, half, high, weak)) in crate::relics::ruin(r.seed).into_iter().enumerate() {
                     let q = turn(at);
                     out.push(Spawn::Wall(vec3(q.x, r.h, q.y), r.yaw + yaw, half, high, weak, r.seed ^ (k as u32 * 977)));
+                    if high > 1.4 && half > 0.9 && hash(k as i32, 31, r.seed).is_multiple_of(5) {
+                        // Nach außen, da ist Platz zum Schießen
+                        let n = vec2((r.yaw + yaw).sin(), (r.yaw + yaw).cos());
+                        out.push(Spawn::Target(if n.dot(q - r.center) < 0.0 { -n } else { n }));
+                    }
                 }
                 let q = turn(vec2(-1.6, 0.4));
                 out.push(Spawn::Gun(vec3(q.x, r.h, q.y)));

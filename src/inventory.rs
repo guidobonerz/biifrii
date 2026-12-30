@@ -39,12 +39,13 @@ pub enum Tool {
     Sled,
     Knife,
     Machete,
+    Bow,
     Flute,
     Salt,
 }
 
-pub const TOOLS: [Tool; 29] = [
-    Tool::Hands, Tool::Stones, Tool::Spade, Tool::Axe, Tool::Golf, Tool::Hammer, Tool::Bat, Tool::Harpoon, Tool::Rod, Tool::Camp, Tool::Saw, Tool::Can, Tool::Gun, Tool::Duck, Tool::Fish, Tool::Wood, Tool::Grate, Tool::Stick, Tool::Coin, Tool::Drink, Tool::Remote, Tool::Rockets, Tool::Matches, Tool::Ski, Tool::Sled, Tool::Knife, Tool::Machete, Tool::Flute, Tool::Salt,
+pub const TOOLS: [Tool; 30] = [
+    Tool::Hands, Tool::Stones, Tool::Spade, Tool::Axe, Tool::Golf, Tool::Hammer, Tool::Bat, Tool::Harpoon, Tool::Rod, Tool::Camp, Tool::Saw, Tool::Can, Tool::Gun, Tool::Duck, Tool::Fish, Tool::Wood, Tool::Grate, Tool::Stick, Tool::Coin, Tool::Drink, Tool::Remote, Tool::Rockets, Tool::Matches, Tool::Ski, Tool::Sled, Tool::Knife, Tool::Machete, Tool::Bow, Tool::Flute, Tool::Salt,
 ];
 const COLS: i32 = 8;
 
@@ -78,6 +79,7 @@ impl Tool {
             Tool::Sled => "SCHLITTEN",
             Tool::Knife => "MESSER",
             Tool::Machete => "MACHETE",
+            Tool::Bow => "BOGEN",
             Tool::Flute => "SCHILFFLÖTE",
             Tool::Salt => "SALZ",
         }
@@ -112,6 +114,7 @@ impl Tool {
             Tool::Sled => "DRAUFSETZEN UND INS TAL RODELN.",
             Tool::Knife => "SCHNITZT AUS SCHILF EINE FLÖTE.",
             Tool::Machete => "SCHLÄGT EINEN WEG DURCHS DICKICHT.",
+            Tool::Bow => "FÜR DIE ZIELSCHEIBEN AN DEN RUINEN.",
             Tool::Flute => "SPIEL SIE, WENN DU MUTIG BIST.",
             Tool::Salt => "DAMIT GIBT DIE ZIEGE RUHE.",
         }
@@ -146,6 +149,7 @@ impl Tool {
             Tool::Sled => Item::Sled,
             Tool::Knife => Item::Knife,
             Tool::Machete => Item::Machete,
+            Tool::Bow => Item::Bow,
             Tool::Flute => Item::Flute,
             Tool::Salt => Item::Salt,
         }
@@ -178,7 +182,7 @@ impl Tool {
 
     /// Geht immer, auch ohne Ziel vor der Figur.
     pub fn anywhere(self) -> bool {
-        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute)
+        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow)
     }
 }
 
@@ -210,6 +214,7 @@ impl Sports {
             Tool::Sled => self.sled,
             Tool::Knife => self.knife,
             Tool::Machete => self.machete,
+            Tool::Bow => self.bow,
             Tool::Flute => self.flute,
             _ => self.amount(t) != Some(0),
         }

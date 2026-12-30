@@ -265,6 +265,11 @@ impl Game {
         self.things.update_ducks(&self.world, self.player.pos, DT);
         self.things.update_stones(&self.world, DT);
         self.things.update_pellets(&self.world, DT);
+        self.things.update_shafts(&self.world, DT);
+        for at in std::mem::take(&mut self.things.thuds) {
+            self.burst(4, at, 0.9, 1.0, Bits::Wood);
+            self.sports.noises.push(Noise::Splat);
+        }
         self.things.update_debris(&self.world, DT);
         for (at, hit) in std::mem::take(&mut self.things.hits) {
             match hit {

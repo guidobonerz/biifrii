@@ -93,6 +93,8 @@ pub enum Gesture {
     Carve(f32),
     /// Hackt mit der Machete.
     Hack(f32),
+    /// Spannt den Bogen (0..1), negativ: gerade geschossen.
+    Bow(f32),
     /// Spielt Flöte.
     Flute(f32),
     /// Hält Salz hin.

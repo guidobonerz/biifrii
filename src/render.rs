@@ -747,6 +747,11 @@ impl Renderer {
         for h in &self.held {
             put(&self.items[h.item as usize], h.at, 1.0, 124.0);
         }
+        let discs = g.things.targets.iter().map(|q| (Item::Target, q.frame()));
+        for (item, mut f) in discs.chain(g.things.shafts.iter().map(|q| (Item::Shaft, q.frame()))) {
+            f.w_axis -= eye.extend(0.0);
+            put(&self.items[item as usize], f, 1.0, 100.0);
+        }
         for (item, mut f) in g.things.goat.iter().flat_map(|q| q.parts()) {
             f.w_axis -= eye.extend(0.0);
             put(&self.items[item as usize], f, 1.0, 100.0);

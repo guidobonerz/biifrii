@@ -57,8 +57,9 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 - Irgendwo blüht eine dichte Gänseblümchenwiese. Aktion wirft die Figur hinein, zurück bleibt ein Engel-Abdruck (10 Punkte).
 - Der Höhleneingang ist zugewachsen. Den Weg macht nur die Machete frei, die man erst finden muss.
 - Unter manchen Kisten liegt ein Loch mit einem Fund. Kiste wegschieben, dann Aktion.
+- Pfeil und Bogen sind versteckt, Zielscheiben hängen an manchen Mauern der Ruinen. Aktion halten und im richtigen Moment loslassen (5, 10 oder 15 Punkte).
 - Mit dem Messer schnitzt man am Ufer aus Schilf eine Flöte. Wer sie spielt, wird von einer Ziege verfolgt, bis sie Salz bekommt (15 Punkte).
-- Goldmünzen, Sprühdose, Grillrost, Spielmodule, Messer, Machete, Salz, Ski und Schlitten stecken mal im Boden, mal im Gebüsch.
+- Goldmünzen, Sprühdose, Grillrost, Spielmodule, Messer, Machete, Pfeil und Bogen, Salz, Ski und Schlitten stecken mal im Boden, mal im Gebüsch.
 - In der Garage steht der Beachbuggy. Er lässt sich überall abstellen, nur ins Wasser fährt er nicht. Brüchige Mauern rammt er um, Bälle und Kisten schiebt er weg.
 - Auf einem See liegt ein Motorboot, an einem anderen steht ein Sprungturm mit zwei Brettern. Leitern: einfach dagegenlaufen. Punkte nach Höhe, 5 je Salto.
 - Am Sprungturm und im Wasser trägt die Figur Badesachen. Blaue Schilder zeigen den Weg zu Garage, Boot und Turm.
@@ -81,6 +82,7 @@ Vorher `version` in `Cargo.toml` anpassen, einmal bauen (aktualisiert `Cargo.loc
 - `relics.rs` Mauern, Wracks, Brücken · `paint.rs` Farbkleckse und Graffiti auf Oberflächen
 - `drive.rs` Beachbuggy, Motorboot, Garage, Sprungturm
 - `arcade.rs` Spielekonsole mit ihren beiden Spielen
+- `archery.rs` Bogenschießen
 - `goat.rs` Ziege
 - `mountain.rs` Skiberg, Sessellift, Gänseblümchenwiese
 - `fishing.rs` Fische und Feuerstellen
@@ -89,5 +91,6 @@ Vorher `version` in `Cargo.toml` anpassen, einmal bauen (aktualisiert `Cargo.loc
 - `hero.rs` Spielfigur: 3D-Körper mit Skelett, alle Bewegungen werden berechnet
 - `models.rs` 3D-Körper für Pflanzen, Felsen, Werkzeuge, Jukebox · `render.rs`, `textures.rs` Grafik · `input.rs`, `music.rs`
 - `tools/build_hero.py` baut `assets/hero.bin` und `assets/hero_tex.png` aus dem Higgsfield-Modell `assets/raw/hero3d.glb`, dazu die Badesachen (`swim.bin`, `swim_tex.png`).
+- `tools/trailer.py` schneidet den Trailer nach `trailer/`, die Szenen nimmt `tools/film.sh` auf.
 - `tools/shots.sh` rendert Prüfbilder nach `target/shots3d/`; mit `PIXEL_BENCH=1` misst das Spiel seine Bildzeiten.
 - `archiv-2d/` enthält die erste, zweidimensionale Fassung, `archiv-sprites/` die früheren gezeichneten Figurenbilder.

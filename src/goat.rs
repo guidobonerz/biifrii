@@ -38,12 +38,28 @@ pub struct Goat {
     count: u32,
 }
 
+/// Kommt die Ziege über diesen Höhenunterschied, und ist es dort trocken?
+fn steps(h: f32, from: f32) -> bool {
+    h > WATER - 0.25 && (-2.0..1.1).contains(&(h - from))
+}
+
+/// Freier Weg von `a` nach `b`, in Schritten geprüft.
+fn path(w: &World, a: Vec2, b: Vec2) -> bool {
+    let n = (a.distance(b) / 0.7).ceil() as i32;
+    let mut was = w.height(a.x, a.y);
+    (1..=n).all(|k| {
+        let q = a.lerp(b, k as f32 / n as f32);
+        let h = w.height(q.x, q.y);
+        steps(h, std::mem::replace(&mut was, h))
+    })
+}
+
 /// Trockene, erreichbare Stelle im Abstand `r`, am liebsten hinter der Figur.
 fn spot(w: &World, p: Vec3, face: Vec2, r: f32) -> Option<Vec3> {
     [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, 3.1].into_iter().find_map(|a| {
         let q = flat(p) + Vec2::from_angle(a).rotate(-face) * r;
         let h = w.height(q.x, q.y);
-        (h > WATER + 0.1 && (h - p.y).abs() < 6.0 && w.slope(q.x, q.y, 0.6).length() < 0.9).then(|| vec3(q.x, h, q.y))
+        (h > WATER + 0.1 && (h - p.y).abs() < 6.0 && w.slope(q.x, q.y, 0.6).length() < 0.9 && path(w, q, flat(p))).then(|| vec3(q.x, h, q.y))
     })
 }
 
@@ -92,7 +108,7 @@ impl Goat {
         let ok = |a: &f32| {
             let q = flat(self.pos) + Vec2::from_angle(*a).rotate(dir) * 0.7;
             let h = w.height(q.x, q.y);
-            h > WATER - 0.25 && (-2.0..1.1).contains(&(h - self.pos.y))
+            steps(h, self.pos.y)
         };
         let way = if want > 0.1 { [0.0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6].into_iter().find(ok) } else { Some(0.0) };
         let was = self.pos;
@@ -133,7 +149,7 @@ impl Goat {
         // Abgehängt? Dann steht sie plötzlich wieder hinter einem.
         let stuck = far > NEAR + 1.5 && gone < 0.4 * dt;
         self.lost = if self.follows() && (stuck || far > 32.0) { self.lost + dt } else { (self.lost - dt).max(0.0) };
-        if self.lost > 3.0 && far > 11.0 && calm && let Some(q) = spot(w, p, face, 15.0).or_else(|| spot(w, p, face, 7.0)) {
+        if self.lost > 3.0 && far > 5.0 && calm && let Some(q) = [15.0, 7.0, 3.0].into_iter().find_map(|r| spot(w, p, face, r)) {
             (self.pos, self.lost, self.rise, self.bleat) = (q, 0.0, 0.0, 0.4);
         }
         self.bleat -= dt;
@@ -290,7 +306,7 @@ mod tests {
             let mut s = crate::sports::Sports::default();
             s.haunted = true;
             let n = (1..99).find(|n| { s.extra(hash(*n, k, 5), Vec3::ZERO); s.knife && s.salt > 0 }).unwrap();
-            assert!(n < 14 && !s.ski && !s.sled, "Welt {k}: {n} Stellen");
+            assert!(n < 24 && !s.ski && !s.sled, "Welt {k}: {n} Stellen");
         }
     }
 }

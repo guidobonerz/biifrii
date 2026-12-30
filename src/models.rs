@@ -333,6 +333,10 @@ pub enum Item {
     Bobble,
     Knife,
     Machete,
+    Bow,
+    BowDrawn,
+    Shaft,
+    Target,
     Flute,
     Salt,
     Goat,
@@ -340,7 +344,7 @@ pub enum Item {
     GoatLeg,
 }
 
-pub const ITEMS: [Item; 52] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::Wing, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg];
+pub const ITEMS: [Item; 56] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::Wing, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg];
 
 const EARTH: Vec3 = vec3(0.42, 0.28, 0.18);
 const WOOD: Vec3 = vec3(0.52, 0.32, 0.17);
@@ -707,6 +711,32 @@ pub fn item(i: Item) -> Model {
             m.cuboid(vec3(0.0, 0.066, 0.0), vec3(0.020, 0.008, 0.026), DARK);
             m.block(vec3(0.0, 0.150, 0.0), Vec3::X * 0.005, vec3(0.0, 0.080, 0.0), vec3(0.0, 0.0, 0.020), STEEL * 1.2);
             m.block(vec3(0.0, 0.245, -0.008), Vec3::X * 0.004, vec3(0.0, 0.020, -0.004), vec3(0.0, 0.0, 0.011), STEEL * 1.2);
+        }
+        Item::Bow | Item::BowDrawn => {
+            // Griff im Ursprung, geschossen wird nach +Z
+            let drawn = matches!(i, Item::BowDrawn);
+            let (tip, belly) = if drawn { (vec3(0.0, 0.52, -0.20), 0.05) } else { (vec3(0.0, 0.58, -0.12), 0.07) };
+            m.rod(vec3(0.0, -0.09, 0.0), vec3(0.0, 0.09, 0.0), 0.027, 0.027, 7, vec3(0.34, 0.20, 0.14), 0.1);
+            for s in [-1.0, 1.0] {
+                let flip = vec3(1.0, s, 1.0);
+                let mid = vec3(0.0, 0.32, belly - 0.04);
+                m.rod(vec3(0.0, 0.08, 0.0) * flip, mid * flip, 0.024, 0.021, 7, vec3(0.70, 0.42, 0.20), 0.2);
+                m.rod(mid * flip, tip * flip, 0.021, 0.010, 7, vec3(0.70, 0.42, 0.20), 0.2);
+                let hand = if drawn { vec3(0.0, 0.0, -0.42) } else { vec3(0.0, 0.0, tip.z) };
+                m_rod(&mut m, tip * flip, hand, 0.006, vec3(0.95, 0.94, 0.88));
+            }
+            if drawn {
+                shaft(&mut m, 0.32);
+            }
+        }
+        Item::Shaft => shaft(&mut m, 0.0),
+        Item::Target => {
+            // Strohscheibe mit Ringen, Rückseite im Ursprung, Vorderseite nach +Z
+            let r = crate::archery::RADIUS;
+            m.rod(vec3(0.0, 0.0, -0.05), vec3(0.0, 0.0, 0.05), r + 0.05, r + 0.05, 22, vec3(0.80, 0.64, 0.34), 0.5);
+            for (k, (q, c)) in [(r, vec3(0.95, 0.94, 0.90)), (0.42, vec3(0.20, 0.46, 0.80)), (0.31, vec3(0.86, 0.22, 0.20)), (0.13, vec3(0.98, 0.80, 0.22))].into_iter().enumerate() {
+                m.disc(vec3(0.0, 0.0, 0.056 + 0.006 * k as f32), Vec3::Z, q, 22, c, 0.0);
+            }
         }
         Item::Machete => {
             m.block(vec3(0.0, -0.06, 0.0), Vec3::X * 0.020, Vec3::Y * 0.125, Vec3::Z * 0.026, vec3(0.34, 0.22, 0.16));
@@ -1258,6 +1288,16 @@ impl Model {
             self.i.extend([mid, mid + 1 + k, mid + 1 + (k + 1) % 12]);
         }
         self.disc(head + n * 0.012, n, r * 0.40, 6, vec3(0.94, 0.70, 0.16), 0.0);
+    }
+}
+
+/// Pfeil mit der Spitze bei `z`, Befiederung hinten.
+fn shaft(m: &mut Model, z: f32) {
+    m.rod(vec3(0.0, 0.0, z - 0.74), vec3(0.0, 0.0, z - 0.06), 0.011, 0.011, 5, vec3(0.78, 0.62, 0.38), 0.1);
+    m.gem(vec3(0.0, 0.0, z - 0.05), Vec3::X * 0.026, Vec3::Y * 0.012, Vec3::Z * 0.055, STEEL * 1.2);
+    for a in [0.0f32, 2.1, 4.2] {
+        let d = vec3(a.sin(), a.cos(), 0.0);
+        m.block(vec3(0.0, 0.0, z - 0.66) + d * 0.030, d * 0.026, d.cross(Vec3::Z) * 0.004, Vec3::Z * 0.065, if a == 0.0 { vec3(0.95, 0.92, 0.86) } else { vec3(0.88, 0.24, 0.22) });
     }
 }
 

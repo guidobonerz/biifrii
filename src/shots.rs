@@ -86,6 +86,8 @@ pub fn run(r: &mut Renderer, dir: &str) {
     }).unwrap();
     let bush = full.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == PropKind::Bush && full.world.tree_near(p.pos, vec2(0.0, -1.0)).is_none()).min_by(|a, b| a.pos.length().total_cmp(&b.pos.length())).unwrap().pos;
     let bush = facing(bush, 0.0, 1.1);
+    let bow = near(full.things.targets.iter().map(|q| (q.pos, crate::drive::yaw_of(q.n))).collect());
+    let bow = facing(bow.0, bow.1, 7.0);
     let shoot = Pad { shoot: true, ..Default::default() };
     // Name, Ort, Eingabe, Sprung bei Schritt, Bilder bei Schritten
     type Scene<'a> = (&'a str, (Vec2, Vec2), Pad, i32, &'a [i32]);
@@ -154,6 +156,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("cave", off(&q.cave, 0.8, -8.0, q.cave.dir), rest, -44, &[30]),
         ("hack", off(&q.cave, 0.0, -0.95, q.cave.dir), rest, -59, &[40, 160]),
         ("cache", off(&q.garage, 5.0, -9.0, q.garage.dir), rest, -60, &[30, 80]),
+        ("bow", bow, rest, -61, &[40, 230, 330]),
         ("console", off(&q.cave, 0.35, 3.7, q.cave.dir), rest, -45, &[30]),
         ("hill", off(&hill, 2.0, -14.0, hill.dir), rest, -50, &[30]),
         ("lift", off(&hill, 16.0, 3.5, hill.dir), rest, -51, &[30, 700, 1800]),
@@ -304,6 +307,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
                 let q = g.player.pos + vec3(d.x, 0.0, d.y);
                 g.things.caches = vec![crate::things::Cache { pos: q, open: false }];
             }
+            -61 => (g.sports.bow, g.sports.tool) = (true, crate::inventory::Tool::Bow),
             -57 => (g.sports.flute, g.sports.tool) = (true, crate::inventory::Tool::Flute),
             -58 => {
                 g.things.goat = crate::goat::Goat::called(&g.world, g.player.pos, g.player.face);
@@ -404,6 +408,12 @@ pub fn run(r: &mut Renderer, dir: &str) {
                 }
                 -59 => p.act = i < 150 && i % 7 < 4,
                 -60 => p.act = i == 40,
+                -61 => {
+                    p.act = (20..250).contains(&i);
+                    if i < 300 {
+                        g.cam.yaw = d.x.atan2(-d.y) + 1.9;
+                    }
+                }
                 -56 => {
                     p.act = i == 5;
                     p.mv = vec2(if (520..640).contains(&i) { 1.0 } else { 0.0 }, 0.0);

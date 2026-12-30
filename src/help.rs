@@ -154,7 +154,7 @@ const PAGES: &[(&str, &[Row])] = &[
         Line("IRGENDWO BLÜHT EINE DICHTE WIESE. WIRF DICH MIT"),
         Line("AKTION HINEIN, DANN BLEIBT EIN ENGEL ZURÜCK."),
     ]),
-    ("FLÖTE UND ZIEGE", &[
+    ("FLÖTE, ZIEGE, BOGEN", &[
         Head("MESSER"),
         Line("STECKT IM BODEN ODER IM GEBÜSCH. DAMIT SCHNITZT DU"),
         Line("AM UFER AUS SCHILF EINE FLÖTE."),
@@ -165,6 +165,9 @@ const PAGES: &[(&str, &[Row])] = &[
         Head("SALZ"),
         Line("FINDEST DU EBENSO. GIB ES DER ZIEGE MIT AKTION,"),
         Line("DANN LÄSST SIE DICH IN RUHE."),
+        Head("PFEIL UND BOGEN"),
+        Line("SIND VERSTECKT. ZIELSCHEIBEN HÄNGEN AN RUINEN. AKTION"),
+        Line("HALTEN, LOSLASSEN, WENN DAS KREUZ IN DER MITTE IST."),
     ]),
     ("NACHT UND FEUERWERK", &[
         Head("TAG UND NACHT"),
