@@ -1,0 +1,54 @@
+# Baut ein Release für Windows, aber nur wenn ein neues Versions-Tag gepusht wird:
+#   git tag v0.1.0 && git push origin v0.1.0
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # C-Laufzeit einbinden, damit die EXE ohne weitere Installation läuft
+      RUSTFLAGS: -C target-feature=+crt-static
+      TAG: ${{ github.ref_name }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag mit Version in Cargo.toml vergleichen
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          if ($env:TAG -ne "v$version") {
+            Write-Output "::error::Tag $env:TAG passt nicht zur Version $version in Cargo.toml"
+            exit 1
+          }
+
+      - name: Rust aktualisieren
+        run: |
+          rustup update stable --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Tests
+        run: cargo test --release --locked
+
+      - name: Bauen
+        run: cargo build --release --locked
+
+      - name: Verpacken
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path target/release/biifrii.exe, README.md -DestinationPath "dist/biifrii-$env:TAG-windows-x64.zip"
+
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:TAG (Get-Item dist/*.zip).FullName --verify-tag --title "biifrii $env:TAG" --generate-notes

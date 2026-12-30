@@ -52,6 +52,13 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 - In Büschen steckt manchmal eine Säge. Damit lassen sich die Holzbrücken über den Schluchten zersägen (10 Punkte).
 - Quietscheenten liegen überall verstreut und werden im Vorbeilaufen eingesammelt. Am oder im See setzt Aktion sie aufs Wasser (5 Punkte je Ente), dort treiben sie umher und lassen sich wieder mitnehmen.
 - In genau einer Felswand steckt eine Garage. Die Fernbedienung bekommt, wer eine Quietscheente gegen eine Mauer oder Felswand wirft (Aktion vor der Wand). Bis 16 m Entfernung öffnet Aktion damit das Tor.
+- Irgendwo verdecken Kisten eine geheime Höhle (25 Punkte beim ersten Betreten). Drinnen steht auf einem Tisch eine alte Spielekonsole mit zwei eigenen Spielen: Stollenflitzer (Lorenfahrt: springen und ducken) und Funkelwerk (klettern und Zahnräder sammeln). Die beiden Spielmodule stecken im Boden oder im Gebüsch; mit dem ersten zeigt ein Schild „???“ den Weg. Das erste Durchspielen gibt je 50 Punkte.
+- In gut der Hälfte der Welten steht weit draußen ein Schneeberg, ein Sessellift führt hinauf (Aktion an der Station). Ski und Schlitten muss man erst finden. Die Abfahrt gibt 20 Punkte, ein Salto über die Schanze 5. Im Schnee trägt die Figur Winterkleidung.
+- Irgendwo blüht eine dichte Gänseblümchenwiese. Aktion wirft die Figur hinein, zurück bleibt ein Engel-Abdruck (10 Punkte).
+- Der Höhleneingang ist zugewachsen. Den Weg macht nur die Machete frei, die man erst finden muss.
+- Unter manchen Kisten liegt ein Loch mit einem Fund. Kiste wegschieben, dann Aktion.
+- Mit dem Messer schnitzt man am Ufer aus Schilf eine Flöte. Wer sie spielt, wird von einer Ziege verfolgt, bis sie Salz bekommt (15 Punkte).
+- Goldmünzen, Sprühdose, Grillrost, Spielmodule, Messer, Machete, Salz, Ski und Schlitten stecken mal im Boden, mal im Gebüsch.
 - In der Garage steht der Beachbuggy. Er lässt sich überall abstellen, nur ins Wasser fährt er nicht. Brüchige Mauern rammt er um, Bälle und Kisten schiebt er weg.
 - Auf einem See liegt ein Motorboot, an einem anderen steht ein Sprungturm mit zwei Brettern. Leitern: einfach dagegenlaufen. Punkte nach Höhe, 5 je Salto.
 - Am Sprungturm und im Wasser trägt die Figur Badesachen. Blaue Schilder zeigen den Weg zu Garage, Boot und Turm.
@@ -59,12 +66,23 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 - Bäume fallen nach vier Axthieben (Aktion halten).
 - Abstürzen geht nicht: In Schluchten hält sich die Figur an der Wand fest und klettert heraus.
 
+## Release
+
+GitHub Actions baut nur dann ein Release (Windows, ZIP mit EXE), wenn ein neues Versions-Tag gepusht wird.
+Vorher `version` in `Cargo.toml` anpassen, einmal bauen (aktualisiert `Cargo.lock`) und beides committen; Tag und Version müssen zusammenpassen.
+
+    git tag v0.1.0
+    git push origin v0.1.0
+
 ## Aufbau
 
 - `world.rs` Gelände, Pflanzen, Sportplätze · `player.rs` Bewegung · `things.rs` Bälle, Kisten, Steine, Löcher, fallende Bäume
 - `sports.rs` Ballspiele, Axt, Spaten, Punkte · `game.rs` Spielzustand, Kamera, Tests
 - `relics.rs` Mauern, Wracks, Brücken · `paint.rs` Farbkleckse und Graffiti auf Oberflächen
 - `drive.rs` Beachbuggy, Motorboot, Garage, Sprungturm
+- `arcade.rs` Spielekonsole mit ihren beiden Spielen
+- `goat.rs` Ziege
+- `mountain.rs` Skiberg, Sessellift, Gänseblümchenwiese
 - `fishing.rs` Fische und Feuerstellen
 - `inventory.rs` Gegenstände, Auswahl und ihre Bilder
 - `help.rs` Hilfeseiten im Spiel · `setup.rs` Einstellungen, gespeichert in `%APPDATA%\biifrii\setup.txt` · `fireworks.rs` Feuerwerk

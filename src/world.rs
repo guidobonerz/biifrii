@@ -1,0 +1,911 @@
+//! Endlose 3D-Landschaft als Höhenfeld (y zeigt nach oben, 1 Einheit = 1 Meter).
+//! Alles folgt deterministisch aus Startwert und Koordinate, daher in jede Richtung endlos.
+
+use macroquad::math::{Vec2, Vec3, vec2, vec3};
+use crate::mountain;
+use crate::things::Kind;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+pub const CHUNK: i32 = 32;
+const N: usize = CHUNK as usize + 1;
+/// Wasserspiegel aller Seen.
+pub const WATER: f32 = 0.0;
+/// Ab dieser Steigung wird geklettert statt gelaufen.
+pub const STEEP: f32 = 1.25;
+
+/// Jukebox am Start
+pub const JUKEBOX: Vec2 = vec2(5.4, -1.8);
+
+pub fn hash(x: i32, z: i32, s: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77) ^ s.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    h ^ (h >> 15)
+}
+
+pub fn unit(h: u32) -> f32 {
+    (h & 0xFF_FFFF) as f32 / 0x100_0000 as f32
+}
+
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Gradientenrauschen, ungefähr im Bereich -1..1.
+fn noise(x: f64, z: f64, s: u32) -> f32 {
+    let (ix, iz) = (x.floor(), z.floor());
+    let (fx, fz) = ((x - ix) as f32, (z - iz) as f32);
+    let (ix, iz) = (ix as i32, iz as i32);
+    let g = |dx: i32, dz: i32| {
+        let a = unit(hash(ix.wrapping_add(dx), iz.wrapping_add(dz), s)) * std::f32::consts::TAU;
+        a.cos() * (fx - dx as f32) + a.sin() * (fz - dz as f32)
+    };
+    let f = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v) = (f(fx), f(fz));
+    let a = g(0, 0) + (g(1, 0) - g(0, 0)) * u;
+    let b = g(0, 1) + (g(1, 1) - g(0, 1)) * u;
+    (a + (b - a) * v) * 1.5
+}
+
+/// Höhe des Geländes und Höhe, die es ohne Schlucht hätte.
+#[derive(Clone, Copy)]
+pub struct Point {
+    pub h: f32,
+    pub rim: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PropKind {
+    Tree,
+    Autumn,
+    Pine,
+    Bush,
+    Flower,
+    Grass,
+    Rock,
+    Reed,
+    Stump,
+    /// Gepflückt, wird nicht gezeichnet.
+    Gone,
+}
+
+#[derive(Clone, Copy)]
+pub struct Prop {
+    pub pos: Vec3,
+    pub kind: PropKind,
+    pub seed: u32,
+}
+
+impl Prop {
+    /// Radius des Hindernisses (Baumstämme), 0 = durchlässig.
+    pub fn solid(&self) -> f32 {
+        match self.kind {
+            PropKind::Tree | PropKind::Autumn => 0.28,
+            PropKind::Pine => 0.22,
+            _ => 0.0,
+        }
+    }
+}
+
+pub struct Chunk {
+    pts: Vec<Point>,
+    pub props: Vec<Prop>,
+    /// Zählt Änderungen an den Gewächsen, damit die Darstellung nachzieht.
+    pub rev: u32,
+}
+
+/// Sportplatz: ebene Fläche mit Tor, Golfloch oder Basketballkorb.
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub kind: Kind,
+    pub center: Vec2,
+    /// Richtung vom Spielfeld zum Ziel.
+    pub dir: Vec2,
+    pub h: f32,
+}
+
+pub const SITE_R: f32 = 11.0;
+pub type PropId = (i32, i32, usize);
+/// So viele Hiebe braucht ein Baum.
+pub const CHOPS: u32 = 4;
+
+impl Site {
+    /// Mitte von Torlinie, Loch oder Ring.
+    pub fn target(&self) -> Vec2 {
+        self.center + self.dir * match self.kind { Kind::Soccer => 6.0, Kind::Golf => 4.0, Kind::Basket => 4.0 }
+    }
+    /// Hier liegt der Ball bereit.
+    pub fn spot(&self) -> Vec2 {
+        self.center - self.dir * match self.kind { Kind::Soccer => 3.0, Kind::Golf => 3.0, Kind::Basket => 1.0 }
+    }
+    pub fn pole(&self) -> Vec2 {
+        self.target() + self.dir * 0.95
+    }
+    /// Feste Pfosten: Lage und Radius.
+    fn solids(&self) -> Vec<(Vec2, f32)> {
+        let u = vec2(-self.dir.y, self.dir.x) * crate::sports::GOAL_HALF;
+        match self.kind {
+            Kind::Soccer => vec![(self.target() + u, 0.08), (self.target() - u, 0.08)],
+            Kind::Golf => vec![],
+            Kind::Basket => vec![(self.pole(), 0.12)],
+        }
+    }
+}
+
+/// Ruine oder Autowrack.
+#[derive(Clone, Copy)]
+pub struct Relic {
+    pub center: Vec2,
+    pub h: f32,
+    pub yaw: f32,
+    pub ruin: bool,
+    pub seed: u32,
+}
+
+/// Ebene Fläche um eine Ruine.
+const RUIN_R: f32 = 6.2;
+
+impl Relic {
+    /// Hier wächst nichts Großes und liegt nichts herum.
+    fn room(&self) -> f32 {
+        if self.ruin { 6.4 } else { 2.9 }
+    }
+}
+
+/// Besonderer Ort, den es genau einmal gibt.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub pos: Vec3,
+    /// Garage: in den Fels. Boot: Bug. Sprungturm: aufs Wasser hinaus.
+    pub dir: Vec2,
+    /// Garage: Oberkante der Felswand
+    pub top: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Places {
+    pub garage: Spot,
+    /// Versteckte Höhle, ebenfalls in einer Felswand
+    pub cave: Spot,
+    pub boat: Spot,
+    pub tower: Spot,
+    /// Fuß der Skipiste, Richtung bergauf; nicht jede Welt hat einen Schneeberg
+    pub hill: Option<Spot>,
+    /// Mitte der Gänseblümchenwiese
+    pub meadow: Spot,
+}
+
+impl Spot {
+    /// Lage eines Punkts: seitlich, in Blickrichtung.
+    pub fn local(&self, p: Vec2) -> Vec2 {
+        let d = p - vec2(self.pos.x, self.pos.z);
+        vec2(d.dot(vec2(self.dir.y, -self.dir.x)), d.dot(self.dir))
+    }
+}
+
+pub struct World {
+    seed: u32,
+    /// Fehlt nur, während die Orte gesucht werden.
+    places: Option<Places>,
+    relics: RefCell<HashMap<(i32, i32), Option<Relic>>>,
+    start_relics: Vec<Relic>,
+    searched: HashSet<PropId>,
+    sites: RefCell<HashMap<(i32, i32), Option<Site>>>,
+    start_sites: Vec<Site>,
+    pub chunks: HashMap<(i32, i32), Chunk>,
+    /// Axthiebe je Baum (Chunk, Nummer); ab `CHOPS` steht nur noch ein Stumpf.
+    chops: HashMap<PropId, u32>,
+    picked: HashSet<PropId>,
+    /// Chunks, deren Bälle und Kisten schon ausgelegt wurden.
+    spawned: HashSet<(i32, i32)>,
+    pub spawns: Vec<Spawn>,
+}
+
+pub enum Spawn {
+    Ball(Vec3, Kind),
+    Crate(Vec3),
+    Duck(Vec3),
+    /// Mauerstück: Fuß, Drehung, halbe Länge, Höhe, brüchig, Zufall
+    Wall(Vec3, f32, f32, f32, bool, u32),
+    /// Autowrack: Ort, Drehung, Bodennormale, Zufall
+    Wreck(Vec3, f32, Vec3, u32),
+    Gun(Vec3),
+    Bridge(Vec3, Vec3),
+}
+
+pub fn chunk_of(x: f32, z: f32) -> (i32, i32) {
+    ((x / CHUNK as f32).floor() as i32, (z / CHUNK as f32).floor() as i32)
+}
+
+impl World {
+    pub fn new(seed: u32) -> Self {
+        let mut w = World {
+            seed,
+            places: None,
+            relics: RefCell::default(),
+            start_relics: Vec::new(),
+            searched: HashSet::new(),
+            sites: RefCell::default(),
+            start_sites: Vec::new(),
+            chunks: HashMap::new(),
+            chops: HashMap::new(),
+            picked: HashSet::new(),
+            spawned: HashSet::new(),
+            spawns: Vec::new(),
+        };
+        // Von jeder Sportart liegt ein Platz offen vor dem Startpunkt, alle auf einer Höhe.
+        let h = w.natural(0, 0).rim.max(2.5);
+        for (kind, x, z, a) in [(Kind::Soccer, -13.0, -13.0, -1.85), (Kind::Basket, 13.0, -13.0, -1.29), (Kind::Golf, 0.0, -31.0, -1.57)] {
+            w.start_sites.push(Site { kind, center: vec2(x, z), dir: Vec2::from_angle(a), h });
+        }
+        // Ein Autowrack und eine Ruine in Sichtweite
+        w.start_relics.push(Relic { center: vec2(6.4, -20.0), h, yaw: 0.7, ruin: false, seed: 3 });
+        let r = w.natural(21, -34).h.max(2.5);
+        w.start_relics.push(Relic { center: vec2(21.0, -34.0), h: r, yaw: -0.55, ruin: true, seed: seed ^ 5 });
+        w.places = Some(w.find_places());
+        // Ein Golfball gleich am Start, zum weiten Abschlagen
+        let y = w.height(2.5, -1.5);
+        w.spawns.push(Spawn::Ball(vec3(2.5, y, -1.5), Kind::Golf));
+        // und die erste Quietscheente
+        let y = w.height(-3.5, -3.0);
+        w.spawns.push(Spawn::Duck(vec3(-3.5, y, -3.0)));
+        w
+    }
+
+    pub fn places(&self) -> &Places {
+        self.places.as_ref().expect("Orte stehen nach World::new fest")
+    }
+
+    /// Weit genug weg von Garage, Höhle, Boot und Sprungturm?
+    fn apart(&self, p: Vec2, r: f32) -> bool {
+        self.places.is_none_or(|q| [q.garage, q.cave, q.boat, q.tower, q.meadow].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > r) && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 20.0))
+    }
+
+    /// Geht in wachsenden Ringen um den Start, bis `ok` etwas liefert.
+    fn ring<T>(&self, from: f32, step: f32, mut ok: impl FnMut(Vec2) -> Option<T>) -> T {
+        let mut r = from;
+        loop {
+            let n = (r * std::f32::consts::TAU / step) as i32;
+            let turn = unit(self.seed ^ r as u32) * std::f32::consts::TAU;
+            for k in 0..n {
+                let p = Vec2::from_angle(turn + k as f32 / n as f32 * std::f32::consts::TAU) * r;
+                let near = self.start_sites.iter().any(|s| s.center.distance(p) < 26.0) || self.start_relics.iter().any(|s| s.center.distance(p) < 20.0);
+                if !near && let Some(t) = ok(p) {
+                    return t;
+                }
+            }
+            r += step;
+        }
+    }
+
+    fn find_places(&self) -> Places {
+        let at = |q: Vec2| { let q = q.round(); self.natural(q.x as i32, q.y as i32) };
+        let ground = |q: Vec2| vec3(q.x, at(q).h, q.y);
+        // Ein See: zusammenhängende Wasserfläche in 4-m-Feldern
+        let lake = |p: Vec2| {
+            let first = (p / 4.0).round().as_ivec2();
+            let mut seen = HashSet::from([first]);
+            let mut todo = vec![first];
+            while let Some(c) = todo.pop().filter(|_| seen.len() < 1600) {
+                for d in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let q = c + macroquad::math::IVec2::from(d);
+                    if !seen.contains(&q) && self.natural(q.x * 4, q.y * 4).h < -0.3 {
+                        seen.insert(q);
+                        todo.push(q);
+                    }
+                }
+            }
+            seen
+        };
+        // Ufer mit Richtung aufs offene Wasser
+        let shore = |p: Vec2, reach: &[(f32, f32)]| {
+            let h = at(p).h;
+            if !(0.3..0.95).contains(&h) {
+                return None;
+            }
+            (0..12).map(|k| Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_6)).find(|d| reach.iter().all(|(l, deep)| [-0.22, 0.0, 0.22].iter().all(|a| at(p + Vec2::from_angle(*a).rotate(*d) * *l).h < *deep)))
+        };
+        let mut known: Vec<HashSet<macroquad::math::IVec2>> = Vec::new();
+        let (boat, water) = self.ring(34.0, 3.0, |p| {
+            let d = shore(p, &[(6.0, -0.9), (11.0, -1.8), (17.0, -1.5)])?;
+            let cell = ((p + d * 11.0) / 4.0).round().as_ivec2();
+            if known.iter().any(|k| k.contains(&cell)) {
+                return None;
+            }
+            let l = lake(p + d * 11.0);
+            if l.len() < 110 {
+                known.push(l);
+                return None;
+            }
+            let q = p + d * 5.8;
+            // Der ganze Rumpf braucht Wasser unter dem Kiel
+            let afloat = [-2.5, 0.0, 2.5].iter().all(|x| [-1.5, 0.0, 1.5].iter().all(|z| at(q + vec2(-d.y, d.x) * *x + d * *z).h < -0.6));
+            if !afloat {
+                return None;
+            }
+            Some((Spot { pos: vec3(q.x, WATER, q.y), dir: vec2(-d.y, d.x), top: 0.0 }, l))
+        });
+        let mut small: Vec<HashSet<macroquad::math::IVec2>> = Vec::new();
+        let tower = self.ring(34.0, 3.0, |p| {
+            let d = shore(p, &[(6.0, -0.5), (11.0, -1.2), (16.0, -0.8)])?;
+            let cell = ((p + d * 11.0) / 4.0).round().as_ivec2();
+            // Anderer See als der mit dem Boot
+            if water.contains(&cell) || small.iter().any(|k| k.contains(&cell)) {
+                return None;
+            }
+            let l = lake(p + d * 11.0);
+            if l.len() < 35 || l.intersection(&water).next().is_some() {
+                small.push(l);
+                return None;
+            }
+            Some(Spot { pos: ground(p), dir: d, top: 0.0 })
+        });
+        let cliff = |taken: &[(Vec3, f32)]| self.ring(58.0, 3.0, |p| {
+            // Kante eines Tafelbergs in der Nähe?
+            let (dist, g) = self.line(p.x as i32, p.y as i32, 62.0, 4, 0.16);
+            if dist.abs() > 2.5 || g < 0.004 {
+                return None;
+            }
+            let v = |x: f32, z: f32| self.n(x as i32, z as i32, 62.0, 4);
+            let d = vec2(v(p.x + 2.0, p.y) - v(p.x - 2.0, p.y), v(p.x, p.y + 2.0) - v(p.x, p.y - 2.0)).normalize_or_zero();
+            let door = p - d * (dist + 1.3);
+            let side = vec2(d.y, -d.x);
+            let q = |x: f32, z: f32| at(door + side * x + d * z);
+            let floor = q(0.0, -4.0).h;
+            let apron = [-10.0, -7.0, -4.0, -1.5].iter().all(|z| [-3.5, 0.0, 3.5].iter().all(|x| { let q = q(*x, *z); (q.h - floor).abs() < 0.9 && q.rim - q.h < 0.1 }));
+            if floor < 2.2 || !apron {
+                return None;
+            }
+            let back: Vec<Point> = [3.0, 5.5, 8.0].iter().flat_map(|z| [-4.5, 0.0, 4.5].map(|x| q(x, *z))).collect();
+            let rock = back.iter().all(|q| q.rim - q.h < 0.1 && (3.3..7.0).contains(&(q.h - floor)));
+            let far = taken.iter().all(|(b, r)| vec2(b.x, b.z).distance(door) > *r);
+            let top = back.iter().map(|q| q.h).fold(f32::MIN, f32::max) + 0.15;
+            (rock && far).then(|| Spot { pos: vec3(door.x, floor, door.y), dir: d, top })
+        });
+        let garage = cliff(&[(boat.pos, 26.0), (tower.pos, 26.0)]);
+        let cave = cliff(&[(boat.pos, 26.0), (tower.pos, 26.0), (garage.pos, 45.0)]);
+        // Skiberg: weit draußen, der Fuß der Piste zeigt zum Start
+        let away = |p: Vec2, s: &[(Vec3, f32)]| s.iter().all(|(q, r)| vec2(q.x, q.z).distance(p) > *r);
+        let old = [garage.pos, cave.pos, boat.pos, tower.pos];
+        let hill = mountain::exists(self.seed).then(|| self.ring(272.0, 9.0, |c| {
+            let d = c.normalize();
+            let foot = c - d * mountain::LONG;
+            let side = vec2(d.y, -d.x);
+            let dry = [-18.0, -12.0, -6.0, 0.0, 6.0].iter().all(|z| [-8.0, 0.0, 8.0, 18.0].iter().all(|x| { let q = at(foot + side * *x + d * *z); q.h > 2.0 && q.rim - q.h < 0.1 }));
+            (dry && away(c, &old.map(|p| (p, mountain::FOOT + 12.0)))).then(|| Spot { pos: ground(foot), dir: d, top: 0.0 })
+        }));
+        let top = hill.map(|s| s.place(0.0, mountain::LONG));
+        // Wiese: eine sanfte, trockene Stelle
+        let meadow = self.ring(42.0, 3.0, |p| {
+            let h = at(p).h;
+            let even = (0..24).all(|k| { let q = at(p + Vec2::from_angle(k as f32 * 0.785) * (4.0 + (k / 8) as f32 * 3.5)); (q.h - h).abs() < 1.3 && q.rim - q.h < 0.05 });
+            (h > 2.4 && even && away(p, &old.map(|p| (p, 27.0))) && top.is_none_or(|t| t.distance(p) > mountain::FOOT + 14.0)).then(|| Spot { pos: ground(p), dir: vec2(0.0, -1.0), top: 0.0 })
+        });
+        Places { garage, cave, boat, tower, hill, meadow }
+    }
+
+    /// Alle Sportplätze, deren Mitte höchstens `r` entfernt ist.
+    pub fn sites_near(&self, p: Vec2, r: f32) -> Vec<Site> {
+        const CELL: f32 = 48.0;
+        let mut out: Vec<Site> = self.start_sites.iter().filter(|s| s.center.distance(p) < r).copied().collect();
+        let cell = |v: f32| (v / CELL).floor() as i32;
+        for i in cell(p.x - r)..=cell(p.x + r) {
+            for j in cell(p.y - r)..=cell(p.y + r) {
+                let known = self.sites.borrow().get(&(i, j)).copied();
+                let site = known.unwrap_or_else(|| {
+                    let k = hash(i, j, self.seed ^ 21);
+                    let c = vec2((i as f32 + 0.3 + 0.4 * unit(k)) * CELL, (j as f32 + 0.3 + 0.4 * unit(k >> 6)) * CELL).round();
+                    let q = self.natural(c.x as i32, c.y as i32);
+                    let ok = k >> 28 < 12 && q.h > 2.2 && q.rim - q.h < 0.1 && c.length() > 34.0 && self.start_sites.iter().all(|s| s.center.distance(c) > 34.0) && self.apart(c, 34.0);
+                    let kind = [Kind::Soccer, Kind::Golf, Kind::Basket][(k >> 20) as usize % 3];
+                    let dir = Vec2::from_angle(unit(k >> 3) * std::f32::consts::TAU);
+                    let s = ok.then_some(Site { kind, center: c, dir, h: q.h });
+                    self.sites.borrow_mut().insert((i, j), s);
+                    s
+                });
+                out.extend(site.filter(|s| s.center.distance(p) < r));
+            }
+        }
+        out
+    }
+
+    /// Ruinen und Wracks, deren Mitte höchstens `r` entfernt ist.
+    pub fn relics_near(&self, p: Vec2, r: f32) -> Vec<Relic> {
+        const CELL: f32 = 52.0;
+        let mut out: Vec<Relic> = self.start_relics.iter().filter(|s| s.center.distance(p) < r).copied().collect();
+        let cell = |v: f32| (v / CELL).floor() as i32;
+        for i in cell(p.x - r)..=cell(p.x + r) {
+            for j in cell(p.y - r)..=cell(p.y + r) {
+                let known = self.relics.borrow().get(&(i, j)).copied();
+                let relic = known.unwrap_or_else(|| {
+                    let k = hash(i, j, self.seed ^ 31);
+                    let c = vec2((i as f32 + 0.3 + 0.4 * unit(k)) * CELL, (j as f32 + 0.3 + 0.4 * unit(k >> 6)) * CELL).round();
+                    let at = |x: i32, z: i32| self.natural(c.x as i32 + x, c.y as i32 + z);
+                    let q = at(0, 0);
+                    let ruin = k >> 9 & 1 == 0;
+                    let tilt = (at(2, 0).h - at(-2, 0).h).abs().max((at(0, 2).h - at(0, -2).h).abs());
+                    let ok = k >> 28 < 14 && q.h > 2.0 && q.rim - q.h < 0.1 && tilt < if ruin { 2.4 } else { 1.0 }
+                        && c.length() > 46.0 && self.sites_near(c, 27.0).is_empty() && self.apart(c, 26.0);
+                    let s = ok.then_some(Relic { center: c, h: q.h, yaw: unit(k >> 3) * std::f32::consts::TAU, ruin, seed: k });
+                    self.relics.borrow_mut().insert((i, j), s);
+                    s
+                });
+                out.extend(relic.filter(|s| s.center.distance(p) < r));
+            }
+        }
+        out
+    }
+
+    fn n(&self, x: i32, z: i32, scale: f64, s: u32) -> f32 {
+        // Versatz, damit der Ursprung nicht auf einem Gitterpunkt aller Ebenen liegt.
+        noise((x as f64 + 0.37 * scale) / scale, (z as f64 + 0.61 * scale) / scale, self.seed ^ s)
+    }
+
+    /// Wert und Abstand (m) zur Linie `rauschen = level`, plus Gradientstärke.
+    fn line(&self, x: i32, z: i32, scale: f64, s: u32, level: f32) -> (f32, f32) {
+        let v = self.n(x, z, scale, s);
+        let g = vec2(self.n(x + 1, z, scale, s) - v, self.n(x, z + 1, scale, s) - v).length();
+        ((v - level) / g.max(0.002), g)
+    }
+
+    /// Gelände mit eingeebneten Sportplätzen.
+    fn raw(&self, x: i32, z: i32) -> Point {
+        let mut p = self.natural(x, z);
+        if let Some(hill) = self.places.as_ref().and_then(|q| q.hill) {
+            let l = hill.local(vec2(x as f32, z as f32));
+            if l.distance(vec2(0.0, mountain::LONG)) < mountain::FOOT {
+                let (k, mut h) = mountain::shape(l, hill.pos.y);
+                if !mountain::cleared(l) {
+                    h += 0.7 * self.n(x, z, 11.0, 12);
+                }
+                p.h += (h - p.h) * k;
+                p.rim += (h - p.rim) * k;
+            }
+        }
+        for s in self.sites_near(vec2(x as f32, z as f32), SITE_R + 6.0) {
+            let k = 1.0 - smooth(SITE_R, SITE_R + 6.0, s.center.distance(vec2(x as f32, z as f32)));
+            p.h += (s.h - p.h) * k;
+            p.rim += (s.h - p.rim) * k;
+        }
+        for s in self.relics_near(vec2(x as f32, z as f32), RUIN_R + 4.0).iter().filter(|s| s.ruin) {
+            let k = 1.0 - smooth(RUIN_R, RUIN_R + 4.0, s.center.distance(vec2(x as f32, z as f32)));
+            p.h += (s.h - p.h) * k;
+            p.rim += (s.h - p.rim) * k;
+        }
+        if let Some(q) = &self.places {
+            let at = vec2(x as f32, z as f32);
+            for s in [&q.garage, &q.cave] {
+                let l = s.local(at);
+                let floor = s.pos.y;
+                if l.x.abs() < 7.0 && (-13.0..8.0).contains(&l.y) {
+                    // Vorplatz eben, dahinter eine Kammer im Fels
+                    let k = if l.y < -0.4 {
+                        (1.0 - smooth(4.4, 6.8, l.x.abs())) * smooth(-12.5, -8.0, l.y)
+                    } else {
+                        (l.x.abs() < 3.2 && l.y < 7.4) as i32 as f32
+                    };
+                    p.h += (floor - p.h) * k;
+                    p.rim += (floor - p.rim) * k;
+                }
+            }
+            let l = q.tower.local(at);
+            if l.x.abs() < 8.0 && (1.0..20.0).contains(&l.y) {
+                // Unter den Sprungbrettern ist der See tief
+                let k = smooth(1.8, 5.5, l.y) * (1.0 - smooth(13.0, 19.0, l.y)) * (1.0 - smooth(4.5, 7.5, l.x.abs()));
+                p.h += (p.h.min(-3.9) - p.h) * k;
+                p.rim = if k > 0.0 { p.h } else { p.rim };
+            }
+        }
+        p
+    }
+
+    /// Geländeformel am Gitterpunkt.
+    fn natural(&self, x: i32, z: i32) -> Point {
+        let far = ((x as f32).powi(2) + (z as f32).powi(2)).sqrt();
+        let start = smooth(10.0, 34.0, far); // flacher Startplatz
+        let mut b = 3.5 + 15.0 * (self.n(x, z, 105.0, 1) * 0.75 + self.n(x, z, 48.0, 2) * 0.3);
+        b = 3.0 + (b - 3.0) * start;
+        b += 1.9 * self.n(x, z, 19.0, 3) * smooth(0.5, 3.5, b) * (0.25 + 0.75 * start);
+
+        // Tafelberge mit Kletterwänden, zwei Stufen
+        let land = smooth(1.6, 3.2, b) * smooth(44.0, 62.0, far);
+        for (level, up) in [(0.16, 5.0), (0.42, 4.5)] {
+            let (d, _) = self.line(x, z, 62.0, 4, level);
+            b += up * smooth(-0.8, 0.8, d) * land;
+        }
+
+        // Seen: begrenzte Tiefe, darin Inseln
+        if b < 1.8 {
+            b = b.max(-4.5);
+            const CELL: i32 = 34;
+            let (cx, cz) = (x.div_euclid(CELL), z.div_euclid(CELL));
+            for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))) {
+                let k = hash(i, j, self.seed ^ 5);
+                let ix = i as f32 * CELL as f32 + 8.0 + unit(k) * 18.0;
+                let iz = j as f32 * CELL as f32 + 8.0 + unit(k >> 7) * 18.0;
+                let r = 5.0 + unit(k >> 3) * 3.0;
+                let d = vec2(x as f32 - ix, z as f32 - iz).length() / r;
+                b = b.max(1.7 - 1.7 * d * d);
+            }
+        }
+
+        // Schluchten: schmale, überspringbare Risse
+        let (d, g) = self.line(x, z, 78.0, 6, 0.0);
+        let part = smooth(-0.02, 0.02, self.n(x, z, 52.0, 7) + 0.1);
+        let mask = part * smooth(0.006, 0.010, g) * smooth(1.8, 2.8, b) * smooth(42.0, 50.0, far);
+        let depth = 17.0 * (1.0 - smooth(1.0, 1.9, d.abs())) * mask;
+        Point { h: b - depth, rim: b }
+    }
+
+    fn make(&self, cx: i32, cz: i32) -> Chunk {
+        let (ox, oz) = (cx * CHUNK, cz * CHUNK);
+        let mut pts = Vec::with_capacity(N * N);
+        for z in 0..N as i32 {
+            for x in 0..N as i32 {
+                pts.push(self.raw(ox + x, oz + z));
+            }
+        }
+        let mut c = Chunk { pts, props: Vec::new(), rev: 0 };
+        let middle = vec2(ox as f32 + 16.0, oz as f32 + 16.0);
+        let sites = self.sites_near(middle, 40.0);
+        let relics = self.relics_near(middle, 34.0);
+        for i in 0..150 {
+            let k = hash(cx * 157 + i, cz, self.seed ^ 8);
+            let k2 = hash(cx, cz * 163 + i, self.seed ^ 9);
+            let (lx, lz) = (unit(k) * 31.98, unit(k2) * 31.98);
+            let (h, _, s) = c.sample(lx, lz);
+            let rim = c.pts[lz as usize * N + lx as usize].rim;
+            let (wx, wz) = (ox as f32 + lx, oz as f32 + lz);
+            let on_site = sites.iter().any(|s| s.center.distance(vec2(wx, wz)) < SITE_R - 1.0);
+            if s.length() > 0.8 || rim - h > 0.5 || h < -0.8 || on_site {
+                continue;
+            }
+            let forest = self.n(wx as i32, wz as i32, 40.0, 10);
+            let near_start = vec2(wx, wz).length() < 7.0;
+            // Freie Sicht vom Start auf die ersten Plätze
+            let meadow = wx.abs() < 27.0 && (-44.0..9.0).contains(&wz);
+            let tree_room = !near_start && !meadow && c.props.iter().all(|p: &Prop| p.solid() == 0.0 || (p.pos - vec3(wx, h, wz)).length() > 2.6);
+            let p = unit(k ^ (k2 << 3));
+            let kind = if h < 0.15 {
+                if h > -0.7 && p < 0.6 { PropKind::Reed } else { continue }
+            } else if h < 0.7 {
+                continue;
+            } else if p < 0.05 + 0.22 * smooth(0.0, 0.4, forest) && tree_room {
+                match k2 >> 27 {
+                    0..=12 => PropKind::Pine,
+                    13..=17 => PropKind::Autumn,
+                    _ => PropKind::Tree,
+                }
+            } else if p < 0.34 && !meadow {
+                PropKind::Bush
+            } else if p < 0.58 {
+                PropKind::Flower
+            } else if p < 0.62 {
+                PropKind::Rock
+            } else {
+                PropKind::Grass
+            };
+            // Im Schnee stehen nur Tannen und Felsen
+            let kind = match kind {
+                k if self.snow(vec2(wx, wz)) < 0.4 => k,
+                PropKind::Tree | PropKind::Autumn | PropKind::Pine => PropKind::Pine,
+                PropKind::Rock => PropKind::Rock,
+                _ => continue,
+            };
+            // In Ruinen wächst nur Gras und Kleines
+            let near = relics.iter().map(|r| r.center.distance(vec2(wx, wz)) - r.room()).fold(9.0, f32::min);
+            if self.cleared(vec2(wx, wz), kind == PropKind::Grass || kind == PropKind::Flower) {
+                continue;
+            }
+            if near < 0.0 && !matches!(kind, PropKind::Grass | PropKind::Flower) {
+                continue;
+            }
+            c.props.push(Prop { pos: vec3(wx, h, wz), kind, seed: k2 });
+        }
+        // Gefällte Bäume bleiben gefällt
+        for ((x, z, i), n) in &self.chops {
+            if (*x, *z) == (cx, cz) && *n >= CHOPS {
+                c.props[*i].kind = PropKind::Stump;
+            }
+        }
+        for (x, z, i) in &self.picked {
+            if (*x, *z) == (cx, cz) {
+                c.props[*i].kind = PropKind::Gone;
+            }
+        }
+        c
+    }
+
+    /// Garage, Höhle, Vorplatz und Turm bleiben frei von Gewächsen (`low`: Gras und Blumen).
+    fn cleared(&self, p: Vec2, low: bool) -> bool {
+        let q = self.places();
+        let t = q.tower.local(p);
+        // Vor der Höhle darf es weiter hinten zuwachsen
+        let room = |s: &Spot, yard: f32| { let g = s.local(p); g.x.abs() < 5.2 && (if low { -1.0 } else { yard }..9.2).contains(&g.y) };
+        room(&q.garage, -13.0) || room(&q.cave, -6.0) || q.hill.is_some_and(|s| mountain::cleared(s.local(p))) || q.meadow.local(p).length() < mountain::MEADOW + 0.8 || p.distance(JUKEBOX) < 1.7 || (!low && t.x.abs() < 4.5 && (-6.0..12.0).contains(&t.y))
+    }
+
+    /// Wie viel Schnee liegt hier (0..1)?
+    pub fn snow(&self, p: Vec2) -> f32 {
+        self.places.and_then(|q| q.hill).map_or(0.0, |s| mountain::snow(s.local(p)))
+    }
+
+    fn spawn_things(&mut self, cx: i32, cz: i32) {
+        let c = &self.chunks[&(cx, cz)];
+        let mut out = Vec::new();
+        let middle = vec2((cx * CHUNK) as f32 + 16.0, (cz * CHUNK) as f32 + 16.0);
+        let sites = self.sites_near(middle, 45.0);
+        let relics = self.relics_near(middle, 34.0);
+        let clear = |p: Vec3| !self.cleared(vec2(p.x, p.z), false) && relics.iter().all(|r| r.center.distance(vec2(p.x, p.z)) > r.room());
+        for s in &sites {
+            let p = s.spot();
+            if chunk_of(p.x, p.y) == (cx, cz) {
+                out.push(Spawn::Ball(vec3(p.x, s.h, p.y), s.kind));
+            }
+        }
+        for i in 0..9 {
+            let k = hash(cx * 31 + i, cz * 17 - i, self.seed ^ 11);
+            let (lx, lz) = (1.0 + unit(k) * 30.0, 1.0 + unit(k >> 8 ^ k << 9) * 30.0);
+            let (h, _, s) = c.sample(lx, lz);
+            let p = vec3((cx * CHUNK) as f32 + lx, h, (cz * CHUNK) as f32 + lz);
+            let rim = c.pts[lz as usize * N + lx as usize].rim;
+            let free = c.props.iter().all(|q| q.solid() == 0.0 || (q.pos - p).length() > 1.6);
+            if h < 0.4 || s.length() > 0.45 || rim - h > 0.3 || !free || !clear(p) || p.length() < 5.0 || sites.iter().any(|s| s.center.distance(vec2(p.x, p.z)) < SITE_R) {
+                continue;
+            }
+            let kind = match k >> 27 { 0..=13 => Kind::Soccer, 14..=24 => Kind::Basket, _ => Kind::Golf };
+            if i < 5 { out.push(Spawn::Ball(p, kind)) } else if i < 8 { out.push(Spawn::Crate(p)) }
+        }
+        // In jedem dritten Stück hat jemand eine Quietscheente verloren
+        let k = hash(cx, cz, self.seed ^ 21);
+        if k.is_multiple_of(3) {
+            for i in 0..12 {
+                let q = hash(cx * 13 + i, cz * 29, self.seed ^ 22);
+                let (lx, lz) = (1.0 + unit(q) * 30.0, 1.0 + unit(q >> 7 ^ q << 11) * 30.0);
+                let (h, _, s) = c.sample(lx, lz);
+                let p = vec3((cx * CHUNK) as f32 + lx, h, (cz * CHUNK) as f32 + lz);
+                let rim = c.pts[lz as usize * N + lx as usize].rim;
+                let free = c.props.iter().all(|q| q.kind == PropKind::Grass || q.kind == PropKind::Flower || (q.pos - p).length() > 1.4);
+                if h > 0.3 && s.length() < 0.5 && rim - h < 0.3 && free && clear(p) && p.length() > 5.0 {
+                    out.push(Spawn::Duck(p));
+                    break;
+                }
+            }
+        }
+        for r in relics.iter().filter(|r| chunk_of(r.center.x, r.center.y) == (cx, cz)) {
+            let turn = |v: Vec2| r.center + vec2(r.yaw.cos(), -r.yaw.sin()) * v.x + vec2(r.yaw.sin(), r.yaw.cos()) * v.y;
+            if r.ruin {
+                for (k, (at, yaw, half, high, weak)) in crate::relics::ruin(r.seed).into_iter().enumerate() {
+                    let q = turn(at);
+                    out.push(Spawn::Wall(vec3(q.x, r.h, q.y), r.yaw + yaw, half, high, weak, r.seed ^ (k as u32 * 977)));
+                }
+                let q = turn(vec2(-1.6, 0.4));
+                out.push(Spawn::Gun(vec3(q.x, r.h, q.y)));
+            } else {
+                let h = self.height(r.center.x, r.center.y);
+                out.push(Spawn::Wreck(vec3(r.center.x, h, r.center.y), r.yaw, self.normal(r.center.x, r.center.y), r.seed));
+            }
+        }
+        out.extend(self.find_bridge(cx, cz));
+        self.spawns.extend(out);
+    }
+
+    /// Sucht in einem Landschaftsstück eine schmale Stelle der Schlucht für eine Brücke.
+    fn find_bridge(&self, cx: i32, cz: i32) -> Option<Spawn> {
+        let c = &self.chunks[&(cx, cz)];
+        let o = vec2((cx * CHUNK) as f32, (cz * CHUNK) as f32);
+        for i in 0..70 {
+            let k = hash(cx * 71 + i, cz * 37, self.seed ^ 41);
+            let m = vec2(6.5 + unit(k) * 19.0, 6.5 + unit(k >> 8 ^ k << 9) * 19.0);
+            let gap = |q: Vec2| { let s = c.sample(q.x, q.y); (s.1 - s.0, s.0) };
+            if gap(m).0 < 14.0 {
+                continue;
+            }
+            let mut best: Option<(f32, Vec2, Vec2)> = None;
+            for a in 0..12 {
+                let d = Vec2::from_angle(a as f32 / 12.0 * std::f32::consts::PI);
+                // Bis zum festen Rand und noch ein Stück weiter
+                let edge = |s: f32| (1..16).map(|n| n as f32 * 0.25).find(|l| gap(m + d * s * *l).0 < 0.12).map(|l| m + d * s * (l + 0.7));
+                if let (Some(p), Some(q)) = (edge(1.0), edge(-1.0)) {
+                    let ((gp, hp), (gq, hq)) = (gap(p), gap(q));
+                    let l = p.distance(q);
+                    let open = |e: Vec2| c.props.iter().all(|t| t.solid() == 0.0 || vec2(t.pos.x, t.pos.z).distance(e + o) > 1.6);
+                    if gp < 0.12 && gq < 0.12 && (hp - hq).abs() < 0.9 && hp > 1.0 && open(p) && open(q) && best.is_none_or(|(b, _, _)| l < b) {
+                        best = Some((l, p, q));
+                    }
+                }
+            }
+            if let Some((_, p, q)) = best {
+                let at = |e: Vec2| vec3(e.x + o.x, gap(e).1, e.y + o.y);
+                return Some(Spawn::Bridge(at(p), at(q)));
+            }
+        }
+        None
+    }
+
+    /// Erzeugt fehlende Chunks um (x, z); höchstens `budget` außerhalb des Nahbereichs.
+    pub fn ensure(&mut self, x: f32, z: f32, radius: i32, mut budget: usize) {
+        let (cx, cz) = chunk_of(x, z);
+        let mut want: Vec<(i32, i32)> =
+            (-radius..=radius).flat_map(|i| (-radius..=radius).map(move |j| (i, j))).filter(|(i, j)| i * i + j * j <= radius * radius + 1).collect();
+        want.sort_by_key(|(i, j)| i * i + j * j);
+        for (i, j) in want {
+            let key = (cx + i, cz + j);
+            if !self.chunks.contains_key(&key) {
+                if i.abs().max(j.abs()) > 1 {
+                    if budget == 0 {
+                        break;
+                    }
+                    budget -= 1;
+                }
+                let c = self.make(key.0, key.1);
+                self.chunks.insert(key, c);
+                if self.spawned.insert(key) {
+                    self.spawn_things(key.0, key.1);
+                }
+            }
+        }
+        let keep = radius + 2;
+        self.chunks.retain(|k, _| (k.0 - cx).abs() <= keep && (k.1 - cz).abs() <= keep);
+    }
+
+    pub fn point(&self, x: i32, z: i32) -> Point {
+        let key = (x.div_euclid(CHUNK), z.div_euclid(CHUNK));
+        match self.chunks.get(&key) {
+            Some(c) => c.pts[z.rem_euclid(CHUNK) as usize * N + x.rem_euclid(CHUNK) as usize],
+            None => self.raw(x, z),
+        }
+    }
+
+    /// (Höhe, Schluchtrand, Gradient) wie die gezeichneten Dreiecke.
+    pub fn sample(&self, x: f32, z: f32) -> (f32, f32, Vec2) {
+        let (ix, iz) = (x.floor() as i32, z.floor() as i32);
+        let p = [self.point(ix, iz), self.point(ix + 1, iz), self.point(ix, iz + 1), self.point(ix + 1, iz + 1)];
+        interpolate(&p, x - x.floor(), z - z.floor())
+    }
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.sample(x, z).0
+    }
+    pub fn normal(&self, x: f32, z: f32) -> Vec3 {
+        let g = self.slope(x, z, 0.4);
+        vec3(-g.x, 1.0, -g.y).normalize()
+    }
+    /// Über den Radius `r` gemittelter Gradient (zeigt bergauf).
+    pub fn slope(&self, x: f32, z: f32, r: f32) -> Vec2 {
+        vec2(self.height(x + r, z) - self.height(x - r, z), self.height(x, z + r) - self.height(x, z - r)) / (2.0 * r)
+    }
+
+    /// Nächster Baum in Reichweite der Axt.
+    pub fn tree_near(&self, p: Vec3, face: Vec2) -> Option<(PropId, Vec3)> {
+        let (cx, cz) = chunk_of(p.x, p.z);
+        let mut best = None;
+        for key in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))) {
+            let Some(c) = self.chunks.get(&key) else { continue };
+            for (i, t) in c.props.iter().enumerate().filter(|(_, t)| t.solid() > 0.0) {
+                let d = vec2(t.pos.x - p.x, t.pos.z - p.z);
+                let l = d.length();
+                if l < 1.5 && d.dot(face) > 0.2 * l && (t.pos.y - p.y).abs() < 1.2 && best.is_none_or(|(b, _, _)| l < b) {
+                    best = Some((l, (key.0, key.1, i), t.pos));
+                }
+            }
+        }
+        best.map(|(_, id, pos)| (id, pos))
+    }
+
+    /// Nächste Blume in Griffweite.
+    pub fn flower_near(&self, p: Vec3) -> Option<(PropId, Vec3)> {
+        let (cx, cz) = chunk_of(p.x, p.z);
+        (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j)))
+            .filter_map(|k| self.chunks.get(&k).map(|c| (k, c)))
+            .flat_map(|(k, c)| c.props.iter().enumerate().map(move |(i, f)| ((k.0, k.1, i), f)))
+            .filter(|(_, f)| f.kind == PropKind::Flower && f.pos.distance(p) < 1.25)
+            .min_by(|a, b| a.1.pos.distance(p).total_cmp(&b.1.pos.distance(p)))
+            .map(|(id, f)| (id, f.pos))
+    }
+
+    /// Busch in Griffweite, der noch nicht durchsucht wurde.
+    pub fn bush_near(&self, p: Vec3, face: Vec2) -> Option<(PropId, Vec3)> {
+        let (cx, cz) = chunk_of(p.x, p.z);
+        let near = |f: &Prop| vec2(f.pos.x - p.x, f.pos.z - p.z);
+        (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j)))
+            .filter_map(|k| self.chunks.get(&k).map(|c| (k, c)))
+            .flat_map(|(k, c)| c.props.iter().enumerate().map(move |(i, f)| ((k.0, k.1, i), f)))
+            .filter(|(id, f)| f.kind == PropKind::Bush && f.pos.distance(p) < 1.7 && near(f).dot(face) > -0.3 && !self.searched.contains(id))
+            .min_by(|a, b| near(a.1).length().total_cmp(&near(b.1).length()))
+            .map(|(id, f)| (id, f.pos))
+    }
+
+    /// Schilf in Griffweite.
+    pub fn reed_near(&self, p: Vec3, face: Vec2) -> Option<(PropId, Vec3)> {
+        let (cx, cz) = chunk_of(p.x, p.z);
+        let near = |f: &Prop| vec2(f.pos.x - p.x, f.pos.z - p.z);
+        (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j)))
+            .filter_map(|k| self.chunks.get(&k).map(|c| (k, c)))
+            .flat_map(|(k, c)| c.props.iter().enumerate().map(move |(i, f)| ((k.0, k.1, i), f)))
+            .filter(|(_, f)| f.kind == PropKind::Reed && near(f).length() < 1.9 && (f.pos.y - p.y).abs() < 1.4 && near(f).dot(face) > -0.3)
+            .min_by(|a, b| near(a.1).length().total_cmp(&near(b.1).length()))
+            .map(|(id, f)| (id, f.pos))
+    }
+
+    /// Merkt sich einen durchsuchten Busch; false, wenn er es schon war.
+    pub fn search(&mut self, id: PropId) -> bool {
+        self.searched.insert(id)
+    }
+
+    pub fn pick(&mut self, id: PropId) -> bool {
+        let Some(c) = self.chunks.get_mut(&(id.0, id.1)) else { return false };
+        c.rev += 1;
+        let Some(f) = c.props.get_mut(id.2) else { return false };
+        f.kind = PropKind::Gone;
+        self.picked.insert(id)
+    }
+
+    /// Ein Axthieb. Liefert den Baum, wenn er dadurch fällt.
+    pub fn chop(&mut self, id: PropId) -> Option<Prop> {
+        let n = self.chops.entry(id).or_insert(0);
+        *n += 1;
+        let done = *n >= CHOPS;
+        let c = self.chunks.get_mut(&(id.0, id.1))?;
+        let t = c.props.get_mut(id.2)?;
+        if !done || t.solid() == 0.0 {
+            return None;
+        }
+        let tree = *t;
+        t.kind = PropKind::Stump;
+        c.rev += 1;
+        Some(tree)
+    }
+
+    /// Schiebt einen Kreis aus Baumstämmen heraus; true bei Berührung.
+    pub fn push_out(&self, p: &mut Vec3, radius: f32) -> bool {
+        let (cx, cz) = chunk_of(p.x, p.z);
+        let mut hit = false;
+        let mut push = |p: &mut Vec3, at: Vec2, r: f32| {
+            let d = vec2(p.x, p.z) - at;
+            if d.length() < r + radius {
+                let q = at + d.normalize_or(vec2(1.0, 0.0)) * (r + radius);
+                p.x = q.x;
+                p.z = q.y;
+                hit = true;
+            }
+        };
+        for s in self.sites_near(vec2(p.x, p.z), SITE_R) {
+            for (at, r) in s.solids() {
+                push(p, at, r);
+            }
+        }
+        for key in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))) {
+            let Some(c) = self.chunks.get(&key) else { continue };
+            for t in c.props.iter().filter(|t| t.solid() > 0.0) {
+                if p.y < t.pos.y + 3.0 && p.y > t.pos.y - 1.5 {
+                    push(p, vec2(t.pos.x, t.pos.z), t.solid());
+                }
+            }
+        }
+        hit
+    }
+}
+
+fn interpolate(p: &[Point; 4], fx: f32, fz: f32) -> (f32, f32, Vec2) {
+    let lerp = |a: f32, b: f32, c: f32, d: f32| {
+        if fx + fz < 1.0 {
+            (a + (b - a) * fx + (c - a) * fz, vec2(b - a, c - a))
+        } else {
+            (d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz), vec2(d - c, d - b))
+        }
+    };
+    let (h, g) = lerp(p[0].h, p[1].h, p[2].h, p[3].h);
+    (h, lerp(p[0].rim, p[1].rim, p[2].rim, p[3].rim).0, g)
+}
+
+impl Chunk {
+    fn sample(&self, lx: f32, lz: f32) -> (f32, f32, Vec2) {
+        let i = lz as usize * N + lx as usize;
+        interpolate(&[self.pts[i], self.pts[i + 1], self.pts[i + N], self.pts[i + N + 1]], lx.fract(), lz.fract())
+    }
+}
