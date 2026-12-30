@@ -112,6 +112,8 @@ pub struct Renderer {
     winter: Batch,
     target: Option<(RenderPass, TextureId, TextureId)>,
     pub size: (u32, u32),
+    /// Zu dieser Welt gehören die gespeicherten Körper.
+    seed: u32,
 }
 
 const COMMON: &str = r#"#version 100
@@ -453,6 +455,7 @@ impl Renderer {
             tiles,
             body: Hero::load(),
             built: HashMap::new(),
+            seed: 0,
             held: Vec::new(),
             chunks: HashMap::new(),
             batch: Batch::new(ctx, atlas),
@@ -526,6 +529,21 @@ impl Renderer {
 
     pub fn draw(&mut self, ctx: &mut dyn RenderingBackend, g: &Game, budget: usize) {
         let w = &g.world;
+        // Andere Welt: alles Alte wegwerfen und gleich vollständig aufbauen
+        let fresh = std::mem::replace(&mut self.seed, w.seed) != w.seed;
+        let budget = if fresh { usize::MAX } else { budget };
+        if fresh {
+            for (_, (a, b)) in self.chunks.drain() {
+                free(ctx, &a.bind);
+                if let Some(b) = b {
+                    free(ctx, &b.bind);
+                }
+            }
+            for (_, m) in self.plants.drain() {
+                [&m.trees, &m.far_trees, &m.small].into_iter().for_each(|q| free(ctx, &q.bind));
+            }
+            self.built.drain().for_each(|(_, (_, m))| free(ctx, &m.bind));
+        }
         let chunks = &mut self.chunks;
         chunks.retain(|k, m| {
             let keep = w.chunks.contains_key(k);
@@ -752,7 +770,7 @@ impl Renderer {
             f.w_axis -= eye.extend(0.0);
             put(&self.items[item as usize], f, 1.0, 100.0);
         }
-        for (item, mut f) in g.things.goat.iter().flat_map(|q| q.parts()) {
+        for (item, mut f) in g.things.goat.iter().flat_map(|q| q.parts()).chain(g.things.cows.iter().filter(|c| (c.pos - eye).length() < 100.0).flat_map(|c| c.parts())) {
             f.w_axis -= eye.extend(0.0);
             put(&self.items[item as usize], f, 1.0, 100.0);
         }
@@ -872,6 +890,11 @@ impl Renderer {
         }
         if let Some(q) = &g.things.goat {
             shadow(q.pos, 0.62);
+        }
+        for q in &g.things.cows {
+            for z in [0.45, -0.45] {
+                shadow(q.pos + vec3(q.face.x, 0.0, q.face.y) * z, 0.85);
+            }
         }
         for v in g.things.vehicles.iter().filter(|v| v.kind == Ride::Buggy) {
             for z in [0.7, -0.7] {

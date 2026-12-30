@@ -24,7 +24,9 @@ pub struct Settings {
     pub full: bool,
 }
 
-pub const ROWS: usize = 7;
+pub const ROWS: usize = 8;
+/// Zeile „Neue Welt“
+pub const NEW: usize = 7;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -103,7 +105,8 @@ impl Settings {
             3 => self.camera = (self.camera + d).clamp(1, 10),
             4 => self.invert = !self.invert,
             5 => self.signs = !self.signs,
-            _ => self.full = !self.full,
+            6 => self.full = !self.full,
+            _ => {}
         }
     }
 
@@ -117,7 +120,7 @@ impl Settings {
     }
 }
 
-pub fn draw(c: &mut Canvas, set: &Settings, row: usize, pad: bool, (h, m): (u32, u32)) {
+pub fn draw(c: &mut Canvas, set: &Settings, (row, sure): (usize, bool), pad: bool, (h, m): (u32, u32)) {
     const WHITE: Rgb = [255, 252, 240];
     const GOLD: Rgb = [255, 226, 96];
     const BLUE: Rgb = [134, 214, 236];
@@ -137,6 +140,7 @@ pub fn draw(c: &mut Canvas, set: &Settings, row: usize, pad: bool, (h, m): (u32,
         ("KAMERA HOCH/RUNTER TAUSCHEN", Ok(yes(set.invert))),
         ("BLAUE SCHILDER", Ok(yes(set.signs))),
         ("VOLLBILD", Ok(yes(set.full))),
+        ("NEUE WELT", Ok(if sure { "WIRKLICH?" } else { "ERSCHAFFEN" })),
     ];
     for (k, (name, value)) in rows.into_iter().enumerate() {
         let y = (25 + k as i32 * 11) * s;
@@ -157,12 +161,15 @@ pub fn draw(c: &mut Canvas, set: &Settings, row: usize, pad: bool, (h, m): (u32,
             }
         }
     }
+    let go = if pad { "A" } else { "ENTER" };
     let info = match set.sky {
+        _ if row == NEW && sure => format!("NOCHMAL {go}: PUNKTE UND FUNDE BEGINNEN VON VORN."),
+        _ if row == NEW => format!("{go}: EINE ANDERE, ZUFÄLLIGE WELT."),
         Sky::Auto => format!("ES IST {h:02}:{m:02} UHR. DUNKEL VON 21 BIS 7 UHR."),
         Sky::Night => "NACHTS FINDEST DU BEIM GRABEN FEUERWERK.".to_string(),
         Sky::Day => "AUTOMATISCH RICHTET SICH NACH DER ECHTEN UHRZEIT.".to_string(),
     };
-    c.text_center(105 * s, s, &info, BLUE);
+    c.text_center(116 * s, s, &info, BLUE);
     c.text_center(c.h - 9 * s, s, if pad { "STICK: WÄHLEN UND ÄNDERN   B: ZURÜCK" } else { "PFEILE: WÄHLEN UND ÄNDERN   O: ZURÜCK" }, GOLD);
 }
 
@@ -192,7 +199,7 @@ mod tests {
             assert!((dark(h) - want).abs() < 0.01, "{h} Uhr: {}", dark(h));
         }
         for (w, h) in [(480, 270), (270, 203)] {
-            (0..ROWS).for_each(|r| draw(&mut Canvas::new(w, h), &Settings::default(), r, r % 2 == 0, (20, 15)));
+            (0..ROWS).for_each(|r| draw(&mut Canvas::new(w, h), &Settings::default(), (r, r % 3 == 1), r % 2 == 0, (20, 15)));
         }
     }
 }

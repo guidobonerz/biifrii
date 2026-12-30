@@ -59,10 +59,12 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 - Unter manchen Kisten liegt ein Loch mit einem Fund. Kiste wegschieben, dann Aktion.
 - Pfeil und Bogen sind versteckt, Zielscheiben hängen an manchen Mauern der Ruinen. Aktion halten und im richtigen Moment loslassen (5, 10 oder 15 Punkte).
 - Mit dem Messer schnitzt man am Ufer aus Schilf eine Flöte. Wer sie spielt, wird von einer Ziege verfolgt, bis sie Salz bekommt (15 Punkte).
+- Manchmal grasen Kühe auf der Weide. Mit Aktion an der Flanke schubst man sie; im richtigen Takt schaukelt sie sich auf und kippt um (15 Punkte). Schiebt man eine Kiste an die Kuh, kommt man darüber auf ihren Rücken und kann reiten (20 Punkte beim ersten Mal).
 - Goldmünzen, Sprühdose, Grillrost, Spielmodule, Messer, Machete, Pfeil und Bogen, Salz, Ski und Schlitten stecken mal im Boden, mal im Gebüsch.
 - In der Garage steht der Beachbuggy. Er lässt sich überall abstellen, nur ins Wasser fährt er nicht. Brüchige Mauern rammt er um, Bälle und Kisten schiebt er weg.
 - Auf einem See liegt ein Motorboot, an einem anderen steht ein Sprungturm mit zwei Brettern. Leitern: einfach dagegenlaufen. Punkte nach Höhe, 5 je Salto.
 - Am Sprungturm und im Wasser trägt die Figur Badesachen. Blaue Schilder zeigen den Weg zu Garage, Boot und Turm.
+- „Neue Welt“ im Setup erschafft eine andere, zufällige Welt; Punkte und Funde beginnen von vorn, die Einstellungen bleiben.
 - Nacht: Im Setup einstellbar, fest oder automatisch nach der Uhr des Rechners (Dämmerung 6 bis 8 und 20 bis 22 Uhr). Nachts kommen beim Graben Feuerwerk und Zündhölzer zum Vorschein, zusammen angezündet geben sie ein Feuerwerk (10 Punkte).
 - Bäume fallen nach vier Axthieben (Aktion halten).
 - Abstürzen geht nicht: In Schluchten hält sich die Figur an der Wand fest und klettert heraus.
@@ -83,7 +85,7 @@ Vorher `version` in `Cargo.toml` anpassen, einmal bauen (aktualisiert `Cargo.loc
 - `drive.rs` Beachbuggy, Motorboot, Garage, Sprungturm
 - `arcade.rs` Spielekonsole mit ihren beiden Spielen
 - `archery.rs` Bogenschießen
-- `goat.rs` Ziege
+- `goat.rs` Ziege · `cow.rs` Kühe
 - `mountain.rs` Skiberg, Sessellift, Gänseblümchenwiese
 - `fishing.rs` Fische und Feuerstellen
 - `inventory.rs` Gegenstände, Auswahl und ihre Bilder

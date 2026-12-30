@@ -199,6 +199,11 @@ pub struct Things {
     pub cave: Option<Garage>,
     pub lift: Option<crate::mountain::Lift>,
     pub goat: Option<crate::goat::Goat>,
+    pub cows: Vec<crate::cow::Cow>,
+    /// Auf dieser Kuh sitzt die Figur.
+    pub ridden: Option<usize>,
+    /// So viele Hindernisse stehen fest, dahinter folgen die Kühe
+    fixed: usize,
     pub thicket: Option<Thicket>,
     pub targets: Vec<crate::archery::Target>,
     pub shafts: Vec<crate::archery::Shaft>,
@@ -299,7 +304,7 @@ impl Things {
     }
 
     /// Lauffläche einer Brücke unter `p`.
-    fn deck(&self, p: Vec3, extra: f32) -> Option<f32> {
+    pub fn deck(&self, p: Vec3, extra: f32) -> Option<f32> {
         self.bridges.iter().filter_map(|b| b.top(flat(p), extra)).find(|y| p.y > y - 0.45)
     }
 
@@ -649,6 +654,7 @@ impl Things {
                     paint: Vec::new(),
                 });
             }
+            Spawn::Cow(p) => self.cows.push(crate::cow::Cow::new(p)),
             Spawn::Duck(p) => self.ducks.push(Duck::new(p, p.x * 7.0)),
             Spawn::Wall(p, yaw, half, high, weak, seed) => {
                 self.walls.push(Wall::new(p, yaw, half, high, weak, seed));
@@ -679,7 +685,11 @@ impl Things {
     }
 
     pub fn update(&mut self, w: &World, center: Vec3, time: f32, dt: f32) {
+        self.solids.truncate(self.fixed);
         self.gather(flat(center));
+        self.fixed = self.solids.len();
+        let cows = self.cows.iter().enumerate().filter(|(i, c)| self.ridden != Some(*i) && (c.pos - center).length() < 75.0);
+        self.solids.extend(cows.map(|(_, c)| c.solid()));
         let near = |p: Vec3| (p.x - center.x).abs().max((p.z - center.z).abs()) < ACTIVE;
         for i in 0..self.crates.len() {
             if near(self.crates[i].pos) {

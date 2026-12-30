@@ -255,6 +255,28 @@ impl Game {
                 self.things.goat = Some(goat);
             }
         }
+        let news = crate::cow::update(&mut self.things, &mut self.player, &self.world, input.dir, input.run, DT);
+        if news.moo {
+            self.sports.noises.push(Noise::Moo);
+        }
+        if let Some(at) = news.fell {
+            self.sports.tipped += 1;
+            self.sports.points += 15;
+            self.sports.message = Some(("KUH UMGEKIPPT! +15".to_string(), 3.0));
+            self.sports.noises.push(Noise::Splat);
+            self.burst(26, at, 2.8, 1.6, Bits::Dust);
+        }
+        if news.slipped {
+            self.sports.message = Some(("ZU HOCH! SCHIEB EINE KISTE AN DIE KUH.".to_string(), 3.0));
+        }
+        if news.mounted {
+            self.sports.noises.push(Noise::Moo);
+        }
+        if self.things.ridden.is_some() && !self.sports.rode {
+            self.sports.rode = true;
+            self.sports.points += 20;
+            self.sports.message = Some(("HÜH! DU REITEST EINE KUH! +20".to_string(), 3.2));
+        }
         self.things.shoal.update(&self.world, self.player.pos, self.player.state == State::Swim, DT);
         if self.things.update_camps(DT) {
             self.sports.message = Some(("DER FISCH IST FERTIG!".to_string(), 2.4));
@@ -313,6 +335,10 @@ impl Game {
         let say = |s: &mut Sports, t: &str| s.message = Some((t.to_string(), 1.8));
         for b in self.things.update_vehicles(&self.world, &mut self.player, input, DT) {
             match b {
+                Bump::Hit(at) if self.things.cows.iter().any(|c| (c.pos - at).length() < 2.6) => {
+                    self.things.cows.iter_mut().filter(|c| (c.pos - at).length() < 2.6).for_each(|c| c.flee());
+                    self.sports.noises.push(Noise::Moo);
+                }
                 Bump::Hit(at) => {
                     self.burst(9, at, 2.2, 2.4, Bits::Spark);
                     self.sports.noises.push(Noise::Clang);

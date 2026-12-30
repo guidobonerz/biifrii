@@ -5,6 +5,7 @@ mod archery;
 mod drive;
 mod fireworks;
 mod game;
+mod cow;
 mod goat;
 mod help;
 mod hero;
@@ -187,6 +188,9 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Hack) => "GESTRÜPP WEGHACKEN",
             Some(Offer::Cache(_)) => "INS LOCH GREIFEN",
             Some(Offer::Carve(..)) => "FLÖTE SCHNITZEN",
+            Some(Offer::Tip(_)) => "KUH SCHUBSEN",
+            Some(Offer::Mount(_)) => "AUF DIE KUH STEIGEN",
+            Some(Offer::Dismount) => "ABSTEIGEN",
             Some(Offer::Feed) => "DER ZIEGE SALZ GEBEN",
             Some(Offer::Use(inventory::Tool::Bow)) => "BOGEN SPANNEN",
             Some(Offer::Use(inventory::Tool::Flute)) => "FLÖTE SPIELEN",
@@ -312,6 +316,8 @@ async fn main() {
     }
     // Gewählte Zeile im Setup, wenn es offen ist
     let mut row: Option<usize> = None;
+    // „Neue Welt“ einmal gedrückt: Beim zweiten Mal gilt es
+    let mut sure = false;
     // Markiertes Feld im Inventar, wenn es offen ist
     let mut bag: Option<usize> = None;
     // Aufgeschlagene Hilfeseite; solange sie offen ist, ruht das Spiel
@@ -359,7 +365,21 @@ async fn main() {
         } else if let Some(r) = row {
             let r = (r as i32 + controls.line).rem_euclid(setup::ROWS as i32) as usize;
             let step = if controls.leaf != 0 { controls.leaf } else { (controls.confirm || controls.west) as i32 };
-            if step != 0 {
+            sure &= Some(r) == row;
+            if r == setup::NEW {
+                if controls.confirm || controls.west {
+                    if sure {
+                        let (song, night) = (game.sports.song, game.night);
+                        game = Game::new(macroquad::miniquad::date::now() as u32);
+                        (game.sports.song, game.night) = (song, night);
+                        game.stream(usize::MAX);
+                        let hill = game.world.places().hill.is_some();
+                        game.sports.message = Some((if hill { "NEUE WELT, MIT SCHNEEBERG!" } else { "NEUE WELT!" }.to_string(), 4.0));
+                        (acc, paused, hint, bag) = (0.0, false, 14.0, None);
+                    }
+                    sure = !sure;
+                }
+            } else if step != 0 {
                 let was = set.full;
                 set.change(r, step);
                 if set.full != was {
@@ -370,8 +390,10 @@ async fn main() {
                     music.effect(sports::Noise::Pop);
                 }
             }
+            let done = r == setup::NEW && !sure && (controls.confirm || controls.west);
             row = Some(r);
-            if leave || controls.setup {
+            if leave || controls.setup || done {
+                sure = false;
                 row = None;
                 set.save();
             }
@@ -466,7 +488,7 @@ async fn main() {
         match page {
             _ if let Some(q) = &mut console => q.draw(&mut overlay, controls.has_pad()),
             _ if bag.is_some() => inventory::draw(&mut overlay, &game.sports, bag.unwrap_or(0), controls.has_pad()),
-            _ if row.is_some() => setup::draw(&mut overlay, &set, row.unwrap_or(0), controls.has_pad(), setup::clock()),
+            _ if row.is_some() => setup::draw(&mut overlay, &set, (row.unwrap_or(0), sure), controls.has_pad(), setup::clock()),
             Some(n) => help::draw(&mut overlay, n, controls.has_pad()),
             None => hud(&mut overlay, &game, set.signs, paused, hint > 9.5, controls.has_pad()),
         }

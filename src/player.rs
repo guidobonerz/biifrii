@@ -45,6 +45,8 @@ pub enum State {
     Slide,
     /// Sitzt im Sessellift.
     Lift,
+    /// Reitet auf einer Kuh.
+    Cow,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -170,6 +172,8 @@ pub struct Player {
     pub coat: bool,
     /// Liegt auf dem Rücken (0..1)
     pub lie: f32,
+    /// Höhe, von der aus zuletzt abgesprungen wurde
+    pub from: f32,
     /// Sessel im Lift
     pub chair: Option<usize>,
     pub board: Option<Board>,
@@ -234,6 +238,7 @@ impl Player {
             pilot: false,
             coat: false,
             lie: 0.0,
+            from: 0.0,
             chair: None,
             board: None,
             begin: 0.0,
@@ -324,7 +329,7 @@ impl Player {
     }
 
     pub fn update(&mut self, w: &World, t: &mut Things, i: &Input, dt: f32) {
-        if matches!(self.state, State::Drive | State::Lift) {
+        if matches!(self.state, State::Drive | State::Lift | State::Cow) {
             self.anim += dt;
             self.lean = Vec2::ZERO;
             self.squash = 0.0;
@@ -356,7 +361,7 @@ impl Player {
             State::Fly => self.fly(w, t, i, dt),
             State::Chute => self.chute(w, t, i, dt),
             State::Slide => self.slide(w, t, i, dt),
-            State::Drive | State::Lift => {}
+            State::Drive | State::Lift | State::Cow => {}
         }
         let acc = (flat(self.vel) - speed_before) / dt;
         self.lean += (acc - self.lean) * (9.0 * dt).min(1.0);
@@ -946,7 +951,7 @@ impl Player {
     /// Tritt berührte Bälle in Bewegungsrichtung weg, ohne langsamer zu werden.
     pub fn kick(&mut self, w: &World, t: &mut Things, sports: &Sports) {
         let v = flat(self.vel);
-        if v.length() < 1.2 || matches!(self.state, State::Climb | State::Mantle | State::Drive | State::Lift) {
+        if v.length() < 1.2 || matches!(self.state, State::Climb | State::Mantle | State::Drive | State::Lift | State::Cow) {
             return;
         }
         let d = v.normalize();

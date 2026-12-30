@@ -186,7 +186,7 @@ impl Spot {
 }
 
 pub struct World {
-    seed: u32,
+    pub seed: u32,
     /// Fehlt nur, während die Orte gesucht werden.
     places: Option<Places>,
     relics: RefCell<HashMap<(i32, i32), Option<Relic>>>,
@@ -209,6 +209,7 @@ pub enum Spawn {
     /// Zielscheibe an der zuletzt genannten Mauer: Richtung von der Mauer weg.
     Target(Vec2),
     Duck(Vec3),
+    Cow(Vec3),
     /// Mauerstück: Fuß, Drehung, halbe Länge, Höhe, brüchig, Zufall
     Wall(Vec3, f32, f32, f32, bool, u32),
     /// Autowrack: Ort, Drehung, Bodennormale, Zufall
@@ -659,6 +660,24 @@ impl World {
             }
             let kind = match k >> 27 { 0..=13 => Kind::Soccer, 14..=24 => Kind::Basket, _ => Kind::Golf };
             if i < 5 { out.push(Spawn::Ball(p, kind)) } else if i < 8 { out.push(Spawn::Crate(p)) }
+        }
+        // Manchmal grast eine kleine Herde auf ebenem Gras
+        let k = hash(cx, cz, self.seed ^ 61);
+        if k.is_multiple_of(7) {
+            let mut herd: Vec<Vec3> = Vec::new();
+            for i in 0..14 {
+                let q = hash(cx * 19 + i, cz * 23, self.seed ^ 62);
+                let (lx, lz) = (3.0 + unit(q) * 26.0, 3.0 + unit(q >> 7 ^ q << 11) * 26.0);
+                let (h, _, s) = c.sample(lx, lz);
+                let p = vec3((cx * CHUNK) as f32 + lx, h, (cz * CHUNK) as f32 + lz);
+                let at = vec2(p.x, p.z);
+                let rim = c.pts[lz as usize * N + lx as usize].rim;
+                let free = c.props.iter().all(|q| q.solid() == 0.0 || (q.pos - p).length() > 2.2) && herd.iter().all(|q| q.distance(p) > 3.2);
+                if herd.len() < 2 + (k >> 8) as usize % 3 && h > 0.5 && s.length() < 0.35 && rim - h < 0.2 && free && clear(p) && p.length() > 14.0 && self.snow(at) < 0.05 && sites.iter().all(|s| s.center.distance(at) > SITE_R + 2.0) {
+                    herd.push(p);
+                }
+            }
+            out.extend(herd.into_iter().map(Spawn::Cow));
         }
         // In jedem dritten Stück hat jemand eine Quietscheente verloren
         let k = hash(cx, cz, self.seed ^ 21);

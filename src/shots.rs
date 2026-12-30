@@ -167,6 +167,8 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("angel", off(&q.meadow, 0.0, -1.0, q.meadow.dir), rest, -56, &[45, 160, 230, 360, 640]),
         ("flute", off(&q.garage, 5.0, 9.0, q.garage.dir), rest, -57, &[60, 200]),
         ("goat", off(&q.garage, 5.0, 9.0, q.garage.dir), rest, -58, &[420, 700, 900]),
+        ("cow", off(&q.garage, 0.0, -9.0, q.garage.dir), rest, -62, &[30, 500, 660, 760, 1500]),
+        ("cowride", off(&q.garage, 0.0, -9.0, q.garage.dir), rest, -63, &[20, 200, 320]),
         ("juke", (vec2(3.6, 0.6), vec2(0.6, -0.8).normalize()), act, -33, &[20, 45, 90]),
         ("dusk", start, rest, -32, &[30]),
         ("night", start, rest, -30, &[30]),
@@ -228,9 +230,9 @@ pub fn run(r: &mut Renderer, dir: &str) {
         }
     }
     if only.split(',').any(|o| o == "setup") {
-        for (n, sky) in [crate::setup::Sky::Auto, crate::setup::Sky::Night].into_iter().enumerate() {
+        for (n, sky) in [crate::setup::Sky::Auto, crate::setup::Sky::Night, crate::setup::Sky::Day].into_iter().enumerate() {
             let mut c = crate::textures::Canvas::new(W as i32, H as i32);
-            crate::setup::draw(&mut c, &crate::setup::Settings { sky, ..Default::default() }, n * 2, n == 0, (20, 51));
+            crate::setup::draw(&mut c, &crate::setup::Settings { sky, ..Default::default() }, ([0, 7, 7][n], n == 2), n == 0, (20, 51));
             let px: Vec<u8> = c.px.chunks(W as usize * 4).rev().flatten().copied().collect();
             std::fs::write(format!("{dir}/setup_{n}.rgba"), &px).expect("Bild schreiben");
         }
@@ -312,6 +314,24 @@ pub fn run(r: &mut Renderer, dir: &str) {
             -58 => {
                 g.things.goat = crate::goat::Goat::called(&g.world, g.player.pos, g.player.face);
                 g.sports.salt = 1;
+            }
+            -62 | -63 => {
+                let side = vec3(d.y, 0.0, -d.x);
+                let mut at = g.player.pos;
+                g.things.crates.clear();
+                g.things.cows.clear();
+                for k in 0..3 {
+                    let q = at + side * (k as f32 * 3.4) + vec3(d.x, 0.0, d.y) * k as f32;
+                    let mut c = crate::cow::Cow::new(vec3(q.x, g.world.height(q.x, q.z), q.z));
+                    c.face = *d;
+                    g.things.cows.push(c);
+                }
+                at -= side * if *jump == -62 { 0.95 } else { 1.1 };
+                if *jump == -63 {
+                    g.things.add(Spawn::Crate(vec3(at.x, g.world.height(at.x, at.z), at.z)));
+                }
+                g.player.pos = vec3(at.x, g.world.height(at.x, at.z) + if *jump == -63 { 1.2 } else { 0.0 }, at.z);
+                g.player.face = vec2(side.x, side.z);
             }
             -52 => g.player.strap(crate::player::Board::Ski),
             -53 => g.player.strap(crate::player::Board::Sled),
@@ -405,6 +425,16 @@ pub fn run(r: &mut Renderer, dir: &str) {
                 -57 | -58 => {
                     g.cam.yaw = d.x.atan2(-d.y) + 2.4;
                     p.act = i == if *jump == -57 { 5 } else { 600 };
+                }
+                -62 => {
+                    g.cam.yaw = d.x.atan2(-d.y) + 2.5;
+                    p.act = g.things.cows[0].ready(g.player.pos) && i > 40 && i % 2 == 0;
+                }
+                -63 => {
+                    g.cam.yaw = d.x.atan2(-d.y) + if i < 60 { 2.6 } else { 0.9 };
+                    p.act = i == 40;
+                    p.run = true;
+                    p.mv = if i > 90 { Vec2::from_angle(2.0).rotate(vec2(0.0, -1.0)) } else { Vec2::ZERO };
                 }
                 -59 => p.act = i < 150 && i % 7 < 4,
                 -60 => p.act = i == 40,

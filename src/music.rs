@@ -40,7 +40,7 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     out
 }
 
-const NOISES: [Noise; 18] = [Noise::Squeak, Noise::Clang, Noise::Crack, Noise::Crash, Noise::Pop, Noise::Splat, Noise::Hiss, Noise::Saw, Noise::Rustle, Noise::Found, Noise::Door, Noise::Splash, Noise::Fizz, Noise::Whistle, Noise::Bang, Noise::Coin, Noise::Flute, Noise::Bleat];
+const NOISES: [Noise; 19] = [Noise::Squeak, Noise::Clang, Noise::Crack, Noise::Crash, Noise::Pop, Noise::Splat, Noise::Hiss, Noise::Saw, Noise::Rustle, Noise::Found, Noise::Door, Noise::Splash, Noise::Fizz, Noise::Whistle, Noise::Bang, Noise::Coin, Noise::Flute, Noise::Bleat, Noise::Moo];
 
 /// Alle Geräusche als WAV samt Namen, für den Trailer.
 pub fn sounds() -> Vec<(String, Vec<u8>)> {
@@ -69,6 +69,7 @@ fn effect(kind: Noise) -> Vec<f32> {
         Noise::Coin => 0.70,
         Noise::Flute => 2.60,
         Noise::Bleat => 0.75,
+        Noise::Moo => 1.40,
     };
     let n = (long * RATE as f32) as usize;
     let (mut phase, mut soft) = (0.0f32, 0.0f32);
@@ -143,6 +144,14 @@ fn effect(kind: Noise) -> Vec<f32> {
                     let raw: f32 = (1..9).map(|n| (phase * n as f32).sin() / (1.0 + (n as f32 - 3.0).abs())).sum();
                     let shake = 0.45 + 0.55 * (s * 9.5 * TAU).sin().max(-0.6);
                     raw * 0.30 * shake.abs() * (t * 14.0).min(1.0) * (1.0 - t).sqrt()
+                }
+                Noise::Moo => {
+                    // Mmmuuuh: tief, erst geschlossen, dann offen, am Ende abfallend
+                    let f = 128.0 + 46.0 * (t * 4.0).min(1.0) - 52.0 * (t - 0.55).max(0.0);
+                    phase += f / RATE as f32 * TAU;
+                    let open = ((t - 0.12) * 5.0).clamp(0.12, 1.0);
+                    let raw: f32 = (1..8).map(|n| (phase * n as f32).sin() * if n == 1 { 0.8 } else { open / (0.7 + (n as f32 - 3.0).abs()) }).sum();
+                    raw * 0.24 * (1.0 + 0.10 * (s * 23.0).sin()) * (t * 9.0).min(1.0) * ((1.0 - t) * 4.0).min(1.0)
                 }
                 Noise::Bang => {
                     // Tiefer Schlag, danach Knistern

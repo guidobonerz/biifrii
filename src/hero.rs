@@ -742,6 +742,14 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
             q.head.y = 0.45 * (time * 0.7).sin();
             return q;
         }
+        State::Cow => {
+            let mut q = driving(0.0);
+            let sway = 0.04 * (time * 5.0).sin() * (p.speed() / 8.0).min(1.0);
+            q.chest.x = 0.10 + sway;
+            q.hand = [vec3(0.12, -0.24, 0.32), vec3(-0.12, -0.24, 0.32)];
+            q.foot = [vec3(0.46, 0.02 + sway, -0.02), vec3(-0.46, 0.02 + sway, -0.02)];
+            return q;
+        }
         State::Chute => return dangling(p),
         State::Fly if p.gesture == Gesture::None => return flying(p),
         State::Air if p.roll > 0.3 => return diving(p.tucked()),

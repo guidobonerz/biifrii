@@ -113,6 +113,7 @@ pub enum Noise {
     Coin,
     Flute,
     Bleat,
+    Moo,
 }
 
 /// Was die Aktionstaste gerade bewirken würde.
@@ -161,6 +162,11 @@ pub enum Offer {
     Cache(usize),
     /// Aus diesem Schilf eine Flöte schnitzen.
     Carve(PropId, Vec3),
+    /// Diese Kuh anschubsen.
+    Tip(usize),
+    /// Von der Kiste auf diese Kuh steigen.
+    Mount(usize),
+    Dismount,
     /// Der Ziege Salz geben.
     Feed,
     /// In die Gänseblümchen werfen.
@@ -303,6 +309,9 @@ pub struct Sports {
     pub haunted: bool,
     pub runs: u32,
     pub angels: u32,
+    /// Umgekippte Kühe, und ob schon einmal geritten wurde
+    pub tipped: u32,
+    pub rode: bool,
     pub lifted: bool,
     /// Wartet auf den nächsten Sessel.
     pub queue: bool,
@@ -504,12 +513,15 @@ impl Sports {
         if p.state == State::Lift {
             return Some(Offer::Bail);
         }
+        if p.state == State::Cow {
+            return Some(Offer::Dismount);
+        }
         if p.state == State::Slide {
             return Some(Offer::Unstrap);
         }
         let all = self.choices(p, things, w);
         // Einsteigen geht immer vor, dann der gewählte Gegenstand, dann was sonst passt
-        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack)).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
+        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
             return Some(*o);
         }
         if self.tool == Tool::Harpoon && p.state == State::Swim && matches!(self.act, Act::None) {
@@ -615,6 +627,11 @@ impl Sports {
             }
             if things.lift.as_ref().is_some_and(|l| l.gate(p.pos).is_some()) {
                 out.insert(0, Offer::Lift);
+            }
+            if let Some(i) = things.cows.iter().position(|c| c.flank(p)) {
+                out.insert(0, Offer::Tip(i));
+            } else if let Some(i) = things.cows.iter().position(|c| c.saddle(p.pos)) {
+                out.insert(0, Offer::Mount(i));
             }
             if self.machete && things.thicket.as_ref().is_some_and(|q| q.reach(p.pos, p.face)) {
                 out.insert(0, Offer::Hack);
@@ -1092,6 +1109,10 @@ impl Sports {
             p.chair = None;
             p.enter(State::Air);
         }
+        if (pressed || input.jump) && p.state == State::Cow {
+            crate::cow::dismount(p, things, w);
+            input.jump = false;
+        }
         if self.queue {
             // Setzt sich, sobald ein Sessel vorbeikommt
             let gate = things.lift.as_ref().and_then(|l| l.gate(p.pos).filter(|_| p.state == State::Ground).map(|k| l.arriving(k)));
@@ -1310,6 +1331,26 @@ impl Sports {
                     Some(Offer::Cache(i)) => {
                         // Gleich herausnehmen, damit nichts doppelt gefunden wird
                         self.act = Act::Take { at: things.caches.remove(i).pos, t: 0.0 };
+                    }
+                    Some(Offer::Tip(i)) if p.push_t <= 0.0 => {
+                        use crate::cow::Shove;
+                        p.push_t = 0.32;
+                        let c = &mut things.cows[i];
+                        let (say, long) = match c.shove(p.pos) {
+                            Shove::Good => ("HAU RUCK!", 0.8),
+                            Shove::Early => ("FALSCHER MOMENT! SCHUBSE, WENN SIE WEGSCHWINGT.", 2.4),
+                            Shove::Fed => {
+                                self.noises.push(Noise::Moo);
+                                ("DER KUH REICHT ES, SIE GEHT.", 2.6)
+                            }
+                        };
+                        self.noises.push(Noise::Rustle);
+                        self.message = Some((say.to_string(), long));
+                    }
+                    Some(Offer::Tip(_) | Offer::Dismount) => {}
+                    Some(Offer::Mount(i)) => {
+                        crate::cow::mount(p, things, i);
+                        self.noises.push(Noise::Moo);
                     }
                     Some(Offer::Feed) => self.act = Act::Feed { t: 0.0 },
                     Some(Offer::Use(Tool::Bow)) => {

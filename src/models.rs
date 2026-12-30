@@ -342,9 +342,14 @@ pub enum Item {
     Goat,
     GoatHead,
     GoatLeg,
+    Cow,
+    CowBrown,
+    CowHead,
+    CowHeadBrown,
+    CowLeg,
 }
 
-pub const ITEMS: [Item; 56] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::Wing, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg];
+pub const ITEMS: [Item; 61] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::Wing, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg];
 
 const EARTH: Vec3 = vec3(0.42, 0.28, 0.18);
 const WOOD: Vec3 = vec3(0.52, 0.32, 0.17);
@@ -793,6 +798,41 @@ pub fn item(i: Item) -> Model {
             m.rod(vec3(0.0, 0.06, 0.0), vec3(0.0, -0.22, 0.01), 0.070, 0.042, 7, GOAT, 0.4);
             m.rod(vec3(0.0, -0.22, 0.01), vec3(0.0, -0.44, 0.0), 0.040, 0.034, 6, GOAT * 0.92, 0.3);
             m.cuboid(vec3(0.0, -0.465, 0.012), vec3(0.042, 0.035, 0.052), DARK);
+        }
+        Item::Cow | Item::CowBrown => {
+            // Rumpf mit Flecken, Hals, Euter und Schwanz; Hufe im Ursprung, Blick nach +Z
+            let spot = if matches!(i, Item::Cow) { DARK } else { vec3(0.58, 0.32, 0.18) };
+            m.blob(vec3(0.0, 1.15, 0.0), vec3(0.43, 0.45, 0.92), 0.03, 3, false, COW, 0.4, 21);
+            for (x, y, z, r) in [(0.20, 1.28, 0.34, 0.34), (-0.22, 1.20, -0.10, 0.36), (0.22, 1.12, -0.48, 0.32), (-0.14, 1.32, 0.56, 0.24), (-0.10, 1.32, -0.62, 0.22)] {
+                m.blob(vec3(x, y, z), vec3(0.245, r * 0.82, r), 0.10, 2, false, spot, 0.3, (z * 10.0) as i32 + 40);
+            }
+            m.rod(vec3(0.0, 1.20, 0.62), vec3(0.0, 1.42, 0.90), 0.27, 0.17, 10, COW, 0.3);
+            m.rod(vec3(0.0, 1.27, 0.80), vec3(0.0, 1.31, 0.85), 0.235, 0.225, 10, vec3(0.80, 0.22, 0.20), 0.0);
+            m.rod(vec3(0.0, 1.10, 0.98), vec3(0.0, 0.96, 0.98), 0.04, 0.085, 8, vec3(0.94, 0.74, 0.22), 0.0);
+            m.blob(vec3(0.0, 0.76, -0.42), vec3(0.17, 0.12, 0.20), 0.0, 2, false, vec3(0.95, 0.68, 0.66), 0.0, 23);
+            m.rod(vec3(0.0, 1.38, -0.86), vec3(0.0, 0.80, -1.02), 0.035, 0.022, 6, COW * 0.95, 0.2);
+            m.blob(vec3(0.0, 0.72, -1.03), vec3(0.055, 0.12, 0.055), 0.1, 1, false, spot, 0.3, 24);
+        }
+        Item::CowHead | Item::CowHeadBrown => {
+            // Ursprung am Genick
+            let spot = if matches!(i, Item::CowHead) { DARK } else { vec3(0.58, 0.32, 0.18) };
+            m.blob(vec3(0.0, 0.14, 0.18), vec3(0.17, 0.18, 0.23), 0.02, 2, false, COW, 0.3, 25);
+            m.rod(vec3(0.0, 0.12, 0.28), vec3(0.0, 0.03, 0.52), 0.145, 0.125, 9, COW, 0.2);
+            m.blob(vec3(0.0, 0.01, 0.54), vec3(0.145, 0.115, 0.085), 0.0, 2, false, vec3(0.95, 0.70, 0.68), 0.0, 26);
+            for s in [-1.0, 1.0] {
+                m.blob(vec3(s * 0.105, 0.18, 0.20), vec3(0.085, 0.125, 0.15), 0.05, 2, false, spot, 0.2, 27);
+                m.blob(vec3(s * 0.27, 0.20, 0.08), vec3(0.13, 0.045, 0.07), 0.0, 1, false, spot, 0.2, 28);
+                m.blob(vec3(s * 0.150, 0.20, 0.31), vec3(0.036, 0.042, 0.040), 0.0, 1, false, vec3(0.98, 0.98, 0.96), 0.0, 29);
+                m.cuboid(vec3(s * 0.182, 0.20, 0.325), vec3(0.008, 0.020, 0.018), DARK * 0.4);
+                m.cuboid(vec3(s * 0.055, 0.03, 0.622), vec3(0.018, 0.018, 0.008), vec3(0.62, 0.36, 0.36));
+                m.rod(vec3(s * 0.10, 0.29, 0.12), vec3(s * 0.20, 0.44, 0.12), 0.036, 0.012, 6, vec3(0.88, 0.82, 0.68), 0.1);
+            }
+        }
+        Item::CowLeg => {
+            // Ursprung an der Hüfte
+            m.rod(vec3(0.0, 0.12, 0.0), vec3(0.0, -0.36, 0.01), 0.125, 0.075, 8, COW, 0.3);
+            m.rod(vec3(0.0, -0.36, 0.01), vec3(0.0, -0.70, 0.0), 0.072, 0.066, 7, COW * 0.95, 0.2);
+            m.rod(vec3(0.0, -0.68, 0.01), vec3(0.0, -0.80, 0.02), 0.076, 0.092, 7, DARK, 0.0);
         }
         Item::Bobble => m.blob(Vec3::ZERO, Vec3::splat(0.075), 0.16, 1, true, vec3(0.98, 0.96, 0.90), 0.6, 5),
         Item::Match => {
@@ -1459,6 +1499,7 @@ pub fn wreck(w: &Wreck) -> Model {
 }
 
 /// Fell der Ziege
+const COW: Vec3 = vec3(0.96, 0.95, 0.91);
 const GOAT: Vec3 = vec3(0.93, 0.90, 0.83);
 
 const KINDS: [PropKind; 9] = [
