@@ -22,6 +22,7 @@ pub struct Settings {
     pub sound: i32,
     pub camera: i32,
     pub invert: bool,
+    /// Schilder und Ballsymbole mit Entfernung zu allen Orten
     pub signs: bool,
     pub full: bool,
     pub lang: Lang,
@@ -37,7 +38,7 @@ pub const NEW: usize = 10;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sky: Sky::Day, music: 6, sound: 6, camera: 5, invert: false, signs: true, full: false, lang: Lang::German, girl: false, faces: Faces::Auto }
+        Settings { sky: Sky::Day, music: 6, sound: 6, camera: 5, invert: false, signs: false, full: false, lang: Lang::German, girl: false, faces: Faces::Auto }
     }
 }
 
@@ -75,7 +76,7 @@ impl Settings {
         let sky = match self.sky { Sky::Day => "tag", Sky::Night => "nacht", Sky::Auto => "auto" };
         let faces = match self.faces { Faces::Auto => "auto", Faces::Xbox => "xbox", Faces::Swapped => "vertauscht" };
         let (i, s, f, g) = (self.invert as i32, self.signs as i32, self.full as i32, self.girl as i32);
-        format!("himmel={sky}\nmusik={}\ngeraeusche={}\nkamera={}\numkehren={i}\nschilder={s}\nvollbild={f}\nsprache={}\nmaedchen={g}\ntasten={faces}\n", self.music, self.sound, self.camera, self.lang.code())
+        format!("himmel={sky}\nmusik={}\ngeraeusche={}\nkamera={}\numkehren={i}\nwegweiser={s}\nvollbild={f}\nsprache={}\nmaedchen={g}\ntasten={faces}\n", self.music, self.sound, self.camera, self.lang.code())
     }
 
     /// Unbekanntes und Kaputtes wird übergangen.
@@ -98,7 +99,8 @@ impl Settings {
                 "geraeusche" => s.sound = n.clamp(0, 10),
                 "kamera" => s.camera = n.clamp(1, 10),
                 "umkehren" => s.invert = n != 0,
-                "schilder" => s.signs = n != 0,
+                // Früher „schilder“ und anfangs an; der neue Name lässt sie überall erst einmal aus
+                "wegweiser" => s.signs = n != 0,
                 "vollbild" => s.full = n != 0,
                 "maedchen" => s.girl = n != 0,
                 _ => {}
@@ -163,7 +165,7 @@ pub fn draw(c: &mut Canvas, set: &Settings, (row, sure): (usize, bool), pad: boo
         ("GERÄUSCHE", Err(set.sound)),
         ("KAMERATEMPO", Err(set.camera)),
         ("KAMERA HOCH/RUNTER TAUSCHEN", Ok(yes(set.invert))),
-        ("BLAUE SCHILDER", Ok(yes(set.signs))),
+        ("SCHILDER MIT ENTFERNUNG", Ok(yes(set.signs))),
         ("VOLLBILD", Ok(yes(set.full))),
         ("SPRACHE / LANGUAGE", Ok(set.lang.name())),
         ("SPIELFIGUR", Ok(if set.girl { "MÄDCHEN" } else { "JUNGE" })),
@@ -193,6 +195,8 @@ pub fn draw(c: &mut Canvas, set: &Settings, (row, sure): (usize, bool), pad: boo
     let info = match set.sky {
         _ if row == NEW && sure => format!("NOCHMAL {go}: PUNKTE UND FUNDE BEGINNEN VON VORN."),
         _ if row == NEW => format!("{go}: EINE ANDERE, ZUFÄLLIGE WELT."),
+        _ if row == 5 => "ZEIGEN DEN WEG ZU DEN ORTEN UND PLÄTZEN.".to_string(),
+        _ if row == 6 => "F11 SCHALTET AUCH MITTEN IM SPIEL UM.".to_string(),
         _ if row == 9 => "AUTOMATISCH ERKENNT 8BITDO UND NINTENDO.".to_string(),
         Sky::Auto => format!("ES IST {h:02}:{m:02} UHR. DUNKEL VON 21 BIS 7 UHR."),
         Sky::Night => "NACHTS FINDEST DU BEIM GRABEN FEUERWERK.".to_string(),
@@ -212,7 +216,7 @@ mod tests {
         for (row, d) in [(0, -1), (1, 1), (2, -1), (3, 1), (4, 1), (5, 1), (6, 1), (7, -1), (8, 1), (9, -1)] {
             s.change(row, d);
         }
-        assert_eq!(s, Settings { sky: Sky::Auto, music: 7, sound: 5, camera: 6, invert: true, signs: false, full: true, lang: Lang::Spanish, girl: true, faces: Faces::Swapped });
+        assert_eq!(s, Settings { sky: Sky::Auto, music: 7, sound: 5, camera: 6, invert: true, signs: true, full: true, lang: Lang::Spanish, girl: true, faces: Faces::Swapped });
         assert_eq!(Settings::parse(&s.write()), s);
         assert_eq!(Settings::parse("musik=99\nquatsch\nkamera=x\nhimmel=?"), Settings { music: 10, ..Default::default() });
         for _ in 0..30 {

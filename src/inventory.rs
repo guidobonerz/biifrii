@@ -55,11 +55,16 @@ pub enum Tool {
     Icicle,
     Chisel,
     Cord,
+    Walkman,
+    Beans,
+    Pot,
+    Pail,
+    Stool,
 }
 
-pub const TOOLS: [Tool; 41] = [
+pub const TOOLS: [Tool; 46] = [
     Tool::Hands, Tool::Stones, Tool::Spade, Tool::Axe, Tool::Golf, Tool::Hammer, Tool::Bat, Tool::Harpoon, Tool::Rod, Tool::Camp, Tool::Saw, Tool::Can, Tool::Gun, Tool::Duck, Tool::Fish, Tool::Wood, Tool::Grate, Tool::Stick, Tool::Coin, Tool::Drink, Tool::Remote, Tool::Rockets, Tool::Matches, Tool::Ski, Tool::Sled, Tool::Knife, Tool::Machete, Tool::Bow, Tool::Flute, Tool::Salt,
-    Tool::Mud, Tool::Picker, Tool::Fruit, Tool::Fork, Tool::Band, Tool::Sling, Tool::Banger, Tool::Nuts, Tool::Icicle, Tool::Chisel, Tool::Cord,
+    Tool::Mud, Tool::Picker, Tool::Fruit, Tool::Fork, Tool::Band, Tool::Sling, Tool::Banger, Tool::Nuts, Tool::Icicle, Tool::Chisel, Tool::Cord, Tool::Walkman, Tool::Beans, Tool::Pot, Tool::Pail, Tool::Stool,
 ];
 const COLS: i32 = 10;
 
@@ -107,6 +112,11 @@ impl Tool {
             Tool::Icicle => "EISZAPFEN",
             Tool::Chisel => "MEISSEL",
             Tool::Cord => "GUMMISEIL",
+            Tool::Walkman => "WALKMAN",
+            Tool::Beans => "ZAUBERBOHNEN",
+            Tool::Pot => "GIESSKANNE",
+            Tool::Pail => "EIMER",
+            Tool::Stool => "MELKSCHEMEL",
         }
     }
 
@@ -153,6 +163,11 @@ impl Tool {
             Tool::Icicle => "AM UFER WERFEN. DANN FRIERT DER SEE ZU.",
             Tool::Chisel => "MACHT MIT DEM HAMMER AUS EINEM FELSEN KUNST.",
             Tool::Cord => "FÜR DEN SPRUNG VON EINER BRÜCKE.",
+            Tool::Walkman => "WECHSELT ÜBERALL DIE MUSIK, OHNE MÜNZE.",
+            Tool::Beans => "AUF FREIEM BODEN EINPFLANZEN, DANN GIESSEN.",
+            Tool::Pot => "OHNE WASSER WÄCHST KEINE BOHNE.",
+            Tool::Pail => "MIT EINEM SCHEMEL ZUSAMMEN ZUM KÜHEMELKEN.",
+            Tool::Stool => "MIT EINEM EIMER ZUSAMMEN ZUM KÜHEMELKEN.",
         }
     }
 
@@ -199,6 +214,11 @@ impl Tool {
             Tool::Icicle => Item::Icicle,
             Tool::Chisel => Item::Chisel,
             Tool::Cord => Item::Cord,
+            Tool::Walkman => Item::Walkman,
+            Tool::Beans => Item::Beans,
+            Tool::Pot => Item::Pot,
+            Tool::Pail => Item::Pail,
+            Tool::Stool => Item::Stool,
         }
     }
 
@@ -224,7 +244,10 @@ impl Tool {
             Tool::Wood => matches!(o, Offer::Camp(Job::Stack, _)),
             Tool::Can => matches!(o, Offer::Spray(..)),
             Tool::Duck => matches!(o, Offer::Float(_) | Offer::Fling(_)),
-            Tool::Coin => matches!(o, Offer::Juke(_)),
+            Tool::Coin => matches!(o, Offer::Juke(_) | Offer::Fun(Fun::Cone(_))),
+            Tool::Beans => matches!(o, Offer::Fun(Fun::Sow(_))),
+            Tool::Pot => matches!(o, Offer::Fun(Fun::Water)),
+            Tool::Pail | Tool::Stool => matches!(o, Offer::Fun(Fun::Milk(_))),
             Tool::Remote => matches!(o, Offer::Door(_)),
             Tool::Rockets => matches!(o, Offer::Light(_)),
             Tool::Matches => matches!(o, Offer::Light(_) | Offer::Bang(_)),
@@ -237,7 +260,7 @@ impl Tool {
 
     /// Geht immer, auch ohne Ziel vor der Figur.
     pub fn anywhere(self) -> bool {
-        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow | Tool::Mud | Tool::Fruit | Tool::Sling)
+        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow | Tool::Mud | Tool::Fruit | Tool::Sling | Tool::Walkman)
     }
 }
 
@@ -259,6 +282,7 @@ impl Sports {
             Tool::Fruit => Some(self.fruit),
             Tool::Banger => Some(self.bangers),
             Tool::Nuts => Some(self.nuts),
+            Tool::Beans => Some(self.beans),
             Tool::Icicle => Some(self.icicles),
             _ => None,
         }
@@ -282,6 +306,10 @@ impl Sports {
             Tool::Sling => self.sling,
             Tool::Chisel => self.chisel,
             Tool::Cord => self.cord,
+            Tool::Walkman => self.walkman,
+            Tool::Pot => self.pot,
+            Tool::Pail => self.pail,
+            Tool::Stool => self.stool,
             _ => self.amount(t) != Some(0),
         }
     }

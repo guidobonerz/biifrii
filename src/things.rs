@@ -19,6 +19,7 @@ pub enum Kind {
     Basket,
 }
 
+#[derive(Clone)]
 pub struct Ball {
     pub id: u32,
     pub pos: Vec3,
@@ -234,6 +235,8 @@ pub struct Things {
     pub garage: Option<Garage>,
     /// Höhle: gebaut wie die Garage, nur ohne Tor
     pub cave: Option<Garage>,
+    /// Kammer hinter dem Wasserfall, Zwergenmine
+    pub rooms: Vec<Garage>,
     pub lift: Option<crate::mountain::Lift>,
     pub goat: Option<crate::goat::Goat>,
     pub cows: Vec<crate::cow::Cow>,
@@ -261,6 +264,14 @@ pub struct Things {
     pub park: crate::park::Park,
     /// Turm mit Wendeltreppe
     pub spire: Option<crate::bird::Spire>,
+    /// Fußballtore in der Nähe, ihr Dachnetz trägt
+    pub goals: Vec<crate::world::Site>,
+    /// Minigolfbahnen, zum Darüberlaufen
+    pub golf: Vec<crate::world::Site>,
+    pub slalom: Option<crate::mountain::Slalom>,
+    /// Softeisautomat und die gepflanzte Bohne
+    pub gelato: Option<crate::vine::Gelato>,
+    pub vine: Option<crate::vine::Vine>,
     /// Schlauchboot, Felsen und Münzen im Fluss
     pub raft: Option<crate::river::Raft>,
     /// Zugefrorene Seen und Löcher darin
@@ -326,10 +337,12 @@ impl Things {
         self.solids.clear();
         self.solids.extend(self.walls.iter().filter(|w| near(w.pos)).filter_map(Wall::solid));
         self.solids.extend(self.wrecks.iter().filter(|w| near(w.pos)).flat_map(Wreck::solids));
-        self.solids.extend(self.garage.iter().chain(&self.cave).filter(|g| near(g.spot.pos)).flat_map(Garage::solids));
+        self.solids.extend(self.garage.iter().chain(&self.cave).chain(&self.rooms).filter(|g| near(g.spot.pos)).flat_map(Garage::solids));
         self.solids.extend(self.lift.iter().flat_map(|l| l.solids()).filter(|s| s.mid.distance(center) < 75.0));
         self.solids.extend(self.thicket.iter().filter(|q| near(q.spot.pos)).filter_map(Thicket::solid));
         self.solids.extend(self.cave.iter().filter(|g| near(g.spot.pos)).map(|g| table_solid(&g.spot)));
+        self.solids.extend(self.rooms.get(1).filter(|g| near(g.spot.pos)).map(|g| g.spot.solid(0.0, crate::mine::CART, vec2(0.62, 0.95), g.spot.pos.y - 0.5, g.spot.pos.y + 1.05, false)));
+        self.solids.extend(self.gelato.iter().filter(|q| near(q.pos)).map(|q| q.solid()));
         self.solids.extend(self.jukes.iter().filter(|(p, _)| near(*p)).map(|(p, yaw)| Solid {
             mid: flat(*p),
             axis: vec2(yaw.cos(), -yaw.sin()),
@@ -370,9 +383,19 @@ impl Things {
         .map(|(_, i, at)| (i, at))
     }
 
-    /// Lauffläche einer Brücke unter `p`.
+    /// Höhe des Dachnetzes, wenn ein Fußballtor über oder unter `p` steht.
+    pub fn net_above(&self, p: Vec3) -> Option<f32> {
+        use crate::sports::{GOAL_DEEP, GOAL_HALF, GOAL_HIGH};
+        self.goals.iter().find_map(|s| {
+            let d = flat(p) - s.target();
+            let (x, z) = (d.dot(vec2(-s.dir.y, s.dir.x)), d.dot(s.dir));
+            (x.abs() < GOAL_HALF + 0.1 && (-0.1..GOAL_DEEP + 0.1).contains(&z)).then_some(s.h + GOAL_HIGH)
+        })
+    }
+
+    /// Lauffläche unter `p`: Brücke, Steg, Minigolfbahn, Dachnetz und Ähnliches.
     pub fn deck(&self, p: Vec3, extra: f32) -> Option<f32> {
-        self.bridges.iter().filter_map(|b| b.top(flat(p), extra)).chain(self.forest.as_ref().and_then(|f| f.top(p, extra))).chain(self.park.top(p)).chain(self.frozen(p)).chain(self.spire.as_ref().and_then(|s| s.top(p))).find(|y| p.y > y - 0.45)
+        self.bridges.iter().filter_map(|b| b.top(flat(p), extra)).chain(self.forest.as_ref().and_then(|f| f.top(p, extra))).chain(self.park.top(p)).chain(self.frozen(p)).chain(self.spire.as_ref().and_then(|s| s.top(p))).chain(self.vine.as_ref().and_then(|v| v.top(p))).chain(self.golf.iter().filter_map(|s| s.felt(flat(p)))).chain(self.net_above(p).filter(|y| p.y > y - 0.3)).find(|y| p.y > y - 0.45)
     }
 
     /// Schießt eine Farbkugel ab.
@@ -775,9 +798,10 @@ impl Things {
 
     pub fn update(&mut self, w: &World, center: Vec3, time: f32, dt: f32) {
         self.solids.truncate(self.fixed);
+        self.goals = w.sites_near(flat(center), 40.0).into_iter().filter(|s| s.kind == Kind::Soccer).collect();
         self.gather(flat(center));
         self.fixed = self.solids.len();
-        let cows = self.cows.iter().enumerate().filter(|(i, c)| self.ridden != Some(*i) && (c.pos - center).length() < 75.0);
+        let cows = self.cows.iter().enumerate().filter(|(i, c)| self.ridden != Some(*i) && c.held <= 0.0 && (c.pos - center).length() < 75.0);
         self.solids.extend(cows.map(|(_, c)| c.solid()));
         let near = |p: Vec3| (p.x - center.x).abs().max((p.z - center.z).abs()) < ACTIVE;
         for i in 0..self.crates.len() {
@@ -795,7 +819,7 @@ impl Things {
         }
         let (crates, solids, bridges) = (&self.crates, &self.solids, &self.bridges);
         for b in self.balls.iter_mut().filter(|b| (near(b.pos) || b.vel != Vec3::ZERO) && !b.held) {
-            step_ball(b, w, crates, solids, bridges, dt);
+            step_ball(b, w, crates, solids, bridges, time, dt);
         }
         // Was in einer Schlucht verschwindet, ist weg.
         let kept = |p: Vec3| w.sample(p.x, p.z).1 - p.y < 11.0;
@@ -859,7 +883,7 @@ impl Things {
         let ahead = w.height(q.x + n.x * HALF, q.z + n.y * HALF);
         let rise = ahead - w.height(p.x, p.z).max(p.y);
         let walled = self.solids.iter().any(|s| s.nearest(flat(q)).distance(flat(q)) < HALF && q.y < s.top - 0.3 && q.y + SIZE > s.low);
-        if walled || rise > 0.75 || self.blocked(i, q) || w.push_out(&mut q, HALF) {
+        if walled || rise > 0.75 || self.blocked(i, q) || w.keep_out(&mut q, HALF) {
             return false;
         }
         self.crates[i].pos = q;
@@ -867,10 +891,13 @@ impl Things {
     }
 }
 
-fn step_ball(b: &mut Ball, w: &World, crates: &[Crate], solids: &[Solid], bridges: &[Bridge], dt: f32) {
+pub fn step_ball(b: &mut Ball, w: &World, crates: &[Crate], solids: &[Solid], bridges: &[Bridge], clock: f32, dt: f32) {
+    // Liegt er auf einer Minigolfbahn, zählt der Filz statt des Rasens
+    let course = if b.kind == Kind::Golf { w.golf().find(|s| s.center.distance(flat(b.pos)) < crate::world::SITE_R) } else { None };
+    let floor = |p: Vec3| course.and_then(|s| s.felt(flat(p)));
     b.cooldown -= dt;
     b.last = b.pos;
-    let ground = w.height(b.pos.x, b.pos.z);
+    let ground = floor(b.pos).unwrap_or_else(|| w.height(b.pos.x, b.pos.z));
     // Ruhende Bälle kosten nichts.
     if b.vel == Vec3::ZERO && (b.pos.y - b.r - ground).abs() < 0.02 {
         return;
@@ -882,13 +909,17 @@ fn step_ball(b: &mut Ball, w: &World, crates: &[Crate], solids: &[Solid], bridge
         b.vel *= vec3((-0.9 * dt).exp(), (-5.0 * dt).exp(), (-0.9 * dt).exp());
     }
     b.pos += b.vel * dt;
-    let h = w.height(b.pos.x, b.pos.z);
-    let n = w.normal(b.pos.x, b.pos.z);
+    if let Some(s) = course {
+        s.cushion(b, clock);
+    }
+    let felt = floor(b.pos);
+    let h = felt.unwrap_or_else(|| w.height(b.pos.x, b.pos.z));
+    let n = course.filter(|_| felt.is_some()).map_or_else(|| w.normal(b.pos.x, b.pos.z), |s| s.felt_normal(flat(b.pos)));
     // Abstand zur Oberfläche entlang der Normalen
     let gap = (b.pos.y - h) * n.y - b.r;
     if gap < 0.0 {
         b.pos -= n * gap;
-        b.pos.y = b.pos.y.max(w.height(b.pos.x, b.pos.z) + b.r * 0.5);
+        b.pos.y = b.pos.y.max(floor(b.pos).unwrap_or_else(|| w.height(b.pos.x, b.pos.z)) + b.r * 0.5);
         // Harter Aufprall: Das Gras schluckt beim Golfball viel Vorwärtstempo
         let vn = b.vel.dot(n);
         if b.kind == Kind::Golf && vn < -2.0 {
@@ -902,7 +933,7 @@ fn step_ball(b: &mut Ball, w: &World, crates: &[Crate], solids: &[Solid], bridge
             b.vel *= (-0.55 * dt).exp();
         }
         // Auch an sanften Hängen kommt der Golfball im Gras zur Ruhe
-        let calm = if b.kind == Kind::Golf { 0.965 } else { 0.99 };
+        let calm = if felt.is_some() { 0.996 } else if b.kind == Kind::Golf { 0.965 } else { 0.99 };
         if b.vel.length() < 0.25 && n.y > calm {
             b.vel = Vec3::ZERO;
         }

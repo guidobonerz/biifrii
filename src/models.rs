@@ -14,6 +14,7 @@ pub struct PropVert {
     pub normal: Vec3,
     pub color: Vec3,
     /// Unruhe der Oberfläche: 0 glatt, 1 Laub, ab 2 Rinde.
+    /// Negativ: So weit schwingt die Stelle in der Strömung mit.
     pub rough: f32,
 }
 
@@ -38,7 +39,7 @@ fn rnd(a: i32, b: i32, s: u32) -> f32 {
 }
 
 impl Model {
-    fn vert(&mut self, pos: Vec3, normal: Vec3, color: Vec3, rough: f32) -> u32 {
+    pub fn vert(&mut self, pos: Vec3, normal: Vec3, color: Vec3, rough: f32) -> u32 {
         self.v.push(PropVert { pos, normal: normal.normalize_or(Vec3::Y), color, rough });
         self.v.len() as u32 - 1
     }
@@ -291,9 +292,94 @@ fn build(kind: PropKind, v: i32, fine: u32) -> Model {
                 m.rod(top + d * 0.32, top + d * 0.44, 0.012, 0.004, 3, STEM, 0.1);
             }
         }
+        PropKind::Lily => {
+            const PADS: [Vec3; 3] = [vec3(0.26, 0.58, 0.28), vec3(0.34, 0.66, 0.30), vec3(0.22, 0.50, 0.30)];
+            const PETAL: [Vec3; 3] = [vec3(0.98, 0.72, 0.84), vec3(0.98, 0.96, 0.94), vec3(0.99, 0.88, 0.45)];
+            let root = vec3(0.0, -2.6, 0.0);
+            for k in 0..6 {
+                let a = k as f32 * 2.4 + v as f32;
+                let r = 0.26 + 0.17 * rnd(k, v, 31);
+                let at = vec3(a.cos(), 0.0, a.sin()) * (0.16 + 0.17 * k as f32) + Vec3::Y * (0.10 + 0.012 * (k % 3) as f32);
+                pad(&mut m, at, r, rnd(k, v, 32) * TAU, PADS[k as usize % 3]);
+                if k % 2 == 0 {
+                    m.rod(root, at - Vec3::Y * 0.02, 0.012, 0.012, 3, STEM, 0.1);
+                }
+            }
+            for k in 0..1 + v % 2 {
+                let head = vec3(0.10 - 0.62 * k as f32, 0.15, 0.30 - 0.75 * k as f32);
+                for (ring, (n, up, l)) in [(8, 0.35, 0.17), (6, 1.1, 0.13)].into_iter().enumerate() {
+                    for q in 0..n {
+                        let a = (q as f32 + 0.5 * ring as f32) / n as f32 * TAU;
+                        let d = vec3(a.cos(), up, a.sin()).normalize();
+                        let side = d.cross(Vec3::Y).normalize();
+                        m.gem(head + d * l, d * l, side.cross(d) * 0.022, side * 0.055, PETAL[v as usize % 3] * if ring == 0 { 0.92 } else { 1.0 });
+                    }
+                }
+                m.gem(head + Vec3::Y * 0.09, Vec3::X * 0.05, Vec3::Y * 0.05, Vec3::Z * 0.05, vec3(0.98, 0.76, 0.18));
+            }
+        }
+        PropKind::Weed => {
+            // Büschel aus langen Halmen
+            const TONES: [Vec3; 3] = [vec3(0.30, 0.66, 0.34), vec3(0.42, 0.72, 0.30), vec3(0.66, 0.34, 0.36)];
+            for k in 0..9 {
+                let a = rnd(k, v, 33) * TAU;
+                let foot = vec3(a.cos(), 0.0, a.sin()) * 0.34 * rnd(k, v, 34).sqrt() - Vec3::Y * 0.12;
+                let h = 0.45 + 0.45 * rnd(k, v, 35);
+                let lean = vec3(a.cos(), 0.0, a.sin()) * 0.16;
+                let (mid, top) = (foot + lean * 0.4 + Vec3::Y * h * 0.6, foot + lean * 1.6 + Vec3::Y * (h + 0.12));
+                let c = TONES[if v == 2 { 2 } else { k as usize % 2 }];
+                m.rod(foot, mid, 0.030, 0.034, 3, c * 0.85, 0.1);
+                m.rod(mid, top, 0.034, 0.004, 3, c, 0.1);
+            }
+            sway(&mut m);
+        }
+        PropKind::Kelp => {
+            // Hohe Ranken mit Blättern nach beiden Seiten
+            for k in 0..4 {
+                let a = k as f32 * 1.9 + v as f32;
+                let foot = vec3(a.cos(), 0.0, a.sin()) * 0.30 - Vec3::Y * 0.1;
+                let h = 1.35 + 0.65 * rnd(k, v, 36);
+                let at = |t: f32| foot + vec3((t * 5.0 + a).sin() * 0.10, h * t, (t * 4.0 + a).cos() * 0.10);
+                let c = [vec3(0.22, 0.54, 0.30), vec3(0.36, 0.58, 0.24)][k as usize % 2];
+                for s in 0..6 {
+                    let (p, q) = (at(s as f32 / 6.0), at((s + 1) as f32 / 6.0));
+                    m.rod(p, q, 0.022, 0.018, 3, c * 0.8, 0.1);
+                    for side in [-1.0, 1.0] {
+                        let b = a + s as f32 * 1.3;
+                        let d = vec3(b.cos() * side, 0.55, b.sin() * side).normalize();
+                        let l = 0.17 - 0.012 * s as f32;
+                        let w = d.cross(Vec3::Y).normalize();
+                        m.gem(q + d * l, d * l, w.cross(d) * 0.012, w * 0.05, c);
+                    }
+                }
+            }
+            sway(&mut m);
+        }
         PropKind::Gone => {}
     }
     m
+}
+
+/// Seerosenblatt mit Kerbe, oben und unten geschlossen.
+fn pad(m: &mut Model, at: Vec3, r: f32, turn: f32, color: Vec3) {
+    const N: u32 = 11;
+    for (up, tone) in [(Vec3::Y, 1.0), (-Vec3::Y, 0.6)] {
+        let mid = m.vert(at + up * 0.004, up, color * tone * 1.1, 0.3);
+        for s in 0..=N {
+            let d = Vec2::from_angle(turn + 0.25 + (TAU - 0.5) * s as f32 / N as f32) * r;
+            m.vert(at + vec3(d.x, 0.0, d.y) + up * 0.004, up, color * tone, 0.3);
+            if s < N {
+                m.i.extend([mid, mid + 1 + s, mid + 2 + s]);
+            }
+        }
+    }
+}
+
+/// Je höher über der Wurzel, desto weiter schwingt es mit.
+fn sway(m: &mut Model) {
+    for q in &mut m.v {
+        q.rough = -0.09 * q.pos.y.max(0.0).powf(1.3);
+    }
 }
 
 /// Einzelne Gegenstände. Werkzeuge: Griff im Ursprung, Stiel nach +Y, Schlagrichtung +Z.
@@ -425,9 +511,45 @@ pub enum Item {
     /// Kuhbeine unter dem Gelenk
     CowShin,
     CowHindShin,
+    Walkman,
+    /// Wellenkamm der Stromschnellen
+    Wave,
+    /// Aus `mine`
+    Fall,
+    Dwarf,
+    DwarfGreen,
+    DwarfPick,
+    DwarfHand,
+    Olm,
+    OlmTail,
+    /// Aus `vine`
+    Cone,
+    ConePink,
+    ConeBrown,
+    Beans,
+    Pot,
+    Mound,
+    VineStem,
+    VineLeaf,
+    VinePad,
+    RugStrip,
+    RugGold,
+    RugEnd,
+    RugFringe,
+    /// Aus `mountain`
+    GateRed,
+    GateBlue,
+    GateGreen,
+    /// Aus `minigolf`
+    Mill,
+    /// Aus `milk`
+    Pail,
+    Stool,
+    Milk,
+    Squirt,
 }
 
-pub const ITEMS: [Item; 122] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::WingArm, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg, Item::Mudball, Item::Picker, Item::Apple, Item::Fork, Item::Band, Item::Sling, Item::SlingDrawn, Item::Tin, Item::TinBlue, Item::Pat, Item::Banger, Item::Beam, Item::Grip, Item::CowHind, Item::Balloon, Item::ShroomGreen, Item::ShroomBrown, Item::ShroomFly, Item::ShroomBit, Item::Nose, Item::Eyes, Item::DragonBody, Item::DragonHead, Item::DragonTail, Item::DragonWing, Item::DragonLeg, Item::Pigtail, Item::Skirt, Item::Nut, Item::Nuts, Item::Icicle, Item::Cord, Item::Chisel, Item::Mallet, Item::Squirrel, Item::Finch, Item::FinchWing, Item::StatueSquirrel, Item::StatueDuck, Item::StatueCow, Item::StatueDragon, Item::Block, Item::Bed, Item::Football, Item::Rope, Item::Chute2, Item::IceHole, Item::Skate, Item::WingHand, Item::Bird, Item::BirdTail, Item::BirdArm, Item::BirdHand, Item::Hoop, Item::HoopNext, Item::Raft, Item::Paddle, Item::RiverRock, Item::Foam, Item::CowShin, Item::CowHindShin];
+pub const ITEMS: [Item; 152] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::WingArm, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg, Item::Mudball, Item::Picker, Item::Apple, Item::Fork, Item::Band, Item::Sling, Item::SlingDrawn, Item::Tin, Item::TinBlue, Item::Pat, Item::Banger, Item::Beam, Item::Grip, Item::CowHind, Item::Balloon, Item::ShroomGreen, Item::ShroomBrown, Item::ShroomFly, Item::ShroomBit, Item::Nose, Item::Eyes, Item::DragonBody, Item::DragonHead, Item::DragonTail, Item::DragonWing, Item::DragonLeg, Item::Pigtail, Item::Skirt, Item::Nut, Item::Nuts, Item::Icicle, Item::Cord, Item::Chisel, Item::Mallet, Item::Squirrel, Item::Finch, Item::FinchWing, Item::StatueSquirrel, Item::StatueDuck, Item::StatueCow, Item::StatueDragon, Item::Block, Item::Bed, Item::Football, Item::Rope, Item::Chute2, Item::IceHole, Item::Skate, Item::WingHand, Item::Bird, Item::BirdTail, Item::BirdArm, Item::BirdHand, Item::Hoop, Item::HoopNext, Item::Raft, Item::Paddle, Item::RiverRock, Item::Foam, Item::CowShin, Item::CowHindShin, Item::Walkman, Item::Wave, Item::Fall, Item::Dwarf, Item::DwarfGreen, Item::DwarfPick, Item::DwarfHand, Item::Olm, Item::OlmTail, Item::Cone, Item::ConePink, Item::ConeBrown, Item::Beans, Item::Pot, Item::Mound, Item::VineStem, Item::VineLeaf, Item::VinePad, Item::RugStrip, Item::RugGold, Item::RugEnd, Item::RugFringe, Item::GateRed, Item::GateBlue, Item::GateGreen, Item::Mill, Item::Pail, Item::Stool, Item::Milk, Item::Squirt];
 
 const EARTH: Vec3 = vec3(0.42, 0.28, 0.18);
 const WOOD: Vec3 = vec3(0.52, 0.32, 0.17);
@@ -1003,7 +1125,12 @@ pub fn item(i: Item) -> Model {
         Item::Nut | Item::Nuts | Item::Icicle | Item::Cord | Item::Chisel | Item::Mallet | Item::Squirrel | Item::Finch | Item::FinchWing | Item::StatueSquirrel | Item::StatueDuck | Item::StatueCow | Item::StatueDragon | Item::Block => return crate::fun::model(i),
         Item::Bed | Item::Football | Item::Rope | Item::Chute2 => return crate::park::model(i),
         Item::WingArm | Item::WingHand | Item::Bird | Item::BirdTail | Item::BirdArm | Item::BirdHand | Item::Hoop | Item::HoopNext => return crate::bird::model(i),
-        Item::Raft | Item::Paddle | Item::RiverRock | Item::Foam => return crate::river::model(i),
+        Item::Raft | Item::Paddle | Item::RiverRock | Item::Foam | Item::Wave => return crate::river::model(i),
+        Item::Fall | Item::Dwarf | Item::DwarfGreen | Item::DwarfPick | Item::DwarfHand | Item::Olm | Item::OlmTail => return crate::mine::model(i),
+        Item::Cone | Item::ConePink | Item::ConeBrown | Item::Beans | Item::Pot | Item::Mound | Item::VineStem | Item::VineLeaf | Item::VinePad | Item::RugStrip | Item::RugGold | Item::RugEnd | Item::RugFringe => return crate::vine::model(i),
+        Item::GateRed | Item::GateBlue | Item::GateGreen => return crate::mountain::flag(i),
+        Item::Pail | Item::Stool | Item::Milk | Item::Squirt => return crate::milk::model(i),
+        Item::Mill => return crate::minigolf::wing_model(),
         Item::IceHole => return crate::ice::hole_model(),
         Item::Skate => return crate::ice::skate_model(),
         Item::Pigtail => {
@@ -1033,6 +1160,21 @@ pub fn item(i: Item) -> Model {
             m.cuboid(vec3(0.0, 0.08, -0.02), vec3(0.016, 0.016, 0.008), vec3(0.90, 0.20, 0.16));
             m.cuboid(vec3(0.0, 0.035, -0.02), vec3(0.016, 0.016, 0.008), vec3(0.30, 0.80, 0.35));
             m.rod(vec3(0.02, 0.12, 0.0), vec3(0.02, 0.22, 0.0), 0.007, 0.007, 5, STEEL, 0.0);
+        }
+        Item::Walkman => {
+            // Blaues Gehäuse, vorn das Fenster mit der Kassette, dazu Kopfhörer mit Schaumstoff
+            let (blue, foam, tape) = (vec3(0.16, 0.36, 0.78), vec3(1.0, 0.46, 0.12), vec3(0.94, 0.90, 0.78));
+            m.cuboid(vec3(0.0, 0.05, 0.0), vec3(0.062, 0.085, 0.022), blue);
+            m.cuboid(vec3(0.0, 0.118, 0.0), vec3(0.063, 0.018, 0.024), vec3(0.78, 0.80, 0.84));
+            m.cuboid(vec3(0.0, 0.040, 0.022), vec3(0.046, 0.052, 0.004), DARK);
+            m.cuboid(vec3(0.0, 0.040, 0.027), vec3(0.036, 0.034, 0.003), tape);
+            for s in [-1.0, 1.0] {
+                m.rod(vec3(0.017 * s, 0.040, 0.029), vec3(0.017 * s, 0.040, 0.034), 0.011, 0.011, 8, DARK, 0.0);
+                m.blob(vec3(0.088 * s, 0.075, 0.0), vec3(0.022, 0.036, 0.036), 0.05, 1, false, foam, 0.1, 3);
+            }
+            (0..3).for_each(|k| m.cuboid(vec3(-0.036 + 0.026 * k as f32, 0.143, 0.0), vec3(0.010, 0.008, 0.012), if k == 0 { foam } else { DARK * 1.4 }));
+            let band = |j: i32| { let a = j as f32 / 20.0 * TAU; vec3(a.cos() * 0.092, 0.09 + a.sin() * 0.115, 0.0) };
+            (0..10).for_each(|j| m.rod(band(j), band(j + 1), 0.007, 0.007, 5, STEEL, 0.0));
         }
         Item::Duck => {
             // Schwimmlinie im Ursprung, Schnabel nach +Z
@@ -1343,7 +1485,7 @@ pub fn garage(top: f32) -> Model {
 }
 
 /// Höhle in einer Felswand, Maße wie die Garage: roher Stein, hinten Tisch mit Fernseher und Konsole.
-pub fn cave(top: f32) -> Model {
+pub fn cave(top: f32, table: bool) -> Model {
     use crate::drive::{GATE_HALF as W, GATE_HIGH as H, ROCK_DEEP as D, ROCK_HALF as R, ROOM_DEEP, TABLE};
     let mut m = Model::default();
     let stone = vec3(0.45, 0.43, 0.50);
@@ -1390,6 +1532,9 @@ pub fn cave(top: f32) -> Model {
             let high = 0.22 + 0.10 * (k % 3) as f32;
             m.gem(vec3(x, high * 0.7, z) + lean, Vec3::X * 0.07, Vec3::Y * high + lean, Vec3::Z * 0.07, c);
         }
+    }
+    if !table {
+        return m;
     }
     // Tisch
     let (z, wide, half, high) = TABLE;
@@ -2113,8 +2258,8 @@ pub fn wreck(w: &Wreck) -> Model {
 const COW: Vec3 = vec3(0.96, 0.95, 0.91);
 const GOAT: Vec3 = vec3(0.93, 0.90, 0.83);
 
-const KINDS: [PropKind; 10] = [
-    PropKind::Tree, PropKind::Fruit, PropKind::Autumn, PropKind::Pine, PropKind::Bush, PropKind::Flower, PropKind::Grass, PropKind::Rock, PropKind::Reed, PropKind::Stump,
+const KINDS: [PropKind; 13] = [
+    PropKind::Tree, PropKind::Fruit, PropKind::Autumn, PropKind::Pine, PropKind::Bush, PropKind::Flower, PropKind::Grass, PropKind::Rock, PropKind::Reed, PropKind::Stump, PropKind::Lily, PropKind::Weed, PropKind::Kelp,
 ];
 
 pub fn small(kind: PropKind) -> bool {

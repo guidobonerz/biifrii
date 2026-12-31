@@ -22,7 +22,10 @@ mod ice;
 mod inventory;
 mod lang;
 mod mess;
+mod mine;
 mod models;
+mod milk;
+mod minigolf;
 mod mountain;
 mod music;
 mod paint;
@@ -39,6 +42,7 @@ mod sports;
 mod textures;
 mod things;
 mod title;
+mod vine;
 mod world;
 
 use drive::Ride;
@@ -52,8 +56,20 @@ use things::Kind;
 /// Angestrebte Bildhöhe in groben Pixeln.
 const LINES: f32 = 270.0;
 
+/// Größe des Fensters ohne Vollbild
+const WINDOW: (i32, i32) = (1440, 810);
+
+/// Schaltet das Vollbild um. Zurück im Fenster gilt wieder dessen alte Größe, sonst bliebe es bildschirmfüllend.
+fn show_full(full: bool) {
+    set_fullscreen(full);
+    if !full {
+        macroquad::miniquad::window::set_window_size(WINDOW.0 as u32, WINDOW.1 as u32);
+        macroquad::miniquad::window::set_window_position(60, 60);
+    }
+}
+
 fn window() -> Conf {
-    Conf { window_title: "biifrii".into(), window_width: 1440, window_height: 810, ..Default::default() }
+    Conf { window_title: "biifrii".into(), window_width: WINDOW.0, window_height: WINDOW.1, ..Default::default() }
 }
 
 /// Wegweiser zum jeweils nächsten Tor, Loch und Korb, auch durch Bäume hindurch sichtbar.
@@ -101,6 +117,10 @@ fn signs(c: &mut Canvas, g: &Game) {
     if s.angels == 0 && q.meadow.pos.distance(p) < 55.0 {
         list.push(("BLUMENWIESE", q.meadow.pos + Vec3::Y * 2.5, false));
     }
+    list.push(("ZWERGENMINE", q.mine.pos + Vec3::Y * 4.4, s.mined > 0));
+    if q.falls.pos.distance(p) < 150.0 {
+        list.push(("WASSERFALL", vec3(q.falls.pos.x, q.falls.top + 1.0, q.falls.pos.z), s.strayed));
+    }
     if let Some(q) = g.things.park.tramp.filter(|q| q.distance(p) < 60.0) {
         list.push(("TRAMPOLIN", q + Vec3::Y * 2.4, false));
     }
@@ -113,6 +133,18 @@ fn signs(c: &mut Canvas, g: &Game) {
     }
     if let Some(q) = river::berth(&g.world).filter(|q| q.distance(p) < 110.0 && g.player.tour.is_none()) {
         list.push(("RAFTING", q + Vec3::Y * 2.2, false));
+    }
+    for q in g.world.golf().filter(|q| q.center.distance(vec2(p.x, p.z)) < 60.0) {
+        list.push((q.plan().sign, vec3(q.center.x, q.h + 3.4, q.center.y), g.sports.courses >> q.course & 1 == 1));
+    }
+    if let Some(q) = g.things.gelato.as_ref().filter(|q| q.pos.distance(p) < 60.0) {
+        list.push(("EISAUTOMAT", q.pos + Vec3::Y * 3.0, false));
+    }
+    if let Some(v) = g.things.vine.as_ref().filter(|_| !g.player.carpet) {
+        list.push(("BOHNENRANKE", v.pos + Vec3::Y * if p.y - v.pos.y > 9.0 { vine::HIGH + 2.0 } else { 3.2 }, false));
+        if v.grown() && v.at.distance(v.home()) > 1.0 {
+            list.push(("TEPPICH", v.at + Vec3::Y * 1.6, false));
+        }
     }
     if let Some(b) = g.things.park.board.as_ref().filter(|b| b.pos.distance(p) < 60.0) {
         list.push(("TORWAND", b.pos + Vec3::Y * 3.2, false));
@@ -186,7 +218,7 @@ fn palette(c: &mut Canvas, g: &Game, pad: bool) {
 
 /// Anzeigen im Kinderzimmer: Aktion, und der Zettel, wenn er gelesen wird.
 fn room(c: &mut Canvas, g: &Game, pad: bool) {
-    if let Some(q) = &g.grotto {
+    if let Some(q) = g.under() {
         let t = q.offer();
         if !t.is_empty() {
             c.text_center(c.h - 30, 2, t, [255, 226, 96]);
@@ -295,8 +327,8 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
     if !paused && g.home {
         room(c, g, pad);
     } else if !paused {
-        guides(c, g);
         if show_signs {
+            guides(c, g);
             signs(c, g);
         }
         if !g.sports.remote && g.world.places().garage.pos.distance(g.player.pos) < 9.0 {
@@ -306,6 +338,9 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             let lines = if pad { ["A HALTEN: HÖHER   A TIPPEN: SALTO   X: RÜCKWÄRTSSALTO", "Y: SCHRAUBE   B HALTEN: GRÄTSCHE"] } else { ["LEERTASTE HALTEN: HÖHER, TIPPEN: SALTO   F: RÜCKWÄRTSSALTO", "G: SCHRAUBE   C HALTEN: GRÄTSCHE"] };
             c.text_center(c.h - 28, 1, lines[0], [255, 226, 96]);
             c.text_center(c.h - 18, 1, lines[1], [255, 226, 96]);
+        }
+        if !g.sports.ski && !g.sports.sled && g.things.lift.as_ref().is_some_and(|l| l.spot.pos.distance(g.player.pos) < 14.0) {
+            c.text_center(c.h - 90, 1, "FÜR DIE PISTE FEHLEN SKI ODER SCHLITTEN. SUCH IM GEBÜSCH UND IM BODEN!", WHITE);
         }
         if g.sports.coins == 0 && g.things.jukes.iter().any(|(p, _)| p.distance(g.player.pos) < 1.9) {
             c.text_center(c.h - 90, 1, "DIE JUKEBOX NIMMT GOLDMÜNZEN. GRABE NACH EINER!", WHITE);
@@ -329,6 +364,9 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         } else if g.sports.bangers > 0 && g.sports.matches == 0 && g.things.pat_near(p, face).is_some() {
             c.text_center(c.h - 90, 1, "FÜR DEN BÖLLER FEHLEN DIR ZÜNDHÖLZER.", WHITE);
         }
+        if let Some(t) = vine::hint(g).or_else(|| milk::hint(g)) {
+            c.text_center(c.h - 90, 1, t, WHITE);
+        }
         if let Some(f) = g.things.forest.as_ref().filter(|f| f.floor(p) == Some(0) && f.sill(p, face).is_none() && !matches!(g.sports.act, sports::Act::Bomb { .. })) {
             let _ = f;
             c.text_center(c.h - 90, 1, "STELL DICH ANS GELÄNDER, UM WASSERBOMBEN ZU WERFEN.", WHITE);
@@ -343,7 +381,9 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(false) => c.text_center(c.h - 30, 1, "WARTE, BIS EINER ANBEISST", WHITE),
             None => {}
         }
-        if g.player.flight > 0.0 {
+        if g.player.carpet {
+            c.text_center(c.h - 13, 1, if pad { "A HALTEN: STEIGEN   B HALTEN: SINKEN UND LANDEN" } else { "LEERTASTE HALTEN: STEIGEN   C HALTEN: LANDEN" }, WHITE);
+        } else if g.player.flight > 0.0 {
             // Restliche Flugzeit
             let (x, k) = (c.w / 2 - 50, (g.player.flight / if g.player.bird { bird::TIME } else { sports::FLIGHT }).min(1.0));
             c.text_center(8, 1, "FLUGZEIT", WHITE);
@@ -405,6 +445,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Craft) => "ZWILLE BAUEN",
             Some(Offer::Bang(_)) => "KUHFLADEN SPRENGEN",
             Some(Offer::Use(inventory::Tool::Flute)) => "FLÖTE SPIELEN",
+            Some(Offer::Use(inventory::Tool::Walkman)) => "NÄCHSTES LIED",
             Some(Offer::Flop) => "IN DIE BLUMEN WERFEN",
             Some(Offer::Lift) if g.sports.queue => "GLEICH KOMMT EIN SESSEL",
             Some(Offer::Lift) => "SESSELLIFT FAHREN",
@@ -584,7 +625,7 @@ async fn main() {
         let speed = set.camera as f32 / 5.0 * vec2(1.0, if set.invert { -1.0 } else { 1.0 });
         pad.look *= speed;
         turn *= speed;
-        let typing = game.den.writing() && game.home && game.title.is_none() && game.grotto.is_none();
+        let typing = game.den.writing() && game.home && game.title.is_none() && game.under().is_none();
         let typed: Vec<char> = std::iter::from_fn(get_char_pressed).collect();
         let was_open = typing || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         let leave = controls.back || controls.pause || is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Left);
@@ -655,7 +696,7 @@ async fn main() {
                 game.player.girl = set.girl;
                 controls.faces = set.faces;
                 if set.full != was {
-                    set_fullscreen(set.full);
+                    show_full(set.full);
                 }
                 (music.loud, music.sound) = (set.music as f32 / 6.0, set.sound as f32 / 6.0);
                 if r == 2 {
@@ -740,7 +781,7 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::F11) {
             set.full = !set.full;
-            set_fullscreen(set.full);
+            show_full(set.full);
             set.save();
         }
         paused ^= controls.pause && !was_open && game.title.is_none();

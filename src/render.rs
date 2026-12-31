@@ -2,6 +2,7 @@
 //! Alle Punkte werden relativ zur Kamera gerechnet, damit auch weit weg nichts zittert.
 
 use crate::drive::Ride;
+use crate::fishing::{FORCES, PHASES};
 use crate::game::{Bits, Game, VIEW};
 use crate::sports::{BOARD, GOAL_DEEP, GOAL_HALF, GOAL_HIGH, RING_H, RING_R};
 use crate::hero::{Held, Hero};
@@ -53,6 +54,8 @@ struct PropUniforms {
     info: Vec4,
     /// Dunkelheit, dann Lichtschein (rot, grün, blau)
     night: Vec4,
+    /// Uhr für die Strömung
+    tide: Vec4,
 }
 
 #[repr(C)]
@@ -92,6 +95,8 @@ pub struct Renderer {
     /// Einzelne Vorlagen für Steine und fallende Bäume
     single: Vec<Mesh>,
     items: Vec<Mesh>,
+    /// Barsch und Karpfen in allen Phasen des Schwanzschlags
+    fish: Vec<Mesh>,
     /// Mauern, Wracks und Brücken: Zustand und Körper, nach Ort
     built: HashMap<(u8, u32, u32), (u32, Mesh)>,
     plants: HashMap<(i32, i32), Plants>,
@@ -117,6 +122,8 @@ pub struct Renderer {
     /// Teile des Kinderzimmers
     den: Vec<Mesh>,
     cave: Vec<Mesh>,
+    /// Labyrinth und Stollen, gebaut für diese Welt
+    mine: (u32, Vec<Mesh>),
     target: Option<(RenderPass, TextureId, TextureId)>,
     pub size: (u32, u32),
     /// Zu dieser Welt gehören die gespeicherten Körper.
@@ -233,12 +240,14 @@ void main() {
 
 const PROP_VS: &str = r#"#version 100
 attribute vec3 pos; attribute vec3 normal; attribute vec3 color; attribute float rough;
-uniform mat4 mvp; uniform mat4 model; uniform vec4 hero; uniform vec4 info;
+uniform mat4 mvp; uniform mat4 model; uniform vec4 hero; uniform vec4 info; uniform vec4 tide;
 varying highp vec3 p; varying highp vec3 n; varying highp vec3 c; varying highp float k; varying highp vec3 v;
 void main() {
-    p = pos; c = color; k = rough;
+    p = pos; c = color; k = max(rough, 0.0);
     n = (model * vec4(normal, 0.0)).xyz;
-    v = (model * vec4(pos, 1.0)).xyz;
+    // Wasserpflanzen wiegen sich in der Strömung
+    float flex = max(-rough, 0.0), beat = tide.x * 1.1 + pos.x * 0.5 + pos.z * 0.35 - pos.y * 0.7;
+    v = (model * vec4(pos + vec3(sin(beat), 0.0, cos(beat * 0.8)) * flex, 1.0)).xyz;
     gl_Position = mvp * vec4(v, 1.0);
 }"#;
 
@@ -431,10 +440,15 @@ impl Renderer {
             UniformDesc::new("hero", UniformType::Float4),
             UniformDesc::new("info", UniformType::Float4),
             UniformDesc::new("night", UniformType::Float4),
+            UniformDesc::new("tide", UniformType::Float4),
         ];
         let props = pipeline(ctx, PROP_VS, PROP_FS, &pa, pu, vec![], depth);
         let lib = Library::new();
         let single = (0..lib.len()).map(|k| model_mesh(ctx, lib.get(k, true))).collect();
+        let fish = [Item::Perch, Item::Carp].iter().flat_map(|i| {
+            let m = models::item(*i);
+            (0..FORCES * PHASES).map(move |k| crate::fishing::bent(&m, k % PHASES, k / PHASES))
+        }).map(|m| model_mesh(ctx, &m)).collect();
         let items = models::ITEMS.iter().map(|k| model_mesh(ctx, &models::item(*k))).collect();
         let sky_uni = ["forward", "right", "up", "eye", "night"].map(|n| UniformDesc::new(n, UniformType::Float4)).to_vec();
         let sky = pipeline(ctx, SKY_VS, SKY_FS, &[VertexAttribute::new("pos", VertexFormat::Float2)], sky_uni, vec![], PipelineParams::default());
@@ -457,6 +471,7 @@ impl Renderer {
             lib,
             single,
             items,
+            fish,
             plants: HashMap::new(),
             ground,
             water,
@@ -478,6 +493,7 @@ impl Renderer {
             skins: [hero, suit, pilot, winter],
             den: Vec::new(),
             cave: Vec::new(),
+            mine: (0, Vec::new()),
             target: None,
             size: (0, 0),
         }
@@ -547,11 +563,15 @@ impl Renderer {
         if g.grotto.is_some() && self.cave.is_empty() {
             self.cave = crate::grotto::parts().iter().map(|m| model_mesh(ctx, m)).collect();
         }
-        if g.grotto.is_none() && self.den.is_empty() {
+        if let Some(q) = g.mine.as_ref().filter(|_| self.mine.1.is_empty() || self.mine.0 != g.world.seed) {
+            self.mine.1.drain(..).for_each(|m| free(ctx, &m.bind));
+            self.mine = (g.world.seed, crate::mine::parts(q).iter().map(|m| model_mesh(ctx, m)).collect());
+        }
+        if g.under().is_none() && self.den.is_empty() {
             self.den = crate::den::parts().iter().map(|m| model_mesh(ctx, m)).collect();
         }
-        let cave = g.grotto.as_ref();
-        let above = cave.map_or(Vec3::Y, |q| q.up);
+        let cave = g.under();
+        let above = cave.map_or(Vec3::Y, |q| q.up());
         let eye = g.cam.eye;
         let aspect = self.size.0 as f32 / self.size.1 as f32;
         let look = (g.cam.focus - eye).normalize_or(vec3(0.0, 0.0, -1.0));
@@ -597,11 +617,11 @@ impl Renderer {
         let hero = to.extend(0.5);
         let mut put = |m: &Mesh, model: Mat4, grey: f32| {
             ctx.apply_bindings(&m.bind);
-            ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(1.0, 200.0, 1.0, grey), night }));
+            ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(1.0, 200.0, 1.0, grey), night, tide: Vec4::ZERO }));
             ctx.draw(0, m.n, 1);
         };
         let (set, frames) = match cave {
-            Some(q) => (&self.cave, q.frames(g.time)),
+            Some(q) => (if g.mine.is_some() { &self.mine.1 } else { &self.cave }, q.frames(g.time)),
             None if g.pick.is_some() => (&self.den, vec![(5, crate::pick::Pick::frame())]),
             None => (&self.den, g.den.frames()),
         };
@@ -784,10 +804,11 @@ impl Renderer {
         ctx.apply_pipeline(&self.props);
         let to = g.player.pos + Vec3::Y * 0.9 - eye;
         let hero = to.extend(to.length().max(0.1));
+        let tide = vec4(g.time, 0.0, 0.0, 0.0);
         let mut put = |m: &Mesh, model: Mat4, fade: f32, far: f32| {
             if m.n > 0 {
                 ctx.apply_bindings(&m.bind);
-                ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(fade, far, 0.0, 0.0), night }));
+                ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(fade, far, 0.0, 0.0), night, tide }));
                 ctx.draw(0, m.n, 1);
             }
         };
@@ -816,10 +837,11 @@ impl Renderer {
             put(&self.single[Library::index(PropKind::Rock, i as u32)], model, o.life.min(1.0), 124.0);
         }
         for f in &g.things.shoal.fish {
-            let wag = 0.22 * (g.time * if f.hooked { 24.0 } else { 7.0 } + f.id as f32).sin();
             let size = f.t.min(1.0) * (1.1 + 0.5 * (f.id % 5) as f32 / 5.0);
-            let item = if f.id % 3 == 0 { Item::Carp } else { Item::Perch };
-            put(&self.items[item as usize], Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::from_rotation_y(f.yaw + wag), f.pos - eye), 1.0, 60.0);
+            let phase = (f.phase / std::f32::consts::TAU * PHASES as f32) as usize % PHASES;
+            let force = (f.beat * (FORCES - 1) as f32).round() as usize;
+            let mesh = &self.fish[(f.carp() as usize * FORCES + force.min(FORCES - 1)) * PHASES + phase];
+            put(mesh, Mat4::from_scale_rotation_translation(Vec3::splat(size), f.turned(), f.pos - eye), 1.0, 60.0);
         }
         if let Some((from, tip)) = g.sports.spear(&g.player) {
             let rot = Quat::from_rotation_arc(Vec3::Z, (tip - from).normalize_or(Vec3::Z));
@@ -1251,10 +1273,8 @@ fn turf(sites: &[Site], p: Vec2) -> Vec2 {
     for s in sites {
         let d = p - s.target();
         match s.kind {
-            Kind::Golf => {
-                let m = (s.target() + s.spot()) / 2.0;
-                t.x = t.x.max(((6.6 - p.distance(m)) / 2.0).clamp(0.0, 1.0));
-            }
+            // Kurz gemähter Rasen rings um die Bahn
+            Kind::Golf => t.x = t.x.max(((8.6 - p.distance(s.center)) / 2.0).clamp(0.0, 1.0)),
             Kind::Basket => {
                 let (along, side) = (d.dot(s.dir), d.dot(vec2(-s.dir.y, s.dir.x)).abs());
                 let inside = (1.8 - along).min(along + 7.5).min(5.2 - side);
@@ -1293,10 +1313,11 @@ fn cuboid(b: &mut Batch, c: Vec3, x: Vec3, y: Vec3, z: Vec3, areas: [Area; 6], s
 fn draw_site(b: &mut Batch, s: &Site, eye: Vec3, time: f32, size: Vec2) {
     let side = vec2(-s.dir.y, s.dir.x);
     let t = s.target();
+    let base = if s.kind == Kind::Golf { s.cup() } else { s.h };
     // Punkt im Platz: seitlich, Höhe, in Zielrichtung
     let at = |x: f32, y: f32, z: f32| {
         let q = t + side * x + s.dir * z;
-        vec3(q.x, s.h + y, q.y) - eye
+        vec3(q.x, base + y, q.y) - eye
     };
     let full = vec2(1.0, 1.1);
     let line = |b: &mut Batch, x0: f32, z0: f32, x1: f32, z1: f32| {
@@ -1326,7 +1347,7 @@ fn draw_site(b: &mut Batch, s: &Site, eye: Vec3, time: f32, size: Vec2) {
         }
         Kind::Golf => {
             let r = 0.2;
-            let q = [at(-r, 0.03, r), at(r, 0.03, r), at(r, 0.03, -r), at(-r, 0.03, -r)].map(|p| p * 0.995);
+            let q = [at(-r, 0.02, r), at(r, 0.02, r), at(r, 0.02, -r), at(-r, 0.02, -r)].map(|p| p * 0.995);
             b.quad(q, tex::HOLE, size, full);
             stick(b, at(0.0, 0.0, 0.0), at(0.0, 2.3, 0.0), 0.025, tex::WHITE, size);
             // Fahne flattert in drei Stücken

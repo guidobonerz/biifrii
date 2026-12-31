@@ -31,6 +31,16 @@ pub enum Fun {
     Raft,
     /// In die Höhle am Seegrund tauchen.
     Cave,
+    /// In die Lore der Zwergenmine, hinter dem Wasserfall ins Labyrinth.
+    Mine,
+    Maze,
+    /// Softeis dieser Sorte, Bohne hier einpflanzen, gießen, auf den Teppich.
+    Cone(usize),
+    Sow(Vec3),
+    Water,
+    Rug,
+    /// Diese Kuh melken.
+    Milk(usize),
 }
 
 impl Fun {
@@ -46,13 +56,22 @@ impl Fun {
             Fun::Chip(_) => "LOCH INS EIS SCHLAGEN",
             Fun::Raft => "INS SCHLAUCHBOOT STEIGEN",
             Fun::Cave => "IN DIE HÖHLE TAUCHEN",
+            Fun::Mine => "IN DIE LORE STEIGEN",
+            Fun::Maze => "TIEFER IN DIE HÖHLE GEHEN",
+            Fun::Cone(_) => "SOFTEIS KAUFEN",
+            Fun::Sow(_) => "BOHNE EINPFLANZEN",
+            Fun::Water => "BOHNE GIESSEN",
+            Fun::Rug => "AUF DEN TEPPICH SETZEN",
+            Fun::Milk(_) => "KUH MELKEN",
         }
     }
 
     pub fn gesture(self, t: f32) -> Gesture {
         match self {
             Fun::Nuts(_) => Gesture::Work((t / LAY).min(1.0)),
-            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave => Gesture::None,
+            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave | Fun::Mine | Fun::Maze => Gesture::None,
+            Fun::Cone(_) | Fun::Sow(_) | Fun::Water | Fun::Rug => crate::vine::gesture(self, t),
+            Fun::Milk(_) => crate::milk::gesture(t),
             Fun::Freeze(_) => Gesture::Toss((t / THROW).min(1.0)),
             Fun::Chip(_) => Gesture::Hammer((t / PICK).fract()),
             Fun::Rock(..) | Fun::Sculpt(_) => Gesture::Chisel((t / BLOW).fract()),
@@ -338,7 +357,9 @@ impl Sports {
                 }
                 (input.act || b > a).then_some(fun)
             }
-            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave => self.ride(fun, t, p, things, w, input),
+            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave | Fun::Mine | Fun::Maze => self.ride(fun, t, p, things, w, input),
+            Fun::Cone(_) | Fun::Sow(_) | Fun::Water | Fun::Rug => self.garden(fun, t, p, things, w),
+            Fun::Milk(i) => self.milking(i, t, p, things, w),
         }
     }
 
@@ -411,6 +432,13 @@ pub fn props(g: &Game) -> Vec<(Item, Mat4)> {
     crate::park::props(g, &mut out);
     crate::bird::props(g, &mut out);
     crate::river::props(g, &mut out);
+    crate::mine::props(g, &mut out);
+    crate::vine::props(g, &mut out);
+    crate::milk::props(g, &mut out);
+    crate::minigolf::props(&g.things.golf, g.time, &mut out);
+    if let Some(q) = &g.things.slalom {
+        q.props(&g.world, &mut out);
+    }
     for q in &g.things.ice_holes {
         let k = q.blows as f32 / crate::ice::BLOWS as f32;
         out.push((Item::IceHole, Mat4::from_scale_rotation_translation(vec3(k, 1.0, k), Quat::from_rotation_y(q.pos.x), q.pos)));
@@ -567,7 +595,7 @@ mod tests {
             put(&mut g, c, 0.0, 1.35);
             g.sports.tool = tool;
             assert!(matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(Offer::Smash(On::Crate(_), _))), "{tool:?}: {:?}", g.sports.offer(&g.player, &g.things, &g.world));
-            let bag = |s: &Sports| (s.points, s.nuts, s.icicles, s.chisel, s.cord, s.matches) != (0, 0, 0, false, false, 0) || s.knife || s.machete || s.bow || s.picker || s.band || s.spray + s.salt + s.drinks + s.bangers + s.coins > 0;
+            let bag = |s: &Sports| (s.points, s.nuts, s.icicles, s.chisel, s.cord || s.walkman, s.matches) != (0, 0, 0, false, false, 0) || s.knife || s.machete || s.bow || s.picker || s.band || s.spray + s.salt + s.drinks + s.bangers + s.coins + s.beans > 0 || s.pot || s.pail || s.stool;
             assert!(!bag(&g.sports));
             hold(&mut g, 260, Input { act: true, ..Default::default() });
             assert_eq!((g.things.crates.len(), g.sports.smashed), (n - 1, 1));
@@ -582,7 +610,7 @@ mod tests {
             let mut s = Sports::default();
             let n = (0..200).find(|k| {
                 s.crate_loot(hash(*k, seed, 3), Vec3::ZERO);
-                s.nuts > 0 && s.icicles > 0 && s.chisel && s.cord
+                s.nuts > 0 && s.icicles > 0 && s.chisel && s.cord && s.walkman && s.pail && s.stool
             });
             assert!(n.is_some_and(|n| n < 60), "{n:?}");
         }

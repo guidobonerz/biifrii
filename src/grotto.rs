@@ -29,7 +29,7 @@ const LIFT: f32 = 4.5;
 const FAST: f32 = 20.0;
 const CHEST: Vec3 = vec3(-5.4, 0.0, 33.0);
 
-fn smooth(a: f32, b: f32, t: f32) -> f32 {
+pub fn smooth(a: f32, b: f32, t: f32) -> f32 {
     let k = ((t - a) / (b - a)).clamp(0.0, 1.0);
     k * k * (3.0 - 2.0 * k)
 }
@@ -67,10 +67,39 @@ fn tunnel() -> Vec<Vec3> {
 }
 
 /// Gleis: Mitte, Fahrtrichtung, oben und Tempo an jeder Stützstelle.
-struct Rail {
-    at: Vec3,
-    dir: Vec3,
-    up: Vec3,
+pub struct Rail {
+    pub at: Vec3,
+    pub dir: Vec3,
+    pub up: Vec3,
+}
+
+/// Lage auf dem Gleis nach `s` Metern: Ort, Fahrtrichtung, oben.
+pub fn rail(rails: &[Rail], s: f32, fine: f32) -> (Vec3, Vec3, Vec3) {
+    let k = (s * fine).clamp(0.0, rails.len() as f32 - 1.01);
+    let (a, b) = (&rails[k as usize], &rails[k as usize + 1]);
+    let k = k.fract();
+    let d = a.dir.lerp(b.dir, k).normalize();
+    let u = a.up.lerp(b.up, k);
+    (a.at.lerp(b.at, k), d, (u - d * u.dot(d)).normalize())
+}
+
+/// Was unter Tage spielt, während die Welt ruht.
+pub trait Under {
+    /// Ein Zeitschritt; am Ende steht, wohin es hinausgeht.
+    fn step(&mut self, p: &mut Player, s: &mut Sports, cam: &mut Camera, bits: &mut Vec<Bit>, pad: &Pad) -> Option<Exit>;
+    /// „Oben“ der Kamera
+    fn up(&self) -> Vec3;
+    /// Beschriftung der Aktionstaste
+    fn offer(&self) -> &'static str;
+    fn wet(&self) -> bool;
+    /// Dämmerung und Schein der Kristalle
+    fn gloom(&self) -> (f32, Vec3);
+    fn mark(&self) -> Option<Vec3>;
+    fn shadow(&self) -> Option<f32>;
+    /// Feste Teile: Nummer in `parts` und Lage
+    fn frames(&self, time: f32) -> Vec<(usize, Mat4)>;
+    fn extras(&self, time: f32) -> Vec<(Item, Mat4)>;
+    fn glows(&self) -> Vec<([Vec3; 4], Glow, f32)>;
 }
 
 fn track() -> (Vec<Rail>, f32) {
@@ -88,19 +117,24 @@ fn track() -> (Vec<Rail>, f32) {
         vec3(5.0, -10.0, -21.6), vec3(12.0, -8.4, -19.5), vec3(19.0, -4.0, -13.0), vec3(23.0, 0.5, -4.0), vec3(21.0, 3.0, 5.0), vec3(14.0, 1.5, 11.0), vec3(6.0, -3.5, 10.5), vec3(-3.0, -8.0, 7.0),
         vec3(-12.0, -8.5, 7.0), vec3(-20.0, -4.5, 12.0), vec3(-21.5, 0.0, 20.0), vec3(-18.0, 2.6, 28.0), vec3(-14.5, 3.2, 35.0), vec3(-12.5, 3.4, 39.8),
     ]);
-    let line = curve(&pts, FINE);
+    lay(&pts, FINE, None, 6.0)
+}
+
+/// Legt Schienen durch die Punkte. `push`: So viele Meter wird angeschoben, sonst bis zum Scheitel des ersten Hügels.
+pub fn lay(pts: &[Vec3], fine: f32, push: Option<f32>, slow: f32) -> (Vec<Rail>, f32) {
+    let line = curve(pts, fine);
     let n = line.len();
     let dir = |i: usize| (line[(i + 1).min(n - 1)] - line[i.saturating_sub(1)]).normalize();
     // Scheitel des ersten Hügels: bis dorthin zieht die Kette
-    let top = (0..n / 2).max_by(|a, b| line[*a].y.total_cmp(&line[*b].y)).unwrap();
+    let top = push.map_or_else(|| (0..n / 2).max_by(|a, b| line[*a].y.total_cmp(&line[*b].y)).unwrap(), |p| (p * fine) as usize);
     let mut ups = Vec::new();
     let mut v: f32 = LIFT;
     for i in 0..n {
         let d = dir(i);
-        v = if i < top { LIFT } else { (v * v - 2.0 * (d.y * G + 0.0025 * v * v) / FINE).max(36.0).sqrt().min(FAST) };
+        v = if i < top { LIFT } else { (v * v - 2.0 * (d.y * G + 0.0025 * v * v) / fine).max(slow * slow).sqrt().min(FAST) };
         // Die Schiene legt sich so in die Kurve, dass man in den Sitz gedrückt wird
         let w = 4.min(i).min(n - 1 - i);
-        let bend = if w > 0 { (dir(i + w) - dir(i - w)) * FINE / (2.0 * w as f32) } else { Vec3::ZERO };
+        let bend = if w > 0 { (dir(i + w) - dir(i - w)) * fine / (2.0 * w as f32) } else { Vec3::ZERO };
         let push = Vec3::Y * G + bend * v * v;
         ups.push((push - d * push.dot(d)).normalize_or(Vec3::Y));
     }
@@ -108,7 +142,7 @@ fn track() -> (Vec<Rail>, f32) {
         ups = (0..n).map(|i| (ups[i.saturating_sub(1)] + ups[i] * 1.5 + ups[(i + 1).min(n - 1)]).normalize_or(Vec3::Y)).collect();
     }
     let rails = (0..n).map(|i| { let d = dir(i); let u = ups[i]; Rail { at: line[i], dir: d, up: (u - d * u.dot(d)).normalize_or(Vec3::Y) } }).collect();
-    (rails, top as f32 / FINE)
+    (rails, top as f32 / fine)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -138,7 +172,7 @@ pub struct Grotto {
     chest: f32,
     open: bool,
     /// „Oben“ der Kamera, im Looping dreht es sich mit
-    pub up: Vec3,
+    up: Vec3,
     tick: i32,
 }
 
@@ -149,6 +183,12 @@ pub enum Exit {
     Lake,
     /// Mit der Lore ans Licht
     Light,
+    /// Aus dem Labyrinth: durch den Wasserfall, oben auf den Fels, zur Zwergenmine
+    Falls,
+    Top,
+    Gallery,
+    /// Die Stollenbahn schießt durch den Wasserfall ins Freie
+    Burst,
 }
 
 impl Grotto {
@@ -191,12 +231,7 @@ impl Grotto {
     }
 
     fn rail(&self, s: f32) -> (Vec3, Vec3, Vec3) {
-        let k = (s * FINE).clamp(0.0, self.rails.len() as f32 - 1.01);
-        let (a, b) = (&self.rails[k as usize], &self.rails[k as usize + 1]);
-        let k = k.fract();
-        let d = a.dir.lerp(b.dir, k).normalize();
-        let u = a.up.lerp(b.up, k);
-        (a.at.lerp(b.at, k), d, (u - d * u.dot(d)).normalize())
+        rail(&self.rails, s, FINE)
     }
 
     /// Richtung des Gangs ein Stück voraus, für die Bilder.
@@ -508,6 +543,39 @@ impl Grotto {
     }
 }
 
+impl Under for Grotto {
+    fn step(&mut self, p: &mut Player, s: &mut Sports, cam: &mut Camera, bits: &mut Vec<Bit>, pad: &Pad) -> Option<Exit> {
+        Grotto::step(self, p, s, cam, bits, pad)
+    }
+    fn up(&self) -> Vec3 {
+        self.up
+    }
+    fn offer(&self) -> &'static str {
+        Grotto::offer(self)
+    }
+    fn wet(&self) -> bool {
+        Grotto::wet(self)
+    }
+    fn gloom(&self) -> (f32, Vec3) {
+        Grotto::gloom(self)
+    }
+    fn mark(&self) -> Option<Vec3> {
+        Grotto::mark(self)
+    }
+    fn shadow(&self) -> Option<f32> {
+        Grotto::shadow(self)
+    }
+    fn frames(&self, time: f32) -> Vec<(usize, Mat4)> {
+        Grotto::frames(self, time)
+    }
+    fn extras(&self, time: f32) -> Vec<(Item, Mat4)> {
+        Grotto::extras(self, time)
+    }
+    fn glows(&self) -> Vec<([Vec3; 4], Glow, f32)> {
+        Grotto::glows(self)
+    }
+}
+
 /// Eingang am Grund des Sees mit dem Sprungturm: Fuß und Blickrichtung hinaus.
 pub fn mouth(w: &World) -> (Vec3, Vec2) {
     let t = &w.places().tower;
@@ -533,7 +601,7 @@ pub fn bubble(w: &World, tick: i32, p: Vec3) -> Option<Bit> {
 const ROCK: Vec3 = vec3(0.42, 0.38, 0.46);
 
 /// Leuchtende Kristalle.
-fn crystals(m: &mut Model, at: Vec3, n: Vec3, k: i32, size: f32) {
+pub fn crystals(m: &mut Model, at: Vec3, n: Vec3, k: i32, size: f32) {
     let c = [vec3(0.5, 2.6, 2.6), vec3(2.4, 0.8, 2.6), vec3(2.8, 1.9, 0.6), vec3(0.8, 2.6, 1.0)][k.rem_euclid(4) as usize];
     let u = n.any_orthonormal_vector();
     let v = n.cross(u);
@@ -666,17 +734,9 @@ pub fn parts() -> Vec<Model> {
     // Gleis mit Schwellen und Stützen
     let mut m = Model::default();
     let (rails, _) = track();
+    ties(&mut m, &rails);
     for (i, q) in rails.iter().enumerate() {
         let side = q.up.cross(q.dir);
-        if let Some(n) = rails.get(i + 1) {
-            let far = n.up.cross(n.dir);
-            for s in [-0.42, 0.42] {
-                m.rod(q.at + side * s, n.at + far * s, 0.045, 0.045, 4, STEEL * 1.1, 0.0);
-            }
-        }
-        if i % 2 == 0 {
-            m.block(q.at - q.up * 0.09, side * 0.62, q.up * 0.05, q.dir * 0.11, vec3(0.44, 0.28, 0.15) * (0.85 + 0.25 * unit(hash(i as i32, 1, 6))));
-        }
         if i % 9 == 4 && q.up.y > 0.5 {
             // Holzbock bis zum Wasser, außer auf der Insel
             let isle = flat(q.at - ISLE).length() < SHORE + 0.5;
@@ -701,7 +761,29 @@ pub fn parts() -> Vec<Model> {
     let mut m = Model::default();
     m.disc(Vec3::ZERO, Vec3::Y, POOL + 0.05, 18, vec3(0.14, 0.52, 0.62), 0.0);
     out.push(m);
-    // Lore
+    out.push(cart());
+    out.extend(chest());
+    out
+}
+
+/// Schienen und Schwellen.
+pub fn ties(m: &mut Model, rails: &[Rail]) {
+    for (i, q) in rails.iter().enumerate() {
+        let side = q.up.cross(q.dir);
+        if let Some(n) = rails.get(i + 1) {
+            let far = n.up.cross(n.dir);
+            for s in [-0.42, 0.42] {
+                m.rod(q.at + side * s, n.at + far * s, 0.045, 0.045, 4, STEEL * 1.1, 0.0);
+            }
+        }
+        if i % 2 == 0 {
+            m.block(q.at - q.up * 0.09, side * 0.62, q.up * 0.05, q.dir * 0.11, vec3(0.44, 0.28, 0.15) * (0.85 + 0.25 * unit(hash(i as i32, 1, 6))));
+        }
+    }
+}
+
+/// Lore, Räder auf Schienenhöhe, Laterne nach +Z.
+pub fn cart() -> Model {
     let mut m = Model::default();
     let (iron, wood) = (vec3(0.36, 0.38, 0.44), vec3(0.56, 0.34, 0.17));
     m.cuboid(vec3(0.0, 0.24, 0.0), vec3(0.46, 0.05, 0.72), iron);
@@ -715,8 +797,13 @@ pub fn parts() -> Vec<Model> {
         }
     }
     m.cuboid(vec3(0.0, 0.62, 0.84), vec3(0.09, 0.09, 0.05), vec3(2.9, 2.3, 1.1));
-    out.push(m);
-    // Truhe und Deckel, Scharnier an der Wandseite
+    m
+}
+
+/// Truhe und Deckel, Scharnier an der Wandseite.
+pub fn chest() -> [Model; 2] {
+    let wood = vec3(0.56, 0.34, 0.17);
+    let mut out = [Model::default(), Model::default()];
     let mut m = Model::default();
     m.cuboid(vec3(0.0, 0.23, 0.0), vec3(0.32, 0.22, 0.50), wood);
     for z in [-0.38, 0.0, 0.38] {
@@ -726,13 +813,13 @@ pub fn parts() -> Vec<Model> {
         let q = hash(k, 1, 71);
         m.rod(vec3(unit(q) * 0.5 - 0.25, 0.44, unit(q >> 9) * 0.8 - 0.4), vec3(unit(q) * 0.5 - 0.25, 0.475, unit(q >> 9) * 0.8 - 0.4), 0.07, 0.07, 7, vec3(1.6, 1.2, 0.3), 0.0);
     }
-    out.push(m);
+    out[0] = m;
     let mut m = Model::default();
     m.cuboid(vec3(0.32, 0.08, 0.0), vec3(0.33, 0.09, 0.51), wood * 1.1);
     for z in [-0.38, 0.0, 0.38] {
         m.cuboid(vec3(0.32, 0.085, z), vec3(0.34, 0.10, 0.04), vec3(0.80, 0.62, 0.20));
     }
-    out.push(m);
+    out[1] = m;
     out
 }
 

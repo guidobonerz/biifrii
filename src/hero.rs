@@ -235,32 +235,146 @@ fn mantling(t: f32) -> Pose {
     keys(&[(0.0, hang), (0.28, pull), (0.52, press), (0.76, crouch), (1.0, Pose::STAND)], t)
 }
 
-fn swimming(p: &Player) -> Pose {
-    let k = ease(0.3, 1.8, p.speed());
-    let a = p.anim / 1.1 * TAU;
-    // Aufrecht Wasser treten
-    let mut tread = Pose::STAND;
-    tread.hip.y = 0.10 + 0.03 * a.sin();
-    tread.pelvis.x = 0.15;
-    tread.hand = [vec3(0.36 + 0.06 * a.cos(), -0.12, 0.16 + 0.10 * a.sin()), vec3(-0.36 - 0.06 * a.cos(), -0.12, 0.16 + 0.10 * a.sin())];
-    tread.foot = [vec3(0.13, 0.16 + 0.08 * a.sin(), 0.14 * a.cos()), vec3(-0.13, 0.16 - 0.08 * a.sin(), -0.14 * a.cos())];
-    tread.toe = [0.8; 2];
-    // Kraulen
-    let mut crawl = Pose::STAND;
-    crawl.hip = vec3(0.0, 0.27, -0.25);
-    crawl.pelvis = vec3(1.28 - 0.5 * (p.vel.y * 0.4).clamp(-1.0, 1.0), 0.0, 0.0);
-    crawl.chest = vec3(0.0, 0.0, 0.0);
-    crawl.chest.y = 0.30 * a.sin();
-    crawl.head = vec3(-0.95, -0.25 * a.sin(), 0.0);
+/// Lage der Hüftgelenke im Ruhezustand: Wurzel und Abstand davon.
+const ROOT: Vec3 = vec3(0.0, 0.715, 0.099);
+
+/// Stellt ein Bein relativ zum Becken: seitlich, nach unten, nach vorn; `point` streckt den Fuß.
+fn leg(q: &mut Pose, s: usize, at: Vec3, point: f32) {
+    let x = [1.0, -1.0][s];
+    let r = turn(q.pelvis);
+    q.toe[s] = q.pelvis.x + point;
+    let to = ROOT + q.hip + r * vec3(x * (0.09 + at.x), -0.06 - at.y, at.z);
+    q.foot[s] = to - vec3(0.0, ANKLE + 0.10 * q.toe[s].max(0.0).sin(), MIDDLE + 0.02);
+}
+
+/// Geschlossene, glatte Bahn durch die Punkte; `u` läuft von 0 bis 1.
+fn path(k: &[(f32, Vec3)], u: f32) -> Vec3 {
+    let n = k.len() as i32;
+    let u = u.rem_euclid(1.0);
+    let get = |i: i32| { let (t, p) = k[i.rem_euclid(n) as usize]; (t + i.div_euclid(n) as f32, p) };
+    let i = k.iter().rposition(|(t, _)| *t <= u).map_or(-1, |i| i as i32);
+    let ((t0, a), (t1, b)) = (get(i), get(i + 1));
+    let slope = |i: i32| { let ((ta, a), (tb, b)) = (get(i - 1), get(i + 1)); (b - a) / (tb - ta) };
+    let (l, t) = (t1 - t0, (u - t0) / (t1 - t0));
+    let (t2, t3) = (t * t, t * t * t);
+    a * (2.0 * t3 - 3.0 * t2 + 1.0) + slope(i) * l * (t3 - 2.0 * t2 + t) + b * (3.0 * t2 - 2.0 * t3) + slope(i + 1) * l * (t3 - t2)
+}
+
+fn mirror(v: Vec3, s: usize) -> Vec3 {
+    vec3(v.x * [1.0, -1.0][s], v.y, v.z)
+}
+
+/// Aufrecht im Wasser: Die Beine kreisen gegeneinander, die Hände schaufeln flache Achten.
+fn treading(p: &Player, deep: bool) -> Pose {
+    let a = p.anim / 1.5 * TAU;
+    let mut q = Pose::STAND;
+    q.hip.y = 0.10 + 0.025 * (a * 2.0).sin();
+    q.pelvis = vec3(if deep { 0.38 } else { 0.20 }, 0.05 * a.sin(), 0.04 * a.cos());
+    q.head.x = if deep { -0.25 } else { -0.18 };
+    q.knee = 0.45;
     for s in 0..2 {
-        let x = [1.0, -1.0][s];
-        let b = a + s as f32 * TAU / 2.0;
-        crawl.hand[s] = vec3(x * (0.19 + 0.07 * (-b.sin()).max(0.0)), 0.02 + 0.37 * b.cos(), 0.27 * b.sin());
-        let kick = (a * 3.0 + s as f32 * TAU / 2.0).sin();
-        crawl.foot[s] = vec3(x * 0.08, 0.66 + 0.09 * kick, -0.78);
-        crawl.toe[s] = 1.5;
+        let b = a * 2.0 + s as f32 * TAU / 2.0;
+        q.hand[s] = mirror(vec3(0.36 + 0.09 * (a * 2.0).cos(), -0.13 + 0.025 * (a * 4.0).sin(), 0.20 + 0.03 * (a * 2.0).sin()), s);
+        leg(&mut q, s, vec3(0.08 + 0.07 * b.cos(), 0.36 + 0.05 * b.sin(), 0.10 + 0.12 * b.sin()), 0.55 + 0.4 * b.cos());
     }
-    tread.lerp(&crawl, k)
+    q
+}
+
+/// Kraulen: langer Zug unter dem Körper, hoher Ellbogen über Wasser, die Brust rollt mit.
+fn crawling(p: &Player) -> Pose {
+    const ARM: [(f32, Vec3); 7] = [
+        (0.00, vec3(0.13, 0.41, 0.00)),
+        (0.22, vec3(0.13, 0.40, 0.09)),
+        (0.38, vec3(0.16, 0.16, 0.33)),
+        (0.50, vec3(0.13, -0.14, 0.31)),
+        (0.62, vec3(0.23, -0.36, 0.05)),
+        (0.76, vec3(0.38, -0.08, -0.17)),
+        (0.88, vec3(0.27, 0.25, -0.15)),
+    ];
+    let c = p.anim / 1.35;
+    let u = c.fract();
+    let mut q = Pose::STAND;
+    q.hip = vec3(0.0, 0.34, -0.10);
+    q.pelvis.x = 1.42;
+    let roll = -0.52 * ((u - 0.14) * TAU).cos();
+    q.chest.y = roll;
+    // Der Kopf bleibt ruhig, bei jedem zweiten Zug dreht er sich zum Atmen aus dem Wasser
+    let air = if (c as i32) % 2 == 0 { smooth(0.02, 0.14, u) * (1.0 - smooth(0.26, 0.42, u)) } else { 0.0 };
+    q.head = vec3(-0.45 + 0.2 * air, -roll * (1.0 - air) - 0.95 * air, 0.0);
+    for s in 0..2 {
+        q.hand[s] = mirror(path(&ARM, u + s as f32 * 0.5), s);
+        // Sechs lockere Schläge je Zyklus, beim Abwärtsschlag gibt das Knie nach
+        let b = u * 3.0 * TAU + s as f32 * TAU / 2.0;
+        leg(&mut q, s, vec3(-0.02, 0.495 - 0.03 * (b + 0.9).cos().max(0.0), 0.02 + 0.10 * b.sin()), 1.25 + 0.25 * b.cos());
+    }
+    q
+}
+
+/// Brustschwimmen: Zug, Grätsche, gleiten. `rise`: steigt der Oberkörper zum Atmen?
+fn breast(p: &Player, slant: f32, rise: f32) -> Pose {
+    const ARM: [(f32, Vec3); 7] = [
+        (0.00, vec3(0.05, 0.42, 0.04)),
+        (0.12, vec3(0.20, 0.38, 0.08)),
+        (0.25, vec3(0.34, 0.22, 0.15)),
+        (0.36, vec3(0.20, 0.03, 0.27)),
+        (0.45, vec3(0.07, 0.06, 0.26)),
+        (0.62, vec3(0.05, 0.38, 0.10)),
+        (0.80, vec3(0.05, 0.42, 0.04)),
+    ];
+    // Anziehen, Füße nach außen, im Bogen schließen, strecken
+    const LEG: [(f32, Vec3); 7] = [
+        (0.00, vec3(-0.04, 0.51, 0.00)),
+        (0.30, vec3(-0.03, 0.50, 0.00)),
+        (0.52, vec3(0.05, 0.22, -0.04)),
+        (0.60, vec3(0.17, 0.27, -0.03)),
+        (0.68, vec3(0.22, 0.42, 0.00)),
+        (0.77, vec3(-0.02, 0.51, 0.00)),
+        (0.88, vec3(-0.04, 0.51, 0.00)),
+    ];
+    let u = (p.anim / crate::player::STROKE).fract();
+    let up = smooth(0.14, 0.36, u) * (1.0 - smooth(0.46, 0.64, u));
+    let mut q = Pose::STAND;
+    q.hip = vec3(0.0, 0.33 - 0.03 * up * rise, -0.10);
+    q.pelvis.x = 1.46 - slant - 0.22 * up * rise;
+    q.chest.x = -(0.10 + 0.28 * rise) * up;
+    q.head.x = -0.30 - 0.65 * up * rise;
+    let bent = smooth(0.32, 0.52, u) * (1.0 - smooth(0.62, 0.76, u));
+    q.knee = 0.75 * bent;
+    for s in 0..2 {
+        q.hand[s] = mirror(path(&ARM, u), s);
+        leg(&mut q, s, path(&LEG, u), mix(1.35, 0.10, smooth(0.42, 0.56, u) * (1.0 - smooth(0.66, 0.78, u))));
+    }
+    q
+}
+
+/// Delfinschlag: Arme gestreckt voraus, eine Welle läuft von der Brust bis in die Füße.
+fn dolphin(p: &Player, slant: f32) -> Pose {
+    let b = p.anim * 1.5 * TAU;
+    let mut q = Pose::STAND;
+    q.hip = vec3(0.0, 0.33 + 0.05 * (b - 0.6).sin(), -0.10);
+    q.pelvis.x = 1.48 - slant + 0.20 * (b - 0.9).sin();
+    q.chest.x = 0.24 * b.sin() - 0.14 * (b - 0.9).sin();
+    q.head.x = -0.12 - 0.12 * b.sin();
+    q.hand = [vec3(0.04, 0.42, 0.04), vec3(-0.04, 0.42, 0.04)];
+    for s in 0..2 {
+        let k = (b - 2.0).sin();
+        leg(&mut q, s, vec3(-0.05, 0.485 - 0.05 * (b - 1.2).cos().max(0.0), 0.02 + 0.15 * k), 1.35 - 0.30 * (b - 2.8).sin());
+    }
+    q
+}
+
+fn swimming(p: &Player) -> Pose {
+    let v = p.speed();
+    let sprint = ease(3.2, 4.1, v);
+    if !p.deep {
+        let go = breast(p, 0.0, 1.0).lerp(&crawling(p), sprint);
+        return treading(p, false).lerp(&go, ease(0.4, 1.7, v));
+    }
+    // Unter Wasser zeigt der Körper dorthin, wohin es geht, auch steil nach unten oder oben
+    let all = p.vel.length();
+    let slant = p.vel.y.atan2(v.max(0.05)).clamp(-1.35, 1.35);
+    let go = breast(p, slant, 0.0).lerp(&dolphin(p, slant), sprint);
+    treading(p, true).lerp(&go, ease(0.4, 1.6, all))
 }
 
 /// Fliegen: im Stand schweben, im Tempo gestreckt mit den Fäusten voraus.
@@ -406,6 +520,23 @@ fn fluting(t: f32) -> Pose {
     p.edge = Vec3::Z;
     p.foot = [vec3(0.12, 0.0, 0.05), vec3(-0.13, 0.0, -0.04)];
     p.toe[0] = -0.25 * k * (0.5 + 0.5 * sway);
+    p
+}
+
+/// Sitzt vorgebeugt auf dem Schemel, die Hände ziehen abwechselnd.
+fn milking(t: f32) -> Pose {
+    let mut p = Pose::STAND;
+    let (k, pull) = crate::milk::posture(t);
+    p.hip = p.hip.lerp(vec3(0.0, -0.40, -0.20), k);
+    p.pelvis.x = 0.10 * k;
+    p.chest.x = 0.22 * k;
+    p.chest.z = 0.03 * pull;
+    p.head.x = 0.12 * k;
+    p.knee = 0.8 * k;
+    for (i, s) in [1.0, -1.0].into_iter().enumerate() {
+        p.hand[i] = p.hand[i].lerp(vec3(0.08 * s, -0.17 - 0.05 * s * pull, 0.52), k);
+        p.foot[i] = p.foot[i].lerp(vec3(0.22 * s, 0.0, 0.16), k);
+    }
     p
 }
 
@@ -809,6 +940,12 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
         }
         q
     };
+    if p.carpet {
+        // Im Schneidersitz auf dem Teppich, die Hände auf den Knien
+        let mut q = lotus(time);
+        q.head.z *= 0.3;
+        return q;
+    }
     let legs = || match p.state {
         State::Air => airborne(p),
         State::Fly => flying(p),
@@ -927,7 +1064,7 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
         Gesture::Lotus(t) => return lotus(t),
         Gesture::Craft(t) => return carving(0.42 + 0.58 * t),
         Gesture::Harvest(t) => return reaching(t),
-        Gesture::Click(t) | Gesture::Coin(t) => return shooting(t, legs()),
+        Gesture::Click(t) | Gesture::Coin(t) | Gesture::Walkman(t) => return shooting(t, legs()),
         Gesture::Drink(t) | Gesture::Eat(t) | Gesture::Snack(t) => return drinking(t),
         Gesture::Work(t) => return picking(t),
         Gesture::Angel(k) => return angel(k),
@@ -936,7 +1073,14 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
         Gesture::Bow(t) => return drawing(t),
         Gesture::Hack(t) => return chopping(t),
         Gesture::Flute(t) => return fluting(t),
-        Gesture::Feed(t) => return feeding(t),
+        Gesture::Feed(t) | Gesture::Water(t) => return feeding(t),
+        Gesture::Milk(t) => return milking(t),
+        Gesture::Cone(t, _) => {
+            // Hält das Eis vor den Mund und schleckt
+            let mut q = drinking(0.24);
+            q.head.x = 0.10 + 0.10 * (t * 60.0).sin();
+            return q;
+        }
         Gesture::Spear(_) | Gesture::Angle(_) => {}
         Gesture::None => {}
     }
@@ -1134,7 +1278,7 @@ impl Hero {
             // Sanft auf den Wellen
             base.y += 0.03 * (self.last * 1.7).sin() * (p.pos.y > WATER - 1.4) as i32 as f32;
         }
-        let axes = if matches!(p.state, State::Drive | State::Slide) || matches!(p.tour, Some(crate::park::Tour::Raft(_) | crate::park::Tour::Cart)) { Mat3::from_quat(p.tilt) * axes } else { axes };
+        let axes = if p.carpet || matches!(p.state, State::Drive | State::Slide) || matches!(p.tour, Some(crate::park::Tour::Raft(_) | crate::park::Tour::Cart)) { Mat3::from_quat(p.tilt) * axes } else { axes };
         // Salto und Kopfsprung drehen um die Körpermitte
         let flip = Mat3::from_rotation_x(p.roll - p.stunt.rb - p.lie * TAU / 4.0) * Mat3::from_rotation_y(p.spin + p.stunt.rt);
         base.y -= 0.68 * p.lie;
@@ -1212,6 +1356,12 @@ impl Hero {
             Gesture::Spear(_) => hold(Item::Harpoon, chest.inverse() * Vec3::Z, chest.inverse() * Vec3::Y),
             Gesture::Angle(_) => hold(Item::Rod, n.shaft, n.edge),
             Gesture::Coin(t) if t < 0.55 => hold(Item::Coin, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::X),
+            Gesture::Water(t) => {
+                let a = 0.95 * ease(0.12, 0.28, t) * (1.0 - ease(0.80, 0.95, t));
+                hold(Item::Pot, chest.inverse() * vec3(0.0, a.cos(), a.sin()), chest.inverse() * vec3(0.0, -a.sin(), a.cos()));
+            }
+            Gesture::Cone(t, k) if crate::vine::treat(t, k).is_some() => hold(crate::vine::treat(t, k).unwrap(), chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
+            Gesture::Walkman(_) => hold(Item::Walkman, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Click(_) => hold(Item::Remote, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Stone(t) if t < 0.46 => hold(Item::Pebble, Vec3::Y, Vec3::Z),
             Gesture::Pick(t) if t > 0.5 => hold(Item::Bloom, Vec3::Y, Vec3::Z),
@@ -1293,7 +1443,7 @@ impl Hero {
             let at = place(bones[3].0 + vec3(0.0, 0.08, -0.06));
             held.push(Held { item: Item::Chute, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), at.extend(1.0)) });
         }
-        if p.state == State::Fly {
+        if p.state == State::Fly && !p.carpet {
             // Gestreckt nach unten, eingeklappt nach oben; in Fahrt zwischendurch gleiten
             let k = crate::bird::effort(p);
             let mut b = crate::bird::beat(p.anim * BEATS, k);
@@ -1333,7 +1483,7 @@ mod tests {
                 ("gehen", stride(t, 0.0)), ("rennen", stride(t, 1.0)), ("hochziehen", mantling(t)), ("hacken", chopping(t)),
                 ("graben", digging(t)), ("pflücken", picking(t)), ("werfen", throwing(t)), ("golf", golf(-2.5 + 5.0 * t, 1.0)), ("putten", golf(t - 0.5, 0.0)),
                 ("hämmern", hammering(t)), ("schlagen", batting(t)), ("sägen", sawing(t)), ("sprühen", spraying(t)), ("wühlen", rummaging(t)), ("schießen", shooting(t, stride(t, 1.0))),
-                ("stein", stone(t, stride(t, 1.0))), ("fahren", driving(t * 2.0 - 1.0)), ("springen", diving(t > 0.5)), ("trinken", drinking(t)), ("engel", angel(t)), ("schnitzen", carving(t)), ("meißeln", chiselling(t)), ("flöten", fluting(t)), ("füttern", feeding(t)), ("bogen", drawing(t)), ("obst", reaching(t)), ("schneidersitz", lotus(t * 9.0)),
+                ("stein", stone(t, stride(t, 1.0))), ("fahren", driving(t * 2.0 - 1.0)), ("springen", diving(t > 0.5)), ("trinken", drinking(t)), ("engel", angel(t)), ("schnitzen", carving(t)), ("meißeln", chiselling(t)), ("flöten", fluting(t)), ("füttern", feeding(t)), ("melken", milking(t * 7.0)), ("bogen", drawing(t)), ("obst", reaching(t)), ("schneidersitz", lotus(t * 9.0)),
             ] {
                 poses.push((format!("{n} {t:.2}"), q));
             }

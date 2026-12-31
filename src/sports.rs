@@ -78,6 +78,7 @@ pub enum Act {
     Carve { reed: PropId, at: Vec3, t: f32 },
     /// Spielt auf der Flöte.
     Flute { t: f32 },
+    Walkman { t: f32 },
     /// Hält der Ziege Salz hin.
     Feed { t: f32 },
     /// Nimmt am Rand des Schlammlochs eine Handvoll.
@@ -120,6 +121,10 @@ pub enum Club {
 /// Geräusche eines Schritts.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Noise {
+    /// Sanftes Platschen: ins Wasser waten, beim Schwimmen springen.
+    Plosh,
+    /// Rauschen am Wasserfall
+    Rush,
     Squeak,
     Clang,
     Crack,
@@ -255,6 +260,14 @@ const NO_NUTS: u32 = 6;
 const NO_ICICLE: u32 = 8;
 const NO_CHISEL: u32 = 9;
 const NO_CORD: u32 = 10;
+const NO_WALKMAN: u32 = 8;
+/// Bohnen: Kisten und Büsche; Gießkanne: überall, schneller, sobald man sie braucht
+const NO_BEAN: u32 = 4;
+const NO_POT: (u32, u32) = (8, 3);
+/// Eimer und Schemel; das zweite Stück kommt schneller
+const NO_MILK: (u32, u32) = (9, 5);
+/// Knopfdruck am Walkman: Dauer und Klick.
+const WALKMAN: (f32, f32) = (0.7, 0.35);
 /// Zündhölzer im Gebüsch, sobald ein Böller da ist
 const NO_MATCH: u32 = 3;
 /// Spätestens so viele durchsuchte Bäume liefern eine Astgabel.
@@ -397,6 +410,27 @@ pub struct Sports {
     no_icicle: u32,
     no_chisel: u32,
     no_cord: u32,
+    /// Schaltet überall die Musik weiter
+    pub walkman: bool,
+    /// Bohnen, Gießkanne; schon gepflanzt; gegessene Eis, durchflogene Ringe
+    pub beans: u32,
+    pub pot: bool,
+    /// Zum Melken: Eimer, Schemel, gemolkene Kühe
+    pub pail: bool,
+    pub stool: bool,
+    pub milked: u32,
+    no_pail: u32,
+    no_stool: u32,
+    pub sown: bool,
+    pub cones: u32,
+    pub ringed: u32,
+    /// Geschaffte Minigolfbahnen als Bits, Schläge auf der laufenden, Lage vor dem letzten Putt
+    pub courses: u8,
+    strokes: u32,
+    lie: Option<(u32, Vec3)>,
+    no_bean: u32,
+    no_pot: u32,
+    no_walkman: u32,
     /// Zerschlagene Kisten, Tierbesuche, fertige Skulpturen
     pub smashed: u32,
     pub guests: u32,
@@ -414,6 +448,12 @@ pub struct Sports {
     pub caved: bool,
     pub coasted: u32,
     pub looted: bool,
+    /// Gleich in Labyrinth (`false`) oder Lore (`true`); schon dort gewesen; Truhe, Olme, Stollenfahrten
+    pub burrow: Option<bool>,
+    pub strayed: bool,
+    pub hoard: bool,
+    pub olms: bool,
+    pub mined: u32,
     no_match: u32,
     sling_t: f32,
     /// Die Welt hat einen Schneeberg; die Ziege läuft hinterher
@@ -523,7 +563,7 @@ impl Sports {
     }
     /// Nah genug an einem Loch, um zu putten?
     pub fn on_green(&self, w: &World, p: Vec2) -> bool {
-        w.sites_near(p, GREEN + 8.0).iter().any(|s| s.kind == Kind::Golf && s.target().distance(p) < GREEN)
+        w.golf().any(|s| s.felt(p).is_some() || s.target().distance(p) < GREEN)
     }
     pub fn putting(&self) -> bool {
         matches!(self.act, Act::Putt { .. })
@@ -557,8 +597,8 @@ impl Sports {
             Act::Putt { id, .. } => {
                 let from = flat(things.ball(id)?.pos);
                 let t = self.target(w, from, p.face, Kind::Golf, 21.0, 0.16)?;
-                // Etwas mehr, damit der Ball sicher bis ins Loch rollt
-                ((2.0 * ROLL * (from.distance(t) + 0.35)).sqrt(), t - from, PUTT)
+                // Etwas mehr, damit der Ball sicher bis ins Loch rollt; über Bande muss man selbst zielen
+                (w.golf().find(|s| s.target() == t)?.pace(from, ROLL, G)?, t - from, PUTT)
             }
             Act::Carry { t, .. } if t > 0.0 => {
                 let from = flat(p.pos) + p.face * 0.3;
@@ -613,9 +653,22 @@ impl Sports {
             }
             Act::Putt { id, .. } => {
                 let Some(b) = things.ball(id) else { return Vec::new() };
-                let d = v.normalize_or_zero();
-                let n = (v.length_squared() / (2.0 * ROLL) / 0.5) as i32;
-                (1..=n.min(30)).map(|k| b.pos + d * (k as f32 * 0.5)).map(|q| vec3(q.x, w.height(q.x, q.z) + 0.06, q.z)).collect()
+                // Vorausrollen, samt Banden und Hügeln, aber nur ein Stück weit
+                let mut q = b.clone();
+                q.vel = v;
+                let (mut out, mut way, mut mark) = (Vec::new(), 0.0, 0.5);
+                for _ in 0..480 {
+                    crate::things::step_ball(&mut q, w, &[], &[], &[], f32::NAN, 1.0 / 120.0);
+                    way += flat(q.pos - q.last).length();
+                    if way >= mark {
+                        mark += 0.5;
+                        out.push(q.pos - Vec3::Y * (q.r - 0.06));
+                    }
+                    if way > 7.5 || q.vel == Vec3::ZERO {
+                        break;
+                    }
+                }
+                out
             }
             Act::Carry { t, .. } if t > 0.0 => {
                 let from = Self::throw_from(p);
@@ -648,7 +701,7 @@ impl Sports {
         }
         let all = self.choices(p, things, w);
         // Einsteigen geht immer vor, dann der gewählte Gegenstand, dann was sonst passt
-        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_) | Offer::Zip | Offer::Nibble(_) | Offer::Fun(crate::fun::Fun::Raft | crate::fun::Fun::Cave))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
+        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_) | Offer::Zip | Offer::Nibble(_) | Offer::Fun(crate::fun::Fun::Raft | crate::fun::Fun::Cave | crate::fun::Fun::Mine | crate::fun::Fun::Maze | crate::fun::Fun::Water | crate::fun::Fun::Rug | crate::fun::Fun::Milk(_)))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
             return Some(*o);
         }
         if self.tool == Tool::Harpoon && p.state == State::Swim && matches!(self.act, Act::None) {
@@ -836,6 +889,11 @@ impl Sports {
         if matches!(self.act, Act::None) {
             crate::river::offers(p, things, w, &mut out);
             crate::grotto::offers(p, w, &mut out);
+            crate::mine::offers(p, w, &mut out);
+            if p.state == State::Ground {
+                crate::vine::offers(self, p, things, w, &mut out);
+                crate::milk::offers(self, p, things, w, &mut out);
+            }
         }
         if let Some(i) = ride {
             out.insert(0, Offer::Board(i));
@@ -903,6 +961,10 @@ impl Sports {
 
     /// Kleinkram: Messer, Machete, Salz, Ski und Schlitten.
     pub fn extra(&mut self, luck: u32, at: Vec3) -> bool {
+        // Zuerst, sonst kommen Ski und Schlitten vor lauter anderem Kram nie an die Reihe
+        if self.gear(luck, at) {
+            return true;
+        }
         self.no_knife += !self.knife as u32;
         self.no_machete += !self.machete as u32;
         self.no_bow += !self.bow as u32;
@@ -914,7 +976,24 @@ impl Sports {
         self.no_icicle += (self.icicles == 0) as u32;
         self.no_chisel += !self.chisel as u32;
         self.no_cord += !self.cord as u32;
-        let text = if !self.knife && ((luck >> 19).is_multiple_of(5) || self.no_knife >= NO_KNIFE) {
+        self.no_walkman += !self.walkman as u32;
+        self.no_pot += !self.pot as u32;
+        self.no_pail += !self.pail as u32;
+        self.no_stool += !self.stool as u32;
+        let late = |other: bool| if other { NO_MILK.1 } else { NO_MILK.0 };
+        let needed = self.beans > 0 || self.sown;
+        let text = if !self.pot && ((luck >> 15).is_multiple_of(8) || self.no_pot >= if needed { NO_POT.1 } else { NO_POT.0 }) {
+            self.pot = true;
+            if needed { "GIESSKANNE! JETZT KANN DIE BOHNE WACHSEN." } else { "GIESSKANNE GEFUNDEN!" }
+        } else if !self.pail && ((luck >> 14).is_multiple_of(9) || self.no_pail >= late(self.stool)) {
+            self.pail = true;
+            self.no_stool = 0;
+            if self.stool { "EIMER GEFUNDEN! JETZT KANNST DU KÜHE MELKEN." } else { "EIMER GEFUNDEN! FEHLT NOCH EIN SCHEMEL." }
+        } else if !self.stool && ((luck >> 17).is_multiple_of(9) || self.no_stool >= late(self.pail)) {
+            self.stool = true;
+            self.no_pail = 0;
+            if self.pail { "SCHEMEL GEFUNDEN! JETZT KANNST DU KÜHE MELKEN." } else { "SCHEMEL GEFUNDEN! FEHLT NOCH EIN EIMER." }
+        } else if !self.knife && ((luck >> 19).is_multiple_of(5) || self.no_knife >= NO_KNIFE) {
             self.knife = true;
             "MESSER GEFUNDEN!"
         } else if !self.machete && ((luck >> 12).is_multiple_of(6) || self.no_machete >= NO_MACHETE) {
@@ -951,8 +1030,11 @@ impl Sports {
         } else if !self.cord && ((luck >> 3).is_multiple_of(7) || self.no_cord >= NO_CORD) {
             self.cord = true;
             "GUMMISEIL GEFUNDEN! AUF ZUR BRÜCKE!"
+        } else if !self.walkman && ((luck >> 13).is_multiple_of(6) || self.no_walkman >= NO_WALKMAN) {
+            self.walkman = true;
+            "WALKMAN GEFUNDEN! JETZT GIBT ES MUSIK."
         } else {
-            return self.gear(luck, at);
+            return false;
         };
         self.noises.push(Noise::Found);
         self.petals = Some(at);
@@ -960,8 +1042,33 @@ impl Sports {
         true
     }
 
+    /// Jukebox und Walkman teilen sich die Titel.
+    fn next_song(&mut self) {
+        self.song += 1;
+        self.message = Some((format!("ES LÄUFT: {}", TITLES[self.song % TITLES.len()]), 3.0));
+    }
+
+    /// Bohnen stecken nur in Kisten und Büschen, nie im Boden; eine Handvoll genügt für die ganze Welt.
+    fn beans(&mut self, luck: u32, at: Vec3) -> bool {
+        if self.beans > 0 || self.sown {
+            return false;
+        }
+        self.no_bean += 1;
+        if !(luck >> 9).is_multiple_of(5) && self.no_bean < NO_BEAN {
+            return false;
+        }
+        self.beans = 1;
+        self.noises.push(Noise::Found);
+        self.petals = Some(at);
+        self.message = Some(("ZAUBERBOHNEN! PFLANZ SIE EIN.".to_string(), 3.0));
+        true
+    }
+
     /// In einer Kiste steckt immer etwas.
     pub fn crate_loot(&mut self, luck: u32, at: Vec3) {
+        if self.beans(luck, at) {
+            return;
+        }
         match luck % 7 {
             0 => return self.loot(Loot::Gold, luck, at),
             1 => return self.loot(Loot::Can, luck, at),
@@ -980,6 +1087,9 @@ impl Sports {
 
     /// Auch in Büschen steckt manchmal, was sonst vergraben ist.
     fn bush_loot(&mut self, luck: u32, at: Vec3) -> bool {
+        if self.beans(luck, at) {
+            return true;
+        }
         let what = match (luck >> 14) % 14 {
             0 | 1 => Loot::Gold,
             2 => Loot::Can,
@@ -1540,7 +1650,8 @@ impl Sports {
                         let look = (flat(pos - p.pos) + p.face * 0.8).normalize_or(p.face);
                         // Gleich grob zum Loch ausrichten
                         let drive = !self.on_green(w, flat(pos));
-                        let aim = self.target(w, flat(pos), look, Kind::Golf, if drive { 110.0 } else { 21.0 }, if drive { 0.6 } else { 1.2 });
+                        let clear = |t: &Vec2| drive || w.golf().any(|s| s.target() == *t && s.pace(flat(pos), ROLL, G).is_some());
+                        let aim = self.target(w, flat(pos), look, Kind::Golf, if drive { 110.0 } else { 21.0 }, if drive { 0.6 } else { 1.2 }).filter(clear);
                         p.face = aim.map_or(look, |t| (t - flat(pos)).normalize());
                         self.act = Act::Putt { id, t: 0.0, drive };
                     }
@@ -1688,6 +1799,7 @@ impl Sports {
                         self.act = Act::Flute { t: 0.0 };
                         self.noises.push(Noise::Flute);
                     }
+                    Some(Offer::Use(Tool::Walkman)) => self.act = Act::Walkman { t: 0.0 },
                     Some(Offer::Lift) => self.queue = true,
                     Some(Offer::Unstrap) => p.unstrap(),
                     Some(Offer::Use(Tool::Ski)) => {
@@ -2149,10 +2261,17 @@ impl Sports {
                 p.face = flat(at - p.pos).normalize_or(p.face);
                 if t < COIN.1 && next >= COIN.1 && self.coins > 0 {
                     self.coins -= 1;
-                    self.song += 1;
+                    self.next_song();
                     self.noises.push(Noise::Coin);
                     self.petals = Some(at + Vec3::Y * 1.3);
-                    self.message = Some((format!("ES LÄUFT: {}", TITLES[self.song % TITLES.len()]), 3.0));
+                }
+            }
+            Act::Walkman { t } => {
+                let next = t + dt;
+                self.act = if next < WALKMAN.0 { Act::Walkman { t: next } } else { Act::None };
+                if t < WALKMAN.1 && next >= WALKMAN.1 {
+                    self.next_song();
+                    self.noises.push(Noise::Pop);
                 }
             }
             Act::Light { at, t } => {
@@ -2419,6 +2538,13 @@ impl Sports {
                     if let Some(b) = things.ball_mut(id) {
                         b.vel = v;
                         b.from = flat(b.pos);
+                        self.lie = None;
+                        if !drive && let Some(s) = w.golf().find(|s| s.felt(b.from).is_some()) {
+                            self.strokes = if s.spot().distance(b.from) < 0.5 { 1 } else { self.strokes + 1 };
+                            self.lie = Some((id, b.pos));
+                        } else {
+                            self.strokes = 0;
+                        }
                     }
                     if drive {
                         self.shot = Some((id, flat(ball)));
@@ -2526,6 +2652,7 @@ impl Sports {
             Act::Coin { t, .. } => Gesture::Coin(t / COIN.0),
             Act::Light { t, .. } => Gesture::Light(t / LIGHT.0),
             Act::Click { t } => Gesture::Click(t / CLICK.0),
+            Act::Walkman { t } => Gesture::Walkman(t / WALKMAN.0),
             _ if self.swing_putt > 0.0 && self.drove => Gesture::Drive(1.0 - self.swing_putt / 0.9),
             _ if self.swing_putt > 0.0 => Gesture::Putt(1.0 - self.swing_putt / 0.9),
             _ if self.stone_t > 0.0 => Gesture::Stone(1.0 - self.stone_t / STONE.0),
@@ -2613,6 +2740,15 @@ impl Sports {
                 }
             }
         }
+        // Von der Bahn gesprungen: zurück an die alte Stelle, der Schlag zählt
+        if let Some((id, at)) = self.lie
+            && let Some(b) = things.ball_mut(id).filter(|b| b.vel == Vec3::ZERO && !b.scored) {
+                if w.golf().all(|s| s.felt(flat(b.pos)).is_none()) {
+                    b.pos = at;
+                    self.message = Some(("IM AUS! NOCH EINMAL VON DER ALTEN STELLE.".to_string(), 2.4));
+                }
+                self.lie = None;
+            }
         let mut hit = None;
         for s in w.sites_near(flat(center), 60.0) {
             for b in things.balls.iter_mut().filter(|b| !b.held && b.kind == s.kind) {
@@ -2637,8 +2773,27 @@ impl Sports {
                     let ace = s.kind == Kind::Golf && far > GREEN;
                     let word = if ace { "HOLE-IN-ONE!" } else { word };
                     let points = if ace { 50 } else if bonus { 15 } else { 10 };
-                    self.points += points;
                     self.hits[s.kind as usize] += 1;
+                    if s.kind == Kind::Golf && self.strokes > 0 {
+                        let n = std::mem::take(&mut self.strokes);
+                        let points = if n == 1 { 30 } else if n <= s.plan().par { 20 } else { 10 };
+                        self.points += points;
+                        self.lie = None;
+                        let fresh = self.courses >> s.course & 1 == 0;
+                        self.courses |= 1 << s.course;
+                        let done = self.courses.count_ones();
+                        let text = if n == 1 { format!("HOLE-IN-ONE! +{points}") } else { format!("EINGELOCHT MIT {n} SCHLÄGEN! +{points}") };
+                        self.message = Some((text, 2.6));
+                        if fresh && done as usize == crate::minigolf::COURSES {
+                            self.points += 100;
+                            self.message = Some(("ALLE FÜNF MINIGOLFBAHNEN GESCHAFFT! +100".to_string(), 4.0));
+                        } else if fresh {
+                            self.message = Some((format!("BAHN {done} VON 5: {n} SCHLÄGE! +{points}"), 3.0));
+                        }
+                        hit = Some(b.pos);
+                        continue;
+                    }
+                    self.points += points;
                     let text = format!("{word} +{points}{}", if bonus { " WEIT!" } else { "" });
                     self.message = Some((text, 2.2));
                     hit = Some(b.pos);
@@ -2720,14 +2875,14 @@ fn goal(s: &Site, b: &mut Ball) -> bool {
     false
 }
 
-fn hole(s: &Site, b: &mut Ball) -> bool {
+pub fn hole(s: &Site, b: &mut Ball) -> bool {
     let d = s.target() - flat(b.pos);
     if b.scored {
-        b.pos = vec3(s.target().x, s.h - 0.3, s.target().y);
+        b.pos = vec3(s.target().x, s.cup() - 0.3, s.target().y);
         b.vel = Vec3::ZERO;
         return true;
     }
-    d.length() < 0.24 && b.pos.y < s.h + 0.35 && flat(b.vel).length() < 4.5
+    d.length() < 0.24 && b.pos.y < s.cup() + 0.35 && flat(b.vel).length() < 4.5
 }
 
 fn hoop(s: &Site, b: &mut Ball) -> bool {

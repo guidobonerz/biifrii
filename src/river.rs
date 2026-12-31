@@ -19,11 +19,19 @@ const DEEP: f32 = -1.7;
 const SIDE: f32 = 3.0;
 /// Mindestlänge und längste Suche
 const SHORT: usize = 85;
-const LONG: usize = 190;
+const LONG: usize = 240;
+/// So stark biegen die scharfen Kurven ab; die Haarnadel dazwischen dreht doppelt so weit.
+const KINK: f32 = 1.1;
+/// Ab dieser Krümmung (Bogenmaß je Meter) ist eine Kurve scharf.
+const SHARP: f32 = 0.055;
+/// Wellen je Meter und je Sekunde
+const WAVE: (f32, f32) = (1.35, 1.7);
 
 /// Lauf des Flusses, ein Punkt je Meter.
 pub struct River {
     pub line: Vec<Vec2>,
+    /// Stromschnellen: Anfang und Ende
+    pub rapids: Vec<(f32, f32)>,
     lo: Vec2,
     hi: Vec2,
 }
@@ -32,6 +40,11 @@ impl River {
     /// Sucht vom Ufer eines Sees aus einen Weg durchs Hochland zu einem anderen Ufer.
     /// `at` liefert die Höhe des Geländes, `free`, ob dort nichts Wichtiges steht.
     pub fn find(seed: u32, at: &dyn Fn(Vec2) -> f32, free: &dyn Fn(Vec2) -> bool) -> Option<Self> {
+        // Am liebsten mit scharfen Kurven, sonst wenigstens sanft geschwungen
+        [&[(0.20, KINK), (-0.20, -KINK), (0.0, -KINK), (0.0, KINK)][..], &[(0.55, 0.0), (-0.55, 0.0), (0.25, 0.0)]].into_iter().find_map(|v| Self::search(seed, v, at, free))
+    }
+
+    fn search(seed: u32, variants: &[(f32, f32)], at: &dyn Fn(Vec2) -> f32, free: &dyn Fn(Vec2) -> bool) -> Option<Self> {
         for ring in 0..30 {
             let r = 48.0 + 6.0 * ring as f32;
             let n = (r * TAU / 7.0) as i32;
@@ -41,10 +54,12 @@ impl River {
                     continue;
                 }
                 for a in 0..16 {
-                    for bend in [0.55, -0.55, 0.25] {
-                        if let Some(line) = Self::trace(p, a as f32 / 16.0 * TAU, bend, at, free) {
+                    for bend in variants {
+                        if let Some(line) = Self::trace(p, a as f32 / 16.0 * TAU, *bend, at, free) {
                             let (lo, hi) = line.iter().fold((p, p), |(l, h), q| (l.min(*q), h.max(*q)));
-                            return Some(River { line, lo, hi });
+                            let mut r = River { line, rapids: Vec::new(), lo, hi };
+                            r.rapids = r.straights();
+                            return Some(r);
                         }
                     }
                 }
@@ -53,12 +68,12 @@ impl River {
         None
     }
 
-    fn trace(p: Vec2, a: f32, bend: f32, at: &dyn Fn(Vec2) -> f32, free: &dyn Fn(Vec2) -> bool) -> Option<Vec<Vec2>> {
+    fn trace(p: Vec2, a: f32, (bend, kink): (f32, f32), at: &dyn Fn(Vec2) -> f32, free: &dyn Fn(Vec2) -> bool) -> Option<Vec<Vec2>> {
         let mut q = p;
         let mut line = vec![p];
         let (mut high, mut wet) = (0, 0);
         for s in 1..LONG {
-            q += Vec2::from_angle(a + bend * (s as f32 / 15.0).sin());
+            q += Vec2::from_angle(a + bend * (s as f32 / 15.0).sin() + kink * zigzag(s as f32));
             line.push(q);
             if s % 4 != 0 {
                 continue;
@@ -75,6 +90,36 @@ impl River {
             }
         }
         None
+    }
+
+    /// Gerade Stücke, auf denen das Wasser schäumt.
+    fn straights(&self) -> Vec<(f32, f32)> {
+        let mut out = Vec::new();
+        let mut from = 16;
+        for s in 16..self.line.len().saturating_sub(12) {
+            if s < from {
+                continue;
+            }
+            if self.curve(s as f32).abs() > SHARP {
+                from = s + 1;
+            } else if s - from >= 15 && (s - from >= 22 || self.curve(s as f32 + 1.0).abs() > SHARP) {
+                out.push((from as f32, s as f32));
+                from = s + 14;
+            }
+        }
+        out
+    }
+
+    /// Krümmung nach `s` Metern: positiv dreht der Fluss zur Seite von `right`.
+    pub fn curve(&self, s: f32) -> f32 {
+        let ((_, a), (_, b)) = (self.at(s - 2.0), self.at(s + 2.0));
+        a.perp_dot(b).clamp(-1.0, 1.0).asin() / 4.0
+    }
+
+    /// Wie wild das Wasser ist: 0 ruhig, 1 Stromschnelle.
+    pub fn wild(&self, s: f32) -> f32 {
+        let fast = self.rapids.iter().map(|(a, b)| smooth(a - 3.0, a + 3.0, s) * (1.0 - smooth(b - 2.0, b + 4.0, s))).fold(0.0, f32::max);
+        smooth(8.0, 20.0, s) * (0.22 + 0.78 * fast)
     }
 
     /// Abstand zur Mitte des Flusses.
@@ -100,8 +145,9 @@ impl River {
     pub fn at(&self, s: f32) -> (Vec2, Vec2) {
         let k = s.clamp(0.0, self.line.len() as f32 - 1.01);
         let i = k as usize;
-        let (a, b) = (self.line[i.saturating_sub(1)], self.line[(i + 2).min(self.line.len() - 1)]);
-        (self.line[i].lerp(self.line[i + 1], k.fract()), (b - a).normalize())
+        // Richtung weich zwischen den Punkten, sonst ruckt das Boot in engen Kurven
+        let way = |i: usize| self.line[(i + 1).min(self.line.len() - 1)] - self.line[i.saturating_sub(1)];
+        (self.line[i].lerp(self.line[i + 1], k.fract()), way(i).normalize().lerp(way(i + 1).normalize(), k.fract()).normalize())
     }
 
     fn place(&self, s: f32, x: f32) -> Vec3 {
@@ -112,7 +158,7 @@ impl River {
 
     /// Schmale Stelle zwischen gleich hohen Ufern für eine Hängebrücke.
     pub fn bridge(&self, at: &dyn Fn(Vec2) -> f32) -> Option<(Vec3, Vec3)> {
-        (24..self.line.len().saturating_sub(24)).filter_map(|s| {
+        (24..self.line.len().saturating_sub(24)).filter(|s| self.curve(*s as f32).abs() < SHARP).filter_map(|s| {
             let (q, d) = self.at(s as f32);
             let side = vec2(-d.y, d.x) * (BANK + 0.9);
             let end = |k: f32| { let e = q + side * k; vec3(e.x, at(e), e.y) };
@@ -127,9 +173,15 @@ fn smooth(a: f32, b: f32, t: f32) -> f32 {
     k * k * (3.0 - 2.0 * k)
 }
 
-/// Stromschnellen: 0 ruhig, 1 wild.
-fn wild(s: f32) -> f32 {
-    smooth(8.0, 26.0, s) * (0.45 + 0.55 * (s * 0.11).sin())
+/// Richtung im Zickzack (-1..1): Kurve, Gerade, Haarnadel, Gerade, Kurve zurück, dann andersherum.
+fn zigzag(s: f32) -> f32 {
+    let s = s - 20.0;
+    if s < 0.0 {
+        return 0.0;
+    }
+    let (n, u) = ((s / 104.0) as i32, s % 104.0);
+    let k = smooth(0.0, 13.0, u) - 2.0 * smooth(31.0, 57.0, u) + smooth(75.0, 88.0, u);
+    if n % 2 == 0 { k } else { -k }
 }
 
 /// Boot, Felsen und Münzen im Fluss.
@@ -151,6 +203,9 @@ pub struct Run {
     coins: u32,
     bumps: u32,
     last: usize,
+    /// Bis dahin sind Kurven und Stromschnellen angesagt; Ruhe nach einem Stoß an die Wand
+    ahead: f32,
+    wall: f32,
 }
 
 const BERTH: (f32, f32) = (2.0, 1.4);
@@ -159,10 +214,43 @@ impl Raft {
     pub fn new(w: &World) -> Option<Self> {
         let r = w.river.as_ref()?;
         let end = r.line.len() as f32 - 14.0;
-        let n = ((end - 16.0) / 9.0) as i32;
-        let rocks: Vec<Vec3> = (0..n).map(|k| { let q = hash(k, 5, w.seed); vec3(16.0 + 9.0 * k as f32 + 2.0 * unit(q), (unit(q >> 9) * 2.0 - 1.0) * 2.7, 0.65 + 0.45 * unit(q >> 17)) }).collect();
-        // Münzen liegen dort, wo der Fels nicht ist
-        let coins = rocks.iter().map(|q| (q.x + 0.5, if q.y > 0.0 { q.y - 3.0 } else { q.y + 3.0 }.clamp(-SIDE + 0.4, SIDE - 0.4), false)).collect();
+        let (mut rocks, mut coins) = (Vec::new(), Vec::new());
+        let (mut s, mut lane) = (16.0, 0.0f32);
+        for k in 0.. {
+            if s > end {
+                break;
+            }
+            let q = hash(k, 5, w.seed);
+            let (a, b, c) = (unit(q), unit(q >> 9), unit(q >> 17));
+            if r.rapids.iter().any(|z| (z.0 - 1.0..z.1 + 1.0).contains(&s)) {
+                // Stromschnelle: enge Tore, die Durchfahrt wandert nur so weit, wie man lenken kann
+                lane = (lane + (b * 2.0 - 1.0) * 1.7).clamp(-1.8, 1.8);
+                for side in [-1.0, 1.0] {
+                    let (x, z) = (lane + side * (2.25 + 0.3 * a), 0.55 + 0.3 * if side > 0.0 { c } else { 1.0 - c });
+                    if x.abs() < 3.9 {
+                        rocks.push(vec3(s + side * 0.5, x, z));
+                    }
+                }
+                coins.push((s, lane, false));
+                s += 6.5;
+            } else if r.curve(s).abs() > SHARP {
+                // In der Kurve liegt nur innen ein Fels, die Münze lockt in die Mitte
+                let inside = r.curve(s).signum();
+                if k % 2 == 0 {
+                    rocks.push(vec3(s, inside * 3.0, 0.6 + 0.2 * c));
+                }
+                lane = -inside * 0.4;
+                coins.push((s + 0.5, lane, false));
+                s += 8.0 + 2.0 * a;
+            } else {
+                let x = (b * 2.0 - 1.0) * 2.7;
+                // Münzen liegen dort, wo der Fels nicht ist
+                lane = if x > 0.0 { x - 3.0 } else { x + 3.0 }.clamp(-SIDE + 0.4, SIDE - 0.4);
+                rocks.push(vec3(s, x, 0.65 + 0.45 * c));
+                coins.push((s + 0.5, lane, false));
+                s += 9.0 + 2.0 * a;
+            }
+        }
         Some(Raft { rocks, coins })
     }
 }
@@ -183,18 +271,23 @@ pub fn board(p: &mut Player, things: &mut Things) {
         r.coins.iter_mut().for_each(|c| c.2 = false);
     }
     p.enter(State::Tour);
-    p.tour = Some(Tour::Raft(Run { s: BERTH.0, v: 1.0, x: BERTH.1, side: 0.0, spin: 0.0, t: 0.0, coins: 0, bumps: 0, last: usize::MAX }));
+    p.tour = Some(Tour::Raft(Run { s: BERTH.0, v: 1.0, x: BERTH.1, side: 0.0, spin: 0.0, t: 0.0, coins: 0, bumps: 0, last: usize::MAX, ahead: BERTH.0, wall: 0.0 }));
+}
+
+/// Wellen stehen fast auf der Stelle, das Boot reitet darüber.
+fn swell(r: &River, s: f32, t: f32) -> f32 {
+    r.wild(s) * (0.30 * (s * WAVE.0 + t * WAVE.1).sin() + 0.08 * (s * 2.9 - t).sin())
 }
 
 /// Lage des Boots: hebt und senkt sich mit den Wellen.
 fn pose(r: &River, run: &Run) -> Mat4 {
     let (_, d) = r.at(run.s);
-    let k = wild(run.s);
-    let wave = |s: f32| k * (0.20 * (s * 0.95 + run.t * 1.3).sin() + 0.09 * (s * 2.1 - run.t).sin());
-    let at = r.place(run.s, run.x) + Vec3::Y * (0.10 + wave(run.s));
+    let k = r.wild(run.s);
+    let wave = |s: f32| swell(r, s, run.t);
+    let at = r.place(run.s, run.x) + Vec3::Y * (0.10 + 0.12 * k + wave(run.s));
     let pitch = (wave(run.s - 0.8) - wave(run.s + 0.8)) / 1.6;
     let roll = -run.side * 0.07 + 0.08 * k * (run.t * 3.1).sin();
-    let turn = Quat::from_rotation_y(crate::drive::yaw_of(d) - run.side * 0.10 + run.spin) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
+    let turn = Quat::from_rotation_y(crate::drive::yaw_of(d) - run.side * 0.10 - r.curve(run.s + 1.5) * run.v * 0.35 + run.spin) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(roll);
     Mat4::from_rotation_translation(turn, at)
 }
 
@@ -206,23 +299,35 @@ pub fn run(g: &mut Game, mut q: Run) {
     let (_, d) = r.at(q.s);
     let right = vec2(-d.y, d.x);
     q.t += DT;
+    let mut splash = 0;
     // Paddeln hilft ein wenig, die Strömung bestimmt das Tempo
-    let want = 5.0 + 5.5 * wild(q.s) + 1.8 * p.helm.dot(d);
+    let want = 5.6 + 5.4 * r.wild(q.s) + 1.8 * p.helm.dot(d);
     q.v += (want - q.v) * (1.1 * DT);
     let (_, ahead) = r.at(q.s + 3.0);
     // In Kurven drückt es nach außen
-    let push = -d.perp_dot(ahead) * q.v * 1.6;
+    let push = -d.perp_dot(ahead) * q.v * 2.6;
     q.side += (p.helm.dot(right) * 13.0 + push - q.side * 2.6) * DT;
     q.x += q.side * DT;
     if q.x.abs() > SIDE {
         q.x = q.x.clamp(-SIDE, SIDE);
-        q.side *= -0.5;
+        // Wer in der scharfen Kurve nicht gegenlenkt, kracht außen an die Wand
+        if q.side.abs() > 1.4 && r.curve(q.s).abs() > SHARP && q.t > q.wall {
+            q.wall = q.t + 1.2;
+            q.bumps += 1;
+            q.v *= 0.5;
+            q.spin = -0.9 * q.x.signum();
+            q.side = -3.5 * q.x.signum();
+            g.sports.noises.push(Noise::Splash);
+            g.sports.message = Some(("RUMMS! DIE FELSWAND!".to_string(), 1.2));
+            splash = 26;
+        } else {
+            q.side *= -0.5;
+        }
     }
     let before = q.s;
     q.s += q.v * DT;
     q.spin -= q.spin * (1.8 * DT);
     let at = r.place(q.s, q.x);
-    let mut splash = 0;
     for (i, k) in raft.rocks.iter().enumerate() {
         if i != q.last && (k.x - q.s).abs() < 0.7 + k.z && (k.y - q.x).abs() < 0.75 + k.z {
             // Abgeprallt: das Boot dreht sich und wird langsam
@@ -251,8 +356,24 @@ pub fn run(g: &mut Game, mut q: Run) {
     let over = q.s >= r.line.len() as f32 - 3.0;
     let quit = p.held && q.t > 1.0;
     let total = raft.coins.len();
-    if (q.s * 2.0) as i32 != (before * 2.0) as i32 && wild(q.s) > 0.5 {
-        splash = splash.max(3);
+    let rapid = r.wild(q.s) > 0.5;
+    if (q.s * 2.0) as i32 != (before * 2.0) as i32 && rapid {
+        splash = splash.max(5);
+    }
+    // Ansage rechtzeitig vorher; in der Stromschnelle klatscht jede Welle an den Bug
+    let ahead = q.s + q.v * 1.1;
+    let passed = |s: f32| (q.ahead..ahead).contains(&s);
+    if r.rapids.iter().any(|z| passed(z.0)) {
+        g.sports.message = Some(("STROMSCHNELLEN! FESTHALTEN!".to_string(), 1.6));
+    } else if ahead > q.ahead && r.curve(ahead).abs() > SHARP && r.curve(q.ahead).abs() <= SHARP {
+        let to_right = r.curve(ahead) > 0.0;
+        g.sports.message = Some((if to_right { "SCHARFE KURVE NACH RECHTS!" } else { "SCHARFE KURVE NACH LINKS!" }.to_string(), 1.4));
+    }
+    q.ahead = q.ahead.max(ahead);
+    let crest = |s: f32, t: f32| ((s * WAVE.0 + t * WAVE.1) / TAU) as i32;
+    if rapid && crest(q.s, q.t) != crest(before, q.t - DT) {
+        g.sports.noises.push(Noise::Plosh);
+        splash = splash.max(14);
     }
     if over || quit {
         p.enter(State::Air);
@@ -289,7 +410,7 @@ pub fn props(g: &Game, out: &mut Vec<(Item, Mat4)>) {
             out.push((Item::Paddle, m * Mat4::from_rotation_translation(turn, vec3(0.0, 0.72, 0.15))));
         }
         _ => {
-            let run = Run { s: BERTH.0, v: 0.0, x: BERTH.1, side: 0.0, spin: 0.3, t: g.time, coins: 0, bumps: 0, last: 0 };
+            let run = Run { s: BERTH.0, v: 0.0, x: BERTH.1, side: 0.0, spin: 0.3, t: g.time, coins: 0, bumps: 0, last: 0, ahead: 0.0, wall: 0.0 };
             out.push((Item::Raft, pose(r, &run) * Mat4::from_translation(Vec3::Y * 0.03 * (g.time * 1.7).sin())));
         }
     }
@@ -301,6 +422,31 @@ pub fn props(g: &Game, out: &mut Vec<(Item, Mat4)>) {
             let (_, d) = r.at(k.x);
             let grow = 1.0 + 0.12 * (g.time * 5.0 + i as f32).sin();
             out.push((Item::Foam, Mat4::from_scale_rotation_translation(vec3(k.z * 1.7 * grow, 1.0, k.z * 1.1 * grow), Quat::from_rotation_y(crate::drive::yaw_of(d)), at + vec3(-d.x, 0.0, -d.y) * k.z * 0.9 + Vec3::Y * 0.05)));
+        }
+    }
+    // Wellenkämme in den Stromschnellen, genau unter dem Boot
+    let t = if let Some(Tour::Raft(q)) = g.player.tour { q.t } else { g.time };
+    for (a, b) in &r.rapids {
+        let first = ((a * WAVE.0 + t * WAVE.1 - TAU / 4.0) / TAU).ceil() as i32;
+        for n in first.. {
+            let s = ((n as f32 + 0.25) * TAU - t * WAVE.1) / WAVE.0;
+            if s > *b {
+                break;
+            }
+            let at = r.place(s, 0.0);
+            if near(at, 90.0) {
+                let high = 0.30 * r.wild(s) + 0.04 * (g.time * 6.0 + n as f32 * 2.0).sin();
+                let yaw = crate::drive::yaw_of(r.at(s).1);
+                // Jeder zweite Kamm ist gespiegelt, damit sie nicht gleich aussehen
+                let turn = Quat::from_rotation_y(yaw + PI * n.rem_euclid(2) as f32);
+                for j in 0..4 {
+                    let q = hash(n, j, 45);
+                    let (x, z) = ((unit(q) * 2.0 - 1.0) * 3.2, 0.7 + 1.6 * unit(q >> 8));
+                    let size = 0.7 + 0.6 * unit(q >> 16);
+                    out.push((Item::Foam, Mat4::from_scale_rotation_translation(vec3(size, 1.0, size * 0.8), Quat::from_rotation_y(yaw + q as f32 % 6.0), r.place(s - z, x) + Vec3::Y * 0.05)));
+                }
+                out.push((Item::Wave, Mat4::from_scale_rotation_translation(vec3(1.0, high.max(0.02), 1.0), turn, at)));
+            }
         }
     }
     let wander = |s: f32| (s * 0.31).sin() * 1.6;
@@ -317,7 +463,7 @@ pub fn props(g: &Game, out: &mut Vec<(Item, Mat4)>) {
         let s = (i as f32 * 2.2 + g.time * 5.5).rem_euclid(len);
         let at = r.place(s, wander(s + i as f32 * 7.0) + (unit(q) * 2.0 - 1.0) * 1.9);
         if near(at, 70.0) {
-            let k = wild(s).max(0.12);
+            let k = r.wild(s).max(0.12);
             let size = (0.35 + 0.65 * unit(q >> 9)) * (0.35 + 0.9 * k) * smooth(0.0, 5.0, s) * smooth(0.0, 6.0, len - s);
             let (_, d) = r.at(s);
             let up = 0.04 + 0.16 * k * (s * 0.95 + g.time * 1.3).sin().max(0.0);
@@ -332,6 +478,27 @@ pub fn model(i: Item) -> Model {
         Item::Foam => {
             for (k, (x, z, r)) in [(0.0, 0.0, 0.55), (-0.45, 0.25, 0.34), (0.42, -0.22, 0.38), (0.12, 0.55, 0.28), (-0.2, -0.55, 0.26)].into_iter().enumerate() {
                 m.disc(vec3(x, 0.02 + 0.006 * k as f32, z), vec3(0.05 * (k as f32 - 2.0), 1.0, 0.04), r, 7, vec3(0.78, 0.86, 0.90), 0.0);
+            }
+        }
+        Item::Wave => {
+            // Breiter Wasserrücken mit Schaumkrone, in Fließrichtung +Z, Höhe 1
+            let up = |x: f32, z: f32| {
+                let k = (1.0 - (x / 3.9).powi(4)).max(0.0) * (0.78 + 0.22 * (x * 2.6).sin());
+                let z0 = 0.26 * (x * 1.7).sin() + 0.12 * (x * 4.1).sin();
+                vec3(x, k * (z / 1.25 * PI / 2.0).cos().powi(2) - 0.04, z + z0)
+            };
+            for i in 0..24 {
+                for j in 0..8 {
+                    let (x, z) = (-3.9 + 0.325 * i as f32, -1.25 + 0.3125 * j as f32);
+                    let r = hash(i, j, 77) % 10;
+                    // Die Krone reißt auf, einzelne Fetzen laufen über den Rücken
+                    let white = match j { 3 | 4 => r < 8, 2 | 5 => r < 4, _ => r < 1 };
+                    let c = if white { vec3(0.92, 0.96, 0.98) } else { vec3(0.37, 0.63, 0.73) };
+                    let q = [up(x, z), up(x, z + 0.3125), up(x + 0.325, z + 0.3125), up(x + 0.325, z)];
+                    let n = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(Vec3::Y);
+                    let k = q.map(|p| m.vert(p, n, c, 0.0));
+                    m.i.extend([k[0], k[1], k[2], k[0], k[2], k[3]]);
+                }
             }
         }
         Item::RiverRock => {
@@ -372,10 +539,32 @@ mod tests {
     use super::*;
     use crate::player::Input;
 
+    /// Wer die Hände in den Schoß legt, kracht gegen Felsen und Wände, kommt aber trotzdem an.
+    #[test]
+    fn idle_rafters_get_bumped() {
+        for seed in 0..5 {
+            let mut g = Game::new(seed);
+            let Some(len) = g.world.river.as_ref().map(|r| r.line.len() as f32) else { continue };
+            board(&mut g.player, &mut g.things);
+            let (mut last, mut said, mut walls) = (None, std::collections::HashSet::new(), 0.0);
+            for _ in 0..120 * 90 {
+                let Some(Tour::Raft(run)) = g.player.tour else { break };
+                last = Some(run);
+                walls = run.wall;
+                g.step_world(&Input::default());
+                said.extend(g.sports.message.as_ref().map(|m| m.0.clone()));
+            }
+            let last = last.expect("Fahrt");
+            println!("Welt {seed}: {} Rempler in {:.0} s", last.bumps, last.t);
+            assert!(last.s > len - 5.0 && last.bumps >= 1 && walls > 0.0, "Welt {seed}: {last:?}");
+            assert!(said.iter().any(|m| m.starts_with("STROMSCHNELLEN")) && said.iter().any(|m| m.starts_with("SCHARFE KURVE")), "Welt {seed}: {said:?}");
+        }
+    }
+
     /// Fluss in fast jeder Welt; ein geschickter Steuermann kommt trocken und mit Münzen an.
     #[test]
     fn rafting_through_the_gorge() {
-        let (mut found, mut clean) = (0, 0);
+        let (mut found, mut clean, mut wildest) = (0, 0, 0);
         for seed in 0..10 {
             let mut g = Game::new(seed);
             let Some(r) = &g.world.river else { continue };
@@ -413,6 +602,10 @@ mod tests {
             let all = g.things.raft.as_ref().unwrap().coins.len() as u32;
             assert!(last.coins * 10 >= all * 7, "Welt {seed}: {} von {all} Münzen", last.coins);
             clean += (last.bumps == 0) as u32;
+            let r = g.world.river.as_ref().unwrap();
+            let most = (0..r.line.len()).map(|s| r.curve(s as f32).abs()).fold(0.0, f32::max);
+            wildest += (most > 0.1 && !r.rapids.is_empty()) as u32;
+            println!("Welt {seed}: {len} m in {:.1} s, Schnellen {:?}, engste Kurve {most:.3}, {} Rempler, {} von {all} Münzen", last.t, r.rapids, last.bumps, last.coins);
             // Danach schwimmt man im See
             for _ in 0..200 {
                 g.step_world(&Input::default());
@@ -420,6 +613,7 @@ mod tests {
             assert!(g.player.state == State::Swim, "Welt {seed}: {:?}", g.player.state);
         }
         println!("{found} Flüsse in 10 Welten, {clean} ohne Kratzer");
+        assert!(wildest >= 8, "nur {wildest} Flüsse mit scharfen Kurven und Stromschnellen");
         assert!(found >= 8 && clean >= found / 2, "{found} Flüsse, {clean} ohne Kratzer");
     }
 }

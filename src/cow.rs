@@ -74,21 +74,25 @@ pub struct Cow {
     wait: f32,
     /// Bis zum nächsten Fladen
     drop: f32,
+    /// Wird gemolken und hält still, so lange noch
+    pub held: f32,
+    /// Bis das Euter wieder voll ist
+    pub milk: f32,
 }
 
 impl Cow {
     pub fn new(pos: Vec3) -> Self {
         let seed = hash((pos.x * 8.0) as i32, (pos.z * 8.0) as i32, 311) as i32 & 0xffff;
         let face = Vec2::from_angle(unit(hash(seed, 1, 5)) * std::f32::consts::TAU);
-        Cow { pos, face, mood: Mood::Graze, tilt: 0.0, spin: 0.0, misses: 0, thud: false, home: flat(pos), seed, time: unit(hash(seed, 2, 5)) * 30.0, walk: 0.0, speed: 0.0, low: 1.0, moo: 3.0 + 14.0 * unit(hash(seed, 3, 5)), wait: 0.0, drop: 6.0 + 50.0 * unit(hash(seed, 4, 5)) }
+        Cow { pos, face, mood: Mood::Graze, tilt: 0.0, spin: 0.0, misses: 0, thud: false, home: flat(pos), seed, time: unit(hash(seed, 2, 5)) * 30.0, walk: 0.0, speed: 0.0, low: 1.0, moo: 3.0 + 14.0 * unit(hash(seed, 3, 5)), wait: 0.0, drop: 6.0 + 50.0 * unit(hash(seed, 4, 5)), held: 0.0, milk: 0.0 }
     }
 
     /// Richtung der lokalen x-Achse in der Welt
-    fn side(&self) -> Vec2 {
+    pub fn side(&self) -> Vec2 {
         vec2(self.face.y, -self.face.x)
     }
 
-    fn local(&self, p: Vec3) -> Vec2 {
+    pub fn local(&self, p: Vec3) -> Vec2 {
         let d = flat(p - self.pos);
         vec2(d.dot(self.side()), d.dot(self.face))
     }
@@ -182,7 +186,7 @@ impl Cow {
                 self.speed *= 0.8;
             }
             let (own, y) = (flat(self.pos), self.pos.y);
-            w.push_out(&mut self.pos, 0.55);
+            w.keep_out(&mut self.pos, 0.55);
             for s in t.solids.iter().filter(|s| s.mid.distance(own) > 0.35 && !(s.roof && y < s.low)) {
                 s.push(&mut self.pos, 0.6);
             }
@@ -212,6 +216,8 @@ impl Cow {
     pub fn update(&mut self, w: &World, t: &Things, p: Vec3, rider: Option<(Vec2, bool)>, dt: f32) -> (bool, bool) {
         self.time += dt;
         self.wait -= dt;
+        self.held -= dt;
+        self.milk -= dt;
         self.moo -= dt;
         let far = flat(p - self.pos).length();
         let mut fell = false;
@@ -262,7 +268,7 @@ impl Cow {
                     }
                     // Grast und geht ab und zu ein paar Schritte; in Gesellschaft bleibt sie stehen
                     let slot = (self.time / 5.0) as i32;
-                    let strolls = far > 7.0 && hash(slot, self.seed, 9).is_multiple_of(3);
+                    let strolls = self.held <= 0.0 && far > 7.0 && hash(slot, self.seed, 9).is_multiple_of(3);
                     let back = self.home - flat(self.pos);
                     let dir = if back.length() > 7.0 { back.normalize() } else { Vec2::from_angle(unit(hash(slot, self.seed, 10)) * std::f32::consts::TAU) };
                     self.go(w, t, dir, if strolls { 0.7 } else { 0.0 }, 1.1, dt);
@@ -397,7 +403,7 @@ pub fn dismount(p: &mut Player, t: &mut Things, w: &World) {
         q.y = h;
         let own = flat(at);
         h - at.y < 1.2 && (!dry || (at.y - h < 1.2 && rim - h < 0.6 && h > WATER - 0.4))
-            && !w.push_out(&mut q, 0.36)
+            && !w.keep_out(&mut q, 0.36)
             && !t.solids.iter().any(|s| s.mid.distance(own) > 0.35 && s.push(&mut q, 0.36).is_some())
             && t.crates.iter().all(|c| flat(c.pos - q).abs().max_element() > HALF + 0.36)
     };
@@ -427,7 +433,7 @@ pub fn update(t: &mut Things, p: &mut Player, w: &World, dir: Vec2, fast: bool, 
         }
         let (moo, fell) = c.update(w, t, p.pos, ridden.then_some((dir, fast)), dt);
         news.moo |= moo;
-        if !ridden && c.mood == Mood::Graze && c.tilt == 0.0 {
+        if !ridden && c.mood == Mood::Graze && c.tilt == 0.0 && c.held <= 0.0 {
             c.drop -= dt;
             if c.drop <= 0.0 {
                 c.drop = 45.0 + 70.0 * unit(hash(c.time as i32, c.seed, 13));

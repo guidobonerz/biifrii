@@ -1,10 +1,10 @@
-//! Hintergrundmusik (Rocktitel, an der Jukebox gewechselt) und berechnete Geräusche.
+//! Hintergrundmusik (Rocktitel, an Jukebox oder Walkman gewechselt) und berechnete Geräusche.
 
 use crate::sports::Noise;
 use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound, set_sound_volume, stop_sound};
 
 /// Titel der Jukebox, in der Reihenfolge der Stücke
-pub const TITLES: [&str; 7] = ["VOLLGAS", "DONNERWETTER", "STAHLGEWITTER", "FRECHDACHS", "WELLENREITER", "STAUBSTRASSE", "FINSTERWALD"];
+pub const TITLES: [&str; 7] = ["WELLENREITER", "VOLLGAS", "DONNERWETTER", "STAHLGEWITTER", "FRECHDACHS", "STAUBSTRASSE", "FINSTERWALD"];
 const LENGTH: f64 = 60.0; // Sekunden je Titel
 const VOLUME: f32 = 0.45;
 /// Klavier im Kinderzimmer, Regen davor
@@ -49,7 +49,7 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     out
 }
 
-const NOISES: [Noise; 19] = [Noise::Squeak, Noise::Clang, Noise::Crack, Noise::Crash, Noise::Pop, Noise::Splat, Noise::Hiss, Noise::Saw, Noise::Rustle, Noise::Found, Noise::Door, Noise::Splash, Noise::Fizz, Noise::Whistle, Noise::Bang, Noise::Coin, Noise::Flute, Noise::Bleat, Noise::Moo];
+const NOISES: [Noise; 21] = [Noise::Rush, Noise::Plosh, Noise::Squeak, Noise::Clang, Noise::Crack, Noise::Crash, Noise::Pop, Noise::Splat, Noise::Hiss, Noise::Saw, Noise::Rustle, Noise::Found, Noise::Door, Noise::Splash, Noise::Fizz, Noise::Whistle, Noise::Bang, Noise::Coin, Noise::Flute, Noise::Bleat, Noise::Moo];
 
 /// Alle Geräusche als WAV samt Namen, für den Trailer.
 pub fn sounds() -> Vec<(String, Vec<u8>)> {
@@ -71,7 +71,9 @@ fn effect(kind: Noise) -> Vec<f32> {
         Noise::Rustle => 0.70,
         Noise::Found => 0.42,
         Noise::Door => 1.50,
-        Noise::Splash => 0.65,
+        Noise::Splash => 0.95,
+        Noise::Plosh => 0.50,
+        Noise::Rush => 2.40,
         Noise::Fizz => 1.50,
         Noise::Whistle => 1.20,
         Noise::Bang => 1.10,
@@ -167,7 +169,18 @@ fn effect(kind: Noise) -> Vec<f32> {
                     let crackle = if crate::world::hash(k as i32 / 90, 4, 7).is_multiple_of(5) { white * 0.30 } else { 0.0 };
                     ((s * 58.0 * TAU).sin() * 0.8 * (-s * 9.0).exp() + low(0.20) * 2.2 * (-s * 8.0).exp() + crackle * (t * 5.0).min(1.0) * (1.0 - t)) * start
                 }
-                Noise::Splash => low(0.30) * 1.7 * (0.35 + 0.65 * (-s * 9.0).exp()) * (1.0 - t).powi(2) * start,
+                Noise::Rush => low(0.12) * 0.75 * (t * 2.6).min(1.0) * ((1.0 - t) * 2.6).min(1.0) * (0.85 + 0.15 * (s * 9.0).sin()),
+                Noise::Splash | Noise::Plosh => {
+                    // Schwillt weich an, sonst klingt es wie ein Schuss; dann perlen Tropfen und Blasen
+                    let big = kind == Noise::Splash;
+                    let rise = (s / if big { 0.07 } else { 0.05 }).min(1.0);
+                    let rush = low(0.05 + 0.13 * (1.0 - t)) * if big { 2.0 } else { 0.9 } * rise * rise * (3.0 - 2.0 * rise) * (1.0 - t).powi(2);
+                    let (slot, u) = ((s / 0.045) as i32, (s / 0.045).fract());
+                    let f = 380.0 + 700.0 * crate::world::unit(crate::world::hash(slot, 3, 21));
+                    // Eine Blase wird beim Aufsteigen höher
+                    phase += f * (1.0 + 0.5 * u) / RATE as f32 * TAU;
+                    rush + phase.sin() * (u * TAU * 0.5).sin().powi(2) * 0.16 * rise * (1.0 - t)
+                }
                 Noise::Found => {
                     // Drei aufsteigende Töne
                     let f = [523.0, 659.0, 1047.0][((t * 3.0) as usize).min(2)];
@@ -311,11 +324,11 @@ impl Music {
     pub async fn load(loud: f32, sound: f32) -> Self {
         let mut tracks = Vec::new();
         let songs: [&[u8]; TITLES.len()] = [
+            include_bytes!("../assets/surf.ogg"),
             include_bytes!("../assets/rock1.ogg"),
             include_bytes!("../assets/rock2.ogg"),
             include_bytes!("../assets/metal.ogg"),
             include_bytes!("../assets/punk.ogg"),
-            include_bytes!("../assets/surf.ogg"),
             include_bytes!("../assets/blues.ogg"),
             include_bytes!("../assets/doom.ogg"),
         ];
@@ -386,8 +399,10 @@ impl Music {
             self.swell = 0.0;
         }
         let want = song % self.tracks.len().max(1);
+        // Wer ein neues Lied wählt, will es auch hören
+        self.on |= want != self.now && self.started != f64::MIN;
         if !self.tracks.is_empty() && (want != self.now || time - self.started >= LENGTH) {
-            // Der gewählte Titel läuft, bis jemand eine Münze einwirft
+            // Der gewählte Titel läuft, bis jemand einen anderen wählt
             stop_sound(&self.tracks[self.now]);
             self.now = want;
             self.started = time;
@@ -425,6 +440,23 @@ mod tests {
             let most = s.windows(2).map(|w| (w[0] - w[1]).abs()).fold(0.0, f32::max);
             assert!((s[s.len() - 1] - s[0]).abs() <= most, "{name}: Knacks am Ende");
         }
+    }
+
+    /// Platschen darf nicht knallen: Es schwillt an, statt sofort voll da zu sein.
+    #[test]
+    fn splashes_are_soft() {
+        for kind in [Noise::Splash, Noise::Plosh] {
+            let s = effect(kind);
+            let peak = |s: &[f32]| s.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+            let (first, all) = (peak(&s[..RATE as usize / 100]), peak(&s));
+            println!("{kind:?}: erste 10 ms {first:.3}, Spitze {all:.3}");
+            assert!(first < all * 0.2 && all < 0.95, "{kind:?} knallt: {first} von {all}");
+        }
+        assert!(peak_of(Noise::Plosh) < peak_of(Noise::Splash));
+    }
+
+    fn peak_of(kind: Noise) -> f32 {
+        effect(kind).iter().fold(0.0f32, |a, v| a.max(v.abs()))
     }
 
     #[test]

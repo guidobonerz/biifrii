@@ -141,6 +141,13 @@ pub enum Gesture {
     Bow(f32),
     /// Spielt Flöte.
     Flute(f32),
+    Walkman(f32),
+    /// Gießt mit der Kanne.
+    Water(f32),
+    /// Sitzt auf dem Schemel und melkt; Zeit seit dem Hinsetzen.
+    Milk(f32),
+    /// Schleckt ein Softeis, dazu die Sorte.
+    Cone(f32, usize),
     /// Spannt die Zwille wie den Bogen.
     Sling(f32),
     /// Baut die Zwille zusammen.
@@ -172,6 +179,8 @@ const HEIGHT: f32 = 1.7;
 const WALK: f32 = 3.6;
 pub const RUN: f32 = 9.2;
 const SWIM: f32 = 3.0;
+/// Dauer eines Brustzugs.
+pub const STROKE: f32 = 1.6;
 const PUSH: f32 = 2.1;
 /// Fliegen: Tempo, Steigen und Sinken, Höhe über dem Gelände
 pub const FLY: f32 = 12.0;
@@ -252,6 +261,8 @@ pub struct Player {
     pub skates: bool,
     /// In einen Vogel verwandelt
     pub bird: bool,
+    /// Sitzt auf dem fliegenden Teppich
+    pub carpet: bool,
     /// Lenkwunsch während einer geführten Fahrt
     pub helm: Vec2,
     /// Wirkung eines Pilzes
@@ -284,7 +295,7 @@ pub struct Player {
     /// Gerade eingetaucht: Fallhöhe und Salti
     pub dived: Option<(f32, u32)>,
     /// Leiter: Fuß, Oberkante, Richtung
-    ladder: Option<(Vec3, f32, Vec2)>,
+    pub ladder: Option<(Vec3, f32, Vec2)>,
     /// Start und Ziel beim Hochziehen.
     mantle: (Vec3, Vec3),
     coyote: f32,
@@ -338,6 +349,7 @@ impl Player {
             held: false,
             skates: false,
             bird: false,
+            carpet: false,
             helm: Vec2::ZERO,
             trip: None,
             from: 0.0,
@@ -495,8 +507,13 @@ impl Player {
                 }
             }
         }
+        // Im Tor stößt der Kopf ans Dachnetz
+        if let Some(top) = t.net_above(self.pos) && self.pos.y < top - 0.3 && self.pos.y > top - HEIGHT && self.vel.y > 0.0 {
+            self.vel.y = 0.0;
+            self.pos.y = before.y.min(self.pos.y);
+        }
         let mut p = self.pos;
-        if w.push_out(&mut p, RADIUS) && self.state == State::Slide && self.speed() > 3.0 {
+        if w.keep_out(&mut p, RADIUS) && self.state == State::Slide && self.speed() > 3.0 {
             self.vel *= 0.2;
             self.bumped = true;
         }
@@ -568,6 +585,7 @@ impl Player {
         let near = t.crates.iter().any(|c| flat(c.pos).distance(at) < 5.0)
             || t.solids.iter().any(|s| s.nearest(at).distance(at) < 4.0)
             || t.bridges.iter().any(|b| b.a.distance(self.pos).min(b.b.distance(self.pos)) < b.length() + 4.0)
+            || t.vine.as_ref().is_some_and(|v| v.grown() && flat(v.pos).distance(at) < 7.0)
             || t.forest.as_ref().is_some_and(|f| crate::canopy::distance(&f.spot, at) < 4.0);
         let t = near.then_some(t);
         if self.margin(w, t, at + v * dt) >= BRINK - 0.01 {
@@ -625,7 +643,7 @@ impl Player {
             return;
         }
         if want > 0.2
-            && let Some(l) = t.tower.as_ref().and_then(|s| crate::drive::ladder(s, w, self.pos, i.dir)).or_else(|| t.forest.as_ref()?.ladder(self.pos, i.dir)) {
+            && let Some(l) = t.tower.as_ref().and_then(|s| crate::drive::ladder(s, w, self.pos, i.dir)).or_else(|| t.forest.as_ref()?.ladder(self.pos, i.dir)).or_else(|| t.vine.as_ref()?.ladder(self.pos, i.dir)) {
                 self.grab(l.2);
                 self.pos = l.0 + Vec3::Y * 0.05;
                 self.ladder = Some(l);
@@ -725,7 +743,8 @@ impl Player {
                 self.vel.y = 0.0;
                 return;
             }
-        if h < WATER - FLOAT - 0.1 && self.pos.y < WATER - FLOAT + 0.2 {
+        // Nur im Fallen: Wer gerade abspringt, ist nicht schon wieder gelandet
+        if self.vel.y <= 0.0 && h < WATER - FLOAT - 0.1 && self.pos.y < WATER - FLOAT + 0.2 {
             self.set(State::Swim);
             self.vel *= 0.4;
             return;
@@ -820,16 +839,17 @@ impl Player {
     /// Schwebt ohne Eingabe auf der Stelle; Springen steigt, Tauchen sinkt und landet.
     fn fly(&mut self, w: &World, t: &Things, i: &Input, dt: f32) {
         self.anim += dt;
-        self.flight = (self.flight - dt).max(0.0);
-        if self.flight <= 0.0 {
+        // Der Teppich fliegt, so lange man will
+        self.flight = if self.carpet { self.flight } else { (self.flight - dt).max(0.0) };
+        if self.flight <= 0.0 && !self.carpet {
             self.bail(w, t);
             return;
         }
-        self.accelerate(i.dir * if i.run { FLY } else { WALK }, if self.bird { 15.0 } else { 20.0 }, dt);
+        self.accelerate(i.dir * if i.run { FLY } else { WALK }, if self.bird || self.carpet { 15.0 } else { 20.0 }, dt);
         let level = |q: Vec2| { let (h, rim, _) = w.sample(q.x, q.y); (h.max(WATER), rim.max(WATER)) };
         let (_, rim) = level(flat(self.pos));
         let mut lift = if i.jump_held { LIFT } else if i.dive { -LIFT } else { 0.0 };
-        if self.pos.y > rim + if self.bird { CEILING * 1.6 } else { CEILING } {
+        if self.pos.y > rim + if self.bird || self.carpet { CEILING * 1.6 } else { CEILING } {
             lift = lift.min(-1.5);
         }
         // Vor einer Felswand rechtzeitig hochziehen
@@ -844,6 +864,10 @@ impl Player {
             self.vel.z = 0.0;
         }
         self.pos += self.vel * dt;
+        if self.carpet {
+            // Er mag kein Wasser
+            self.pos.y = self.pos.y.max(WATER + 0.15);
+        }
         let h = w.height(self.pos.x, self.pos.z);
         let floor = t.support(self.pos).map_or(h, |y| y.max(h));
         if self.pos.y <= floor && (self.vel.y <= 0.0 || floor > h) {
@@ -916,6 +940,8 @@ impl Player {
             }
             v -= 9.8 * along / (1.0 + along * along) * dt;
             let drag = if ski { 0.25 + 0.0065 * v * v } else { 0.40 + 0.0080 * v * v };
+            // Auf Gras bleibt man bald stehen
+            let drag = drag + 5.0 * (1.0 - w.snow(flat(self.pos))) * (v / 3.0).min(1.0);
             v = (v - (drag + if self.skid { 9.0 } else { 0.0 }) * dt).max(0.0);
             if want > 0.2 && !self.skid && along < 0.25 && v < if ski { 3.6 } else { 2.4 } {
                 v += 4.5 * dt;
@@ -1115,9 +1141,12 @@ impl Player {
 
     fn swim(&mut self, w: &World, i: &Input, dt: f32) {
         self.roll -= self.roll * (5.0 * dt).min(1.0);
-        let speed = SWIM * if i.run { 1.5 } else { 1.0 };
-        self.accelerate(i.dir * speed, 9.0, dt);
-        self.anim += dt * (0.5 + 0.5 * (self.speed() / SWIM));
+        // Brustzüge schieben in Schüben: nach dem Beinschlag am schnellsten, beim Anziehen am langsamsten
+        let push = 1.0 + 0.20 * ((self.anim / STROKE - 0.80) * std::f32::consts::TAU).cos();
+        let speed = SWIM * if i.run { 1.5 } else { push };
+        // Das Wasser trägt: Loslassen lässt die Figur noch ein Stück gleiten
+        self.accelerate(i.dir * speed, if i.dir.length() > 0.1 { 7.0 } else { 3.5 }, dt);
+        self.anim += dt * (0.5 + 0.5 * (self.speed() / SWIM).min(1.4));
         let top = WATER - FLOAT;
         self.deep = (self.deep || i.dive) && !(self.pos.y > top - 0.25 && !i.dive);
         let target = if i.dive { -2.2 } else if self.deep && i.jump_held { 3.0 } else if self.deep { 0.0 } else { ((WATER - FLOAT - self.pos.y) * 5.0).clamp(-2.5, 2.5) };
@@ -1201,6 +1230,35 @@ impl Player {
                 }
                 self.kicks += 1;
                 self.kick_t = 0.34;
+            }
+        }
+    }
+
+    /// Bälle sind fest: Freie rollen vor den Füßen her, eingeklemmte halten die Figur auf.
+    pub fn bump(&mut self, t: &mut Things, dt: f32) {
+        if matches!(self.state, State::Climb | State::Mantle | State::Drive | State::Lift | State::Cow | State::Tour | State::Zip) {
+            return;
+        }
+        for b in t.balls.iter_mut().filter(|b| b.kind != Kind::Golf && !b.held) {
+            let d = flat(b.pos - self.pos);
+            let deep = RADIUS + b.r - d.length();
+            if deep <= 0.0 || b.pos.y + b.r < self.pos.y + 0.05 || b.pos.y - b.r > self.pos.y + HEIGHT {
+                continue;
+            }
+            let n = d.normalize_or(self.face);
+            // Eigener Weg zum Ball geht zurück, den Rest weicht der Ball aus
+            let walk = flat(self.vel).dot(n).max(0.0);
+            let own = deep.min(walk * dt + 0.002);
+            self.pos.x -= n.x * own;
+            self.pos.z -= n.y * own;
+            let rest = (deep - own).min(0.06);
+            b.pos.x += n.x * rest;
+            b.pos.z += n.y * rest;
+            // Der Ball läuft mindestens so schnell davon, wie man schiebt
+            let push = walk * 1.1 + 0.3 - flat(b.vel).dot(n);
+            if push > 0.0 {
+                b.vel.x += n.x * push;
+                b.vel.z += n.y * push;
             }
         }
     }

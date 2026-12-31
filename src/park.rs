@@ -226,6 +226,10 @@ impl Sports {
                 self.sink = true;
                 None
             }
+            Fun::Mine | Fun::Maze => {
+                self.burrow = Some(fun == Fun::Mine);
+                None
+            }
             Fun::Raft => {
                 crate::river::board(p, things);
                 self.noises.push(Noise::Splash);

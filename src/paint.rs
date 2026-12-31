@@ -23,6 +23,7 @@ const STROKE: usize = 200;
 type Cell = ([Vec3; 4], [Vec2; 4]);
 
 /// Ein Bild aus kleinen Feldern, die der Oberfläche folgen.
+#[derive(Clone)]
 pub struct Decal {
     pub cells: Vec<Cell>,
     pub art: usize,

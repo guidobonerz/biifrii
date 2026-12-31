@@ -121,7 +121,7 @@ impl Goat {
             self.pos.x += self.face.x * self.speed * dt;
             self.pos.z += self.face.y * self.speed * dt;
         }
-        w.push_out(&mut self.pos, 0.3);
+        w.keep_out(&mut self.pos, 0.3);
         for s in &t.solids {
             s.push(&mut self.pos, 0.3);
         }

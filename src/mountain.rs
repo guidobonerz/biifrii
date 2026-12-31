@@ -1,20 +1,41 @@
 //! Skiberg mit Sessellift und die Gänseblümchenwiese mit den Engeln.
 
 use crate::drive::yaw_of;
-use crate::models::Model;
+use crate::game::{Bits, DT, Game};
+use crate::models::{Item, Model};
 use crate::player::{Player, State};
 use crate::relics::Solid;
+use crate::sports::Noise;
 use crate::things::flat;
 use crate::world::{Spot, World, hash, smooth, unit};
 use macroquad::math::{Mat4, Vec2, Vec3, vec2, vec3};
 
 /// Vom Fuß der Piste bis zum Gipfel, Höhe des Bergs
-pub const LONG: f32 = 125.0;
-pub const HIGH: f32 = 42.0;
+pub const LONG: f32 = 215.0;
+pub const HIGH: f32 = 84.0;
 /// So weit um den Gipfel reicht der Berg.
-pub const FOOT: f32 = 150.0;
+pub const FOOT: f32 = 240.0;
 /// Schanzen auf der Piste: Kante, gemessen vom Fuß bergauf
-pub const KICKERS: [f32; 2] = [42.0, 78.0];
+pub const KICKERS: [f32; 2] = [22.0, 46.0];
+/// Slalomhang: unteres Ende, Länge einer Schlangenlinie, wie viele, und wie weit sie ausschwingt
+const BEND: f32 = 62.0;
+const WAVE: f32 = 46.0;
+const WAVES: f32 = 3.0;
+const SWING: f32 = 9.0;
+/// Halbe Breite eines Slalomtors
+const GATE: f32 = 2.7;
+
+/// Mitte der Piste auf der Höhe `y`: unten gerade, darüber in Kurven.
+pub fn line(y: f32) -> f32 {
+    let end = BEND + WAVE * WAVES;
+    SWING * ((y - BEND) / WAVE * std::f32::consts::TAU).sin() * smooth(BEND - 2.0, BEND + 9.0, y) * (1.0 - smooth(end - 9.0, end + 2.0, y))
+}
+
+/// Abstand von der Mitte der Piste, quer zur Fahrt gemessen.
+fn aside(l: Vec2) -> f32 {
+    let bend = line(l.y + 0.5) - line(l.y - 0.5);
+    (l.x - line(l.y)).abs() / (1.0 + bend * bend).sqrt()
+}
 
 /// Nur in gut der Hälfte der Welten steht ein Schneeberg.
 pub fn exists(seed: u32) -> bool {
@@ -24,7 +45,16 @@ pub fn exists(seed: u32) -> bool {
 /// Anteil und Höhe des Bergs an der Stelle `l` (seitlich, bergauf ab dem Fuß der Piste).
 pub fn shape(l: Vec2, base: f32) -> (f32, f32) {
     let d = l.distance(vec2(0.0, LONG));
-    let mut h = base + HIGH * (1.0 - smooth(8.0, LONG, d));
+    // Schon am Gipfel geht es spürbar bergab
+    let far = ((d - 5.0) / (LONG - 5.0)).clamp(0.0, 1.0);
+    let mut h = base + HIGH * (1.0 - 0.4 * far - 0.6 * smooth(0.0, 1.0, far));
+    // Die Kurven liegen in einer Rinne mit überhöhten Rändern
+    let end = BEND + WAVE * WAVES;
+    let deep = smooth(BEND - 8.0, BEND + 4.0, l.y) * (1.0 - smooth(end - 4.0, end + 8.0, l.y));
+    if deep > 0.0 && l.x.abs() < 40.0 {
+        let q = aside(l);
+        h += 1.8 * deep * smooth(3.5, 9.0, q) * (1.0 - smooth(11.0, 22.0, q));
+    }
     for z in KICKERS {
         let t = (z + 6.0 - l.y) / 6.0;
         if (0.0..=1.0).contains(&t) {
@@ -37,22 +67,22 @@ pub fn shape(l: Vec2, base: f32) -> (f32, f32) {
 /// Schnee 0..1: oben überall, auf der Piste bis ins Tal.
 pub fn snow(l: Vec2) -> f32 {
     let d = l.distance(vec2(0.0, LONG));
-    let piste = (1.0 - smooth(12.0, 16.0, l.x.abs())) * smooth(-9.0, -4.0, l.y) * (1.0 - smooth(LONG, LONG + 10.0, l.y));
-    (1.0 - smooth(66.0, 76.0, d)).max(piste)
+    let piste = (1.0 - smooth(12.0, 16.0, aside(l))) * smooth(-9.0, -4.0, l.y) * (1.0 - smooth(LONG, LONG + 10.0, l.y));
+    (1.0 - smooth(114.0, 128.0, d)).max(piste)
 }
 
 /// Piste und Lifttrasse bleiben frei von Gewächsen.
 pub fn cleared(l: Vec2) -> bool {
-    (-15.0..24.0).contains(&l.x) && (-14.0..LONG + 10.0).contains(&l.y)
+    (-24.0..34.0).contains(&l.x) && (-14.0..LONG + 10.0).contains(&l.y)
 }
 
 // ---------- Sessellift ----------
 
 /// Länge der Strecke, Abschnitte zwischen den Stützen, Tempo
-pub const TRACK: f32 = 116.0;
-const PARTS: usize = 8;
-const PACE: f32 = 4.5;
-const CHAIRS: usize = 18;
+pub const TRACK: f32 = 206.0;
+const PARTS: usize = 13;
+const PACE: f32 = 7.0;
+const CHAIRS: usize = 32;
 /// Abstand der beiden Seile von der Mitte, Füße der Sitzenden unter dem Seil
 const SIDE: f32 = 1.2;
 const HANG: f32 = 3.45;
@@ -71,7 +101,7 @@ pub struct Lift {
 
 impl Lift {
     pub fn new(w: &World, hill: &Spot) -> Self {
-        let q = hill.place(18.0, 2.0);
+        let q = hill.place(28.0, 2.0);
         let spot = Spot { pos: vec3(q.x, w.height(q.x, q.y), q.y), ..*hill };
         let ground: Vec<f32> = (0..=PARTS).map(|k| { let q = spot.place(0.0, Self::node(k)); w.height(q.x, q.y) }).collect();
         let rope = ground.iter().enumerate().map(|(k, h)| h + if k == 0 || k == PARTS { 4.0 } else { 6.5 }).collect();
@@ -164,6 +194,97 @@ impl Lift {
             })
             .collect()
     }
+}
+
+// ---------- Slalom ----------
+
+pub struct Gate {
+    pub pos: Vec3,
+    /// Fahrtrichtung
+    dir: Vec2,
+    pub done: bool,
+}
+
+pub struct Slalom {
+    hill: Spot,
+    /// Von oben nach unten
+    pub gates: Vec<Gate>,
+}
+
+impl Slalom {
+    pub fn new(w: &World, hill: &Spot) -> Self {
+        // In jedem Scheitel und auf halbem Weg dazwischen
+        let n = (WAVES * 4.0) as i32;
+        let gates = (1..n).rev().map(|k| {
+            let y = BEND + WAVE * k as f32 / 4.0;
+            let (q, next) = (hill.place(line(y), y), hill.place(line(y - 0.5), y - 0.5));
+            Gate { pos: vec3(q.x, w.height(q.x, q.y), q.y), dir: (next - q).normalize(), done: false }
+        });
+        Slalom { hill: *hill, gates: gates.collect() }
+    }
+
+    /// Rot und Blau im Wechsel, je zwei Fähnchen.
+    pub fn props(&self, w: &World, out: &mut Vec<(Item, Mat4)>) {
+        for (k, g) in self.gates.iter().enumerate() {
+            let side = vec2(g.dir.y, -g.dir.x);
+            for s in [-1.0, 1.0] {
+                let q = flat(g.pos) + side * s * GATE;
+                let at = vec3(q.x, w.height(q.x, q.y), q.y);
+                out.push((if g.done { Item::GateGreen } else if k % 2 == 0 { Item::GateRed } else { Item::GateBlue }, Mat4::from_rotation_translation(macroquad::math::Quat::from_rotation_y(yaw_of(-g.dir) + if s > 0.0 { std::f32::consts::PI } else { 0.0 }), at)));
+            }
+        }
+    }
+}
+
+/// Punkte je Tor und für einen fehlerfreien Lauf.
+const EACH: u32 = 5;
+const CLEAN: u32 = 50;
+
+pub fn update(g: &mut Game) {
+    let Some(q) = &mut g.things.slalom else { return };
+    let p = &g.player;
+    let at = flat(p.pos);
+    if p.state != State::Slide || q.gates[0].pos.distance(p.pos) > 400.0 {
+        return;
+    }
+    if q.hill.local(at).y > BEND + WAVE * WAVES && q.gates.iter().any(|g| g.done) {
+        // Wieder oben: neuer Lauf
+        q.gates.iter_mut().for_each(|g| g.done = false);
+    }
+    let from = at - flat(p.vel) * DT;
+    let hit = q.gates.iter_mut().find(|g| {
+        let (a, b) = ((from - flat(g.pos)).dot(g.dir), (at - flat(g.pos)).dot(g.dir));
+        !g.done && a <= 0.0 && b > 0.0 && (at - flat(g.pos)).length() < GATE && (p.pos.y - g.pos.y).abs() < 3.0
+    });
+    let Some(gate) = hit else { return };
+    gate.done = true;
+    let at = gate.pos + Vec3::Y;
+    let (n, all) = (q.gates.iter().filter(|g| g.done).count(), q.gates.len());
+    g.sports.points += EACH;
+    g.sports.noises.push(Noise::Found);
+    g.sports.message = Some((format!("SLALOMTOR {n} VON {all}! +{EACH}"), 1.4));
+    if n == all {
+        g.sports.points += CLEAN;
+        g.sports.message = Some(("FEHLERFREIER SLALOM! +50".to_string(), 3.4));
+        g.burst(40, at, 5.0, 5.0, Bits::Party);
+    }
+    g.burst(12, at, 2.0, 2.0, Bits::Dust);
+}
+
+/// Zwei Stangen mit einem Tuch, das nach +X zeigt.
+pub fn flag(i: Item) -> Model {
+    let c = match i {
+        Item::GateRed => vec3(0.92, 0.16, 0.16),
+        Item::GateBlue => vec3(0.14, 0.34, 0.90),
+        _ => vec3(0.24, 0.78, 0.34),
+    };
+    let mut m = Model::default();
+    for x in [0.0, 0.75] {
+        m.rod(vec3(x, -0.4, 0.0), vec3(x, 1.75, 0.0), 0.035, 0.030, 6, c, 0.0);
+    }
+    m.cuboid(vec3(0.375, 1.30, 0.0), vec3(0.36, 0.30, 0.012), c * 1.05);
+    m.cuboid(vec3(0.375, 1.30, 0.0), vec3(0.36, 0.05, 0.016), vec3(0.98, 0.98, 0.98));
+    m
 }
 
 // ---------- Gänseblümchenwiese ----------
@@ -269,7 +390,7 @@ pub fn chair_frame(at: Vec3, dir: Vec2) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{Game, Pad};
+    use crate::game::Pad;
     use crate::inventory::Tool;
     use crate::player::Input;
     use crate::sports::Offer;
@@ -313,7 +434,7 @@ mod tests {
                 assert!(p.0 > 1.0 && p.1 - p.0 < 0.1, "seed {seed}: Piste unterbrochen bei {z}");
             }
             let lift = g.things.lift.as_ref().unwrap();
-            for k in 0..=1160 {
+            for k in 0..=(TRACK * 10.0) as i32 {
                 let z = k as f32 * 0.1;
                 let q = lift.spot.place(0.0, z);
                 assert!(lift.height(z) - HANG > h(q).0 + 0.2, "seed {seed}: Sessel streift den Hang bei {z}");
@@ -373,12 +494,12 @@ mod tests {
                 }
             }
             let l = hill.local(flat(g.player.pos));
-            assert!(sat && l.y > 110.0 && g.player.state == State::Ground, "seed {seed}: nicht oben, {l}");
+            assert!(sat && l.y > TRACK - 6.0 && g.player.state == State::Ground, "seed {seed}: nicht oben, {l}");
             // Ohne Ausrüstung geht nichts
             assert!(!g.sports.owns(tool));
             (g.sports.ski, g.sports.sled) = (tool == Tool::Ski, tool == Tool::Sled);
             g.sports.tool = tool;
-            put(&mut g, hill.place(0.0, 112.0), -hill.dir);
+            put(&mut g, hill.place(0.0, LONG - 5.0), -hill.dir);
             let (from, points) = (g.player.pos.y, g.sports.points);
             press(&mut g);
             assert_eq!(g.player.state, State::Slide, "seed {seed}");
@@ -389,17 +510,22 @@ mod tests {
                 }
                 let l = hill.local(flat(g.player.pos));
                 // Auf der Piste halten, im Tal auslaufen lassen
-                let dir = (-hill.dir * 8.0 - vec2(hill.dir.y, -hill.dir.x) * l.x).normalize();
+                let ahead = l.y - 2.5 - 0.12 * g.player.speed();
+                let dir = (hill.place(line(ahead), ahead) - flat(g.player.pos)).normalize();
                 g.step_world(&Input { dir: if l.y > 5.0 { dir } else { Vec2::ZERO }, ..Default::default() });
                 fast = fast.max(g.player.speed());
-                air = air.max(g.player.pos.y - g.world.height(g.player.pos.x, g.player.pos.z));
+                if l.y > 0.0 {
+                    air = air.max(g.player.pos.y - g.world.height(g.player.pos.x, g.player.pos.z));
+                }
                 assert!(g.player.pos.is_finite());
                 if l.y < 8.0 && g.player.speed() < 1.0 {
                     break;
                 }
             }
-            println!("{tool:?}: {:.0} km/h, Sprung {air:.1} m", fast * 3.6);
-            assert!(from - g.player.pos.y > 30.0 && (10.0..32.0).contains(&fast), "seed {seed}: {fast} m/s, {} m tiefer", from - g.player.pos.y);
+            let gates = g.things.slalom.as_ref().unwrap().gates.iter().filter(|g| g.done).count();
+            println!("{tool:?}: {:.0} km/h, Sprung {air:.1} m, {gates} Tore", fast * 3.6);
+            assert!(gates == 11, "seed {seed}: {tool:?} schafft nur {gates} Tore");
+            assert!(from - g.player.pos.y > 70.0 && (10.0..32.0).contains(&fast), "seed {seed}: {fast} m/s, {} m tiefer", from - g.player.pos.y);
             assert!(air > 0.3, "seed {seed}: Schanze trägt nicht");
             if g.player.state == State::Slide {
                 press(&mut g);
@@ -427,6 +553,32 @@ mod tests {
                 assert!(n < 20, "Welt {k}: nach {n} Stellen nicht beides");
             }
         }
+    }
+
+    /// Auch zwischen all den anderen Funden tauchen Ski und Schlitten bald auf.
+    #[test]
+    fn gear_turns_up_early() {
+        let (mut first, mut both) = (Vec::new(), Vec::new());
+        for k in 0..40 {
+            let mut s = crate::sports::Sports::default();
+            s.snowy = true;
+            let mut one = 0;
+            for n in 1..400 {
+                s.extra(hash(n, k, 5), Vec3::ZERO);
+                if one == 0 && (s.ski || s.sled) {
+                    one = n;
+                }
+                if s.ski && s.sled {
+                    first.push(one);
+                    both.push(n);
+                    break;
+                }
+            }
+        }
+        first.sort();
+        both.sort();
+        println!("Fundstellen bis zum ersten: Mitte {}, höchstens {}; bis zu beiden: Mitte {}, höchstens {} ({} Welten)", first[first.len() / 2], first[first.len() - 1], both[both.len() / 2], both[both.len() - 1], both.len());
+        assert!(both.len() == 40 && first[39] <= 5 && both[39] <= 10);
     }
 
     /// Wildes Lenken auf dem ganzen Berg geht immer gut aus.

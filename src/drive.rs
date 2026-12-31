@@ -315,7 +315,7 @@ impl Things {
                 }
                 stone |= s.push(&mut q, 0.92).is_some();
             }
-            w.push_out(&mut q, 0.85);
+            w.keep_out(&mut q, 0.85);
             for k in 0..self.crates.len() {
                 let d = flat(self.crates[k].pos - q);
                 let near = d - d.clamp(Vec2::splat(-HALF), Vec2::splat(HALF));
@@ -474,7 +474,7 @@ impl Things {
         let free = |q: Vec2, y: f32| {
             let mut t = vec3(q.x, y, q.y);
             let (h, rim, _) = w.sample(q.x, q.y);
-            rim - h < 1.0 && !others.iter().any(|s| !(s.roof && y < s.low) && s.push(&mut t, 0.36).is_some()) && !w.push_out(&mut t, 0.36)
+            rim - h < 1.0 && !others.iter().any(|s| !(s.roof && y < s.low) && s.push(&mut t, 0.36).is_some()) && !w.keep_out(&mut t, 0.36)
         };
         let boat = v.kind == Ride::Boat;
         let land = spots.iter().map(|(x, z)| v.at(*x, *z)).find_map(|q| {
@@ -636,11 +636,11 @@ mod tests {
                     g.things.caches.remove(0);
                     continue;
                 }
-                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled, g.sports.picker, g.sports.band, g.sports.bangers, (g.sports.nuts, g.sports.icicles, g.sports.chisel, g.sports.cord));
+                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled, g.sports.picker, g.sports.band, g.sports.bangers, (g.sports.nuts, g.sports.icicles, g.sports.chisel, g.sports.cord, (g.sports.walkman, g.sports.pot, g.sports.pail, g.sports.stool)));
                 press(&mut g);
                 hold(&mut g, Input::default(), 240, |_| false);
                 let s = &g.sports;
-                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled, s.picker, s.band, s.bangers, (s.nuts, s.icicles, s.chisel, s.cord)), "seed {seed}: Loch war leer");
+                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled, s.picker, s.band, s.bangers, (s.nuts, s.icicles, s.chisel, s.cord, (s.walkman, s.pot, s.pail, s.stool))), "seed {seed}: Loch war leer");
                 found += 1;
             }
         }

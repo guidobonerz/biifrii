@@ -1,8 +1,10 @@
 //! Fische in den Seen, Holzscheite und Feuerstellen.
 
+use crate::models::Model;
 use crate::things::flat;
-use crate::world::{WATER, World, hash};
-use macroquad::math::{Vec2, Vec3, vec2, vec3};
+use crate::world::{WATER, World, hash, unit};
+use macroquad::math::{Quat, Vec2, Vec3, vec2, vec3};
+use std::f32::consts::TAU;
 
 pub struct Fish {
     pub id: u32,
@@ -12,6 +14,50 @@ pub struct Fish {
     /// Zappelt an der Harpune.
     pub hooked: bool,
     speed: f32,
+    /// Schwanzschlag: Phase und Stärke 0..1
+    pub phase: f32,
+    pub beat: f32,
+    /// Drehgeschwindigkeit, Neigung nach oben, Schräglage in Kurven
+    spin: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    /// Bis hierher schlägt er, danach gleitet er: Restzeit und ob er gerade schlägt
+    kick: (f32, bool),
+    /// Wunschtiefe zwischen Grund (0) und Oberfläche (1)
+    level: f32,
+}
+
+impl Fish {
+    /// Karpfen ziehen allein am Grund entlang, Barsche im Schwarm.
+    pub fn carp(&self) -> bool {
+        self.id.is_multiple_of(3)
+    }
+
+    /// Richtung des Körpers samt Nicken und Schräglage.
+    pub fn turned(&self) -> Quat {
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch) * Quat::from_rotation_z(self.roll)
+    }
+}
+
+/// Bilder je Schwanzschlag und Stufen seiner Stärke
+pub const PHASES: usize = 16;
+pub const FORCES: usize = 4;
+
+/// Fisch mitten im Schlag: Die Welle läuft vom Kopf nach hinten und wird dort größer.
+pub fn bent(m: &Model, phase: usize, force: usize) -> Model {
+    let mut m = m.clone();
+    let a = phase as f32 / PHASES as f32 * TAU;
+    let k = 0.25 + 0.75 * force as f32 / (FORCES - 1) as f32;
+    for v in &mut m.v {
+        // 0 am Maul, 1 am Schwanzende
+        let q = ((0.23 - v.pos.z) / 0.50).clamp(0.0, 1.0);
+        let wide = |q: f32| 0.016 - 0.035 * q + 0.125 * q * q;
+        let wave = |q: f32| k * wide(q) * (a - q * 4.6).sin();
+        let slope = (wave(q + 0.01) - wave(q - 0.01)) / (0.02 * -0.50);
+        v.pos.x += wave(q);
+        v.normal = Quat::from_rotation_y(slope.atan()) * v.normal;
+    }
+    m
 }
 
 /// Steine im fertigen Kreis, Scheite je Feuer, Brenn- und Garzeit in Sekunden.
@@ -111,32 +157,125 @@ impl Shoal {
             if h < WATER - 1.7 {
                 let y = h + 0.5 + (WATER - 0.6 - h - 0.5) * ((r >> 7) % 100) as f32 / 100.0;
                 self.next_id += 1;
-                self.fish.push(Fish { id: self.next_id, pos: vec3(q.x, y, q.y), yaw: (r % 628) as f32 / 100.0, t: 0.0, hooked: false, speed: 0.8 });
+                self.fish.push(Fish { id: self.next_id, pos: vec3(q.x, y, q.y), yaw: (r % 628) as f32 / 100.0, t: 0.0, hooked: false, speed: 0.8, phase: unit(r) * TAU, beat: 0.5, spin: 0.0, pitch: 0.0, roll: 0.0, kick: (0.5, true), level: unit(hash(self.tick, 5, 32)) });
             }
         }
-        for f in self.fish.iter_mut().filter(|f| !f.hooked) {
+        let head = |yaw: f32| vec2(yaw.sin(), yaw.cos());
+        let others: Vec<(u32, Vec3, Vec2, bool)> = self.fish.iter().filter(|f| !f.hooked).map(|f| (f.id, f.pos, head(f.yaw), f.carp())).collect();
+        for f in &mut self.fish {
             f.t += dt;
+            if f.hooked {
+                f.beat = 1.0;
+                f.phase = (f.phase + 26.0 * dt) % TAU;
+                continue;
+            }
+            let carp = f.carp();
             let away = f.pos - player;
             let flee = scary && away.length() < 3.0;
-            f.speed += (if flee { 3.2 } else { 0.7 + 0.4 * (f.t * 0.7 + f.id as f32).sin() } - f.speed) * (3.0 * dt).min(1.0);
-            let head = |yaw: f32| vec2(yaw.sin(), yaw.cos());
-            let q = flat(f.pos) + head(f.yaw) * 1.4;
-            let floor = w.height(q.x, q.y);
-            if floor > (WATER - 1.3).min(f.pos.y - 0.2) {
-                // Zum Ufer hin abdrehen, immer in dieselbe Richtung
-                f.yaw += if f.id % 2 == 0 { 3.2 } else { -3.2 } * dt;
-            } else if flee {
-                let want = away.x.atan2(away.z) - f.yaw;
-                f.yaw += want.sin() * 5.0 * dt;
-            } else {
-                f.yaw += (f.t * 0.6 + f.id as f32 * 1.7).sin() * 0.7 * dt;
+            let ease = |rate: f32| (rate * dt).min(1.0);
+            // Umherziehen, dem Schwarm folgen, niemanden anrempeln
+            let dir = head(f.yaw);
+            let mut want = dir + vec2(dir.y, -dir.x) * 0.55 * (f.t * 0.45 + f.id as f32 * 1.7).sin();
+            let (mut mid, mut along, mut n, mut tight) = (Vec3::ZERO, Vec2::ZERO, 0.0, Vec2::ZERO);
+            for (id, pos, d, other) in &others {
+                let to = *pos - f.pos;
+                let l = to.length();
+                if *id == f.id || l > 7.0 {
+                    continue;
+                }
+                if l < 0.8 {
+                    tight -= flat(to).normalize_or(dir) * (1.0 - l / 0.8);
+                }
+                if !carp && !other {
+                    (mid, along, n) = (mid + to, along + *d, n + 1.0);
+                }
             }
+            if n > 0.0 {
+                want += along / n * 0.7 + flat(mid / n) * 0.16;
+            }
+            want += tight * 1.6;
+            if flee {
+                want = flat(away).normalize_or(dir);
+            }
+            // Vor dem Ufer rechtzeitig zur tieferen Seite abdrehen
+            let shallow = |a: f32, l: f32| { let q = flat(f.pos) + head(f.yaw + a) * l; w.height(q.x, q.y) };
+            let wall = (WATER - 1.3).min(f.pos.y - 0.2);
+            let look = 1.2 + f.speed * 0.6;
+            let blocked = shallow(0.0, look) > wall || shallow(0.0, look * 0.5) > wall;
+            let bend = if blocked {
+                let (a, b) = (shallow(0.9, look), shallow(-0.9, look));
+                let side = if (a - b).abs() > 0.15 && a.min(b) < wall { (b - a).signum() } else if f.id.is_multiple_of(2) { 1.0 } else { -1.0 };
+                side * 3.4
+            } else {
+                let a = dir.angle_between(want);
+                // `yaw` läuft andersherum als der Winkel der Ebene
+                -a * if flee { 7.0 } else { 1.6 }
+            };
+            let most = if flee { 8.0 } else if blocked { 3.4 } else { 1.5 };
+            f.spin += (bend.clamp(-most, most) - f.spin) * ease(if flee { 16.0 } else { 5.0 });
+            f.yaw += f.spin * dt;
+            // Ein paar kräftige Schläge, dann gleiten
+            f.kick.0 -= dt;
+            if f.kick.0 <= 0.0 {
+                let r = unit(hash(self.tick, f.id as i32, 33));
+                f.kick = if f.kick.1 { (0.5 + 1.6 * r, false) } else { (0.5 + 0.7 * r, true) };
+                if r > 0.8 {
+                    f.level = unit(hash(self.tick, f.id as i32, 34));
+                }
+            }
+            let (goal, rate) = if flee { (3.6, 9.0) } else if f.kick.1 { (if carp { 0.9 } else { 1.3 }, 3.0) } else { (0.35, 0.8) };
+            f.speed += (goal - f.speed) * ease(rate);
+            let beat: f32 = if flee { 1.0 } else if f.kick.1 { 0.7 } else { 0.08 };
+            let beat = beat.max(f.spin.abs() * 0.18).min(1.0);
+            f.beat += (beat - f.beat) * ease(6.0);
+            f.phase = (f.phase + TAU * (0.7 + 1.3 * f.beat + 0.7 * f.speed) * dt) % TAU;
             let v = head(f.yaw) * f.speed * dt;
             if w.height(f.pos.x + v.x, f.pos.z + v.y) < WATER - 0.9 {
                 f.pos += vec3(v.x, 0.0, v.y);
             }
             let low = w.height(f.pos.x, f.pos.z) + 0.3;
-            f.pos.y = (f.pos.y + 0.12 * (f.t * 0.9 + f.id as f32).sin() * dt).max(low).min(WATER - 0.45);
+            let high = WATER - 0.45;
+            // Steigen und Sinken nur aus der Fahrt heraus, die Nase zeigt den Weg
+            let aim = low + (high - low) * if carp { 0.25 * f.level } else { 0.15 + 0.8 * f.level };
+            let climb = ((aim - f.pos.y) * 0.6).clamp(-0.45, 0.45) * f.speed.min(1.5);
+            f.pos.y = (f.pos.y + climb * dt).max(low).min(high);
+            f.pitch += (climb.atan2(f.speed.max(0.3)) - f.pitch) * ease(3.0);
+            f.roll += ((-f.spin * 0.12).clamp(-0.5, 0.5) - f.roll) * ease(6.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fische schwimmen dorthin, wohin sie zeigen, drehen sich weich, bilden Schwärme und bleiben im Wasser.
+    #[test]
+    fn fish_swim_like_fish() {
+        for seed in 0..4 {
+            let mut g = crate::game::Game::new(seed);
+            g.stream(usize::MAX);
+            let q = g.world.places().tower.place(0.0, 9.0);
+            let at = vec3(q.x, WATER - 1.0, q.y);
+            let mut s = Shoal::default();
+            let (mut fast, mut slow, mut jerk, mut stuck, mut all) = (0, 0, 0.0f32, 0, 0);
+            for i in 0..120 * 60 {
+                let old: Vec<(u32, Vec3, f32)> = s.fish.iter().map(|f| (f.id, f.pos, f.yaw)).collect();
+                s.update(&g.world, at, i > 120 * 40, 1.0 / 120.0);
+                for f in &s.fish {
+                    let Some((_, pos, yaw)) = old.iter().find(|o| o.0 == f.id) else { continue };
+                    let step = flat(f.pos - *pos);
+                    all += 1;
+                    stuck += (step.length() < 1e-4) as i32;
+                    jerk = jerk.max((f.yaw - yaw).abs() * 120.0);
+                    fast += (f.speed > 1.0) as i32;
+                    slow += (f.speed < 0.7) as i32;
+                    assert!(step.length() < 1e-4 || step.normalize().dot(vec2(f.yaw.sin(), f.yaw.cos())) > 0.9, "Welt {seed}: schwimmt seitwärts");
+                    assert!(f.pos.y < WATER - 0.4 && f.pos.y >= g.world.height(f.pos.x, f.pos.z) && f.pitch.abs() < 0.9 && f.roll.abs() <= 0.51);
+                }
+            }
+            println!("Welt {seed}: {} Fische, schnell {fast}, gleitend {slow}, fest {stuck} von {all}, Drehung bis {jerk:.1}", s.fish.len());
+            assert!(fast * 20 > all && slow * 20 > all && stuck * 10 < all && jerk < 8.5, "Welt {seed}");
         }
     }
 }

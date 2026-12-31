@@ -117,6 +117,14 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("duck", (vec2(-3.5, -1.2), vec2(0.0, -1.0)), Pad::default(), -1, &[20]),
         ("ducks", lake, run, -7, &[230, 300, 420]),
         ("swim", lake, run, -1, &[220, 235, 250, 265]),
+        ("tread", lake, Pad::default(), -1, &[10, 40]),
+        ("crawl", lake, run, -1, &[60, 72, 84, 96, 108, 120]),
+        ("breast", lake, fwd, -1, &[100, 116, 132, 148, 164, 180]),
+        ("frog", lake, Pad { jump_held: false, ..fwd }, -1, &[100, 116, 132, 148, 164, 180]),
+        ("dolphin", lake, Pad { jump_held: false, ..run }, -1, &[100, 108, 116, 124, 132, 140]),
+        ("lilies", start, Pad::default(), -1, &[20]),
+        ("weeds", start, Pad::default(), -1, &[20, 60]),
+        ("shoal", lake, Pad::default(), -1, &[300, 330, 700]),
         ("gorge", gorge, run, 100, &[125]),
         ("rescue", gorge, fwd, -1, &[250, 330, 400, 440]),
         ("cliff", cliff, run, -1, &[110, 130, 150, 170, 190, 210, 230, 250, 270, 290]),
@@ -139,6 +147,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("wallow", start, act, -1, &[120, 240, 600]),
         ("fruit", start, act, -1, &[10, 100]),
         ("pat", start, act, -1, &[5, 90, 285]),
+        ("milk", start, Pad::default(), -1, &[2, 60, 300, 330, 600]),
         ("cowfront", start, Pad::default(), -1, &[30]),
         ("cowside", start, Pad::default(), -1, &[30]),
         ("cowwalk", start, Pad::default(), -1, &[30, 38, 46, 54]),
@@ -151,8 +160,21 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("mouth", start, Pad::default(), -1, &[8]),
         ("grotto", start, Pad::default(), -1, &[40, 300, 1800, 1900]),
         ("coaster", start, Pad::default(), -1, &[1400, 1540, 1580, 1620, 1660, 1720]),
+        ("icecream", start, Pad { act: true, ..Pad::default() }, -1, &[5, 90, 150, 220, 300, 400]),
+        ("beans", start, Pad::default(), -1, &[30, 110, 140, 170, 420, 1200]),
+        ("vinetop", start, Pad::default(), -1, &[20]),
+        ("carpet", start, Pad { mv: vec2(0.0, -1.0), run: true, ..Pad::default() }, -1, &[40, 180, 260]),
+        ("falls", start, Pad::default(), -1, &[60]),
+        ("behind", start, Pad::default(), -1, &[60]),
+        ("minegate", start, Pad::default(), -1, &[30]),
+        ("maze", start, Pad::default(), -1, &[20, 300, 560]),
+        ("mazepond", start, Pad::default(), -1, &[60]),
+        ("mazecart", start, Pad::default(), -1, &[60]),
+        ("mazedwarf", start, Pad::default(), -1, &[100]),
+        ("mazechest", start, Pad::default(), -1, &[60]),
+        ("shaft", start, Pad::default(), -1, &[60, 300, 420, 520, 640, 760, 900, 1050, 1200, 1400, 1600, 1800, 4500, 4650, 4720, 4800, 4850, 4900]),
         ("berth", start, Pad::default(), -1, &[5]),
-        ("raft", start, Pad::default(), -1, &[500, 900, 1300]),
+        ("raft", start, Pad::default(), -1, &[520, 700, 760, 1000]),
         ("spire", start, Pad::default(), -1, &[5]),
         ("bird", start, Pad { jump_held: true, ..Pad::default() }, -1, &[60, 72, 84, 96, 160, 260]),
         ("wings", start, Pad { mv: vec2(0.0, -1.0), run: true, ..Pad::default() }, -1, &[150, 160, 170, 180, 190, 330]),
@@ -213,8 +235,14 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("bow", bow, rest, -61, &[40, 230, 330]),
         ("console", off(&q.cave, 0.35, 3.7, q.cave.dir), rest, -45, &[30]),
         ("hill", off(&hill, 2.0, -14.0, hill.dir), rest, -50, &[30]),
-        ("lift", off(&hill, 16.0, 3.5, hill.dir), rest, -51, &[30, 700, 1800]),
-        ("ski", off(&hill, 0.0, 112.0, -hill.dir), fwd, -52, &[120, 420, 700, 760, 800]),
+        ("lift", off(&hill, 26.0, 3.5, hill.dir), rest, -51, &[30, 700, 1800]),
+        ("ski", off(&hill, 0.0, 205.0, -hill.dir), fwd, -52, &[60, 160, 260, 360, 460]),
+        ("golf0", start, Pad::default(), -1, &[20]),
+        ("golf1", start, Pad::default(), -1, &[20]),
+        ("golf2", start, Pad::default(), -1, &[20]),
+        ("golf3", start, Pad { act: true, ..Pad::default() }, -1, &[20, 90]),
+        ("golf4", start, Pad::default(), -1, &[20]),
+        ("slalom", off(&hill, -3.0, 196.0, -hill.dir), rest, -1, &[20]),
         ("sled", off(&hill, 0.0, 100.0, -hill.dir), fwd, -53, &[60, 420]),
         ("winter", off(&hill, 5.0, 100.0, hill.dir), rest, -54, &[30]),
         ("daisies", off(&q.meadow, 0.0, -13.0, q.meadow.dir), rest, -55, &[20]),
@@ -292,7 +320,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
                     2 => crate::hud(&mut c, &g, true, true, false, false),
                     3 => crate::inventory::draw(&mut c, &g.sports, 26, false),
                     4 => crate::help::draw(&mut c, crate::help::COUNT - 2, false),
-                    _ => crate::setup::draw(&mut c, &crate::setup::Settings { lang: l, ..Default::default() }, (7, false), false, (20, 51)),
+                    _ => crate::setup::draw(&mut c, &crate::setup::Settings { lang: l, ..Default::default() }, (5, false), false, (20, 51)),
                 }
                 let px: Vec<u8> = c.px.chunks(W as usize * 4).rev().flatten().copied().collect();
                 std::fs::write(format!("{dir}/hud_{}{page}.rgba", l.code()), &px).expect("Bild schreiben");
@@ -302,7 +330,8 @@ pub fn run(r: &mut Renderer, dir: &str) {
     }
     if only.split(',').any(|o| o == "bag") {
         let mut some = Game::new(1).sports;
-        (some.gun, some.coins, some.ducks, some.spray, some.rockets, some.tool) = (true, 3, 2, 7, 1, Tool::Coin);
+        (some.gun, some.coins, some.ducks, some.spray, some.rockets, some.tool) = (true, 3, 2, 7, 1, Tool::Walkman);
+        some.walkman = true;
         for n in [11, 12] {
             let mut c = crate::textures::Canvas::new(W as i32, H as i32);
             crate::inventory::draw(&mut c, &some, n, n == 11);
@@ -313,7 +342,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
     if only.split(',').any(|o| o == "setup") {
         for (n, sky) in [crate::setup::Sky::Auto, crate::setup::Sky::Night, crate::setup::Sky::Day].into_iter().enumerate() {
             let mut c = crate::textures::Canvas::new(W as i32, H as i32);
-            crate::setup::draw(&mut c, &crate::setup::Settings { sky, ..Default::default() }, ([0, 9, 7][n], n == 1), n == 0, (20, 51));
+            crate::setup::draw(&mut c, &crate::setup::Settings { sky, ..Default::default() }, ([0, 9, 5][n], n == 1), n == 0, (20, 51));
             let px: Vec<u8> = c.px.chunks(W as usize * 4).rev().flatten().copied().collect();
             std::fs::write(format!("{dir}/setup_{n}.rgba"), &px).expect("Bild schreiben");
         }
@@ -603,7 +632,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
                     // Mit den Anzeigen darüber
                     let mut c = crate::textures::Canvas::new(W as i32, H as i32);
                     g.fade = 0.0;
-                    crate::hud(&mut c, &g, true, false, false, *name == "denn");
+                    crate::hud(&mut c, &g, false, false, false, *name == "denn");
                     for (p, q) in px.chunks_mut(W as usize * 4).rev().zip(c.px.chunks(W as usize * 4)) {
                         for (p, q) in p.chunks_mut(4).zip(q.chunks(4)) {
                             let a = q[3] as f32 / 255.0;
@@ -717,6 +746,89 @@ fn stage(name: &str, g: &mut Game) {
         "grotto" | "coaster" => {
             g.enter_cave();
             g.fade = 0.0;
+        }
+        "lilies" | "weeds" => {
+            use crate::world::WATER;
+            g.player.pos = g.world.places().tower.pos;
+            (0..6).for_each(|_| g.stream(usize::MAX));
+            let all: Vec<_> = g.world.chunks.values().flat_map(|c| &c.props).copied().collect();
+            let want = if name == "lilies" { PropKind::Lily } else { PropKind::Kelp };
+            let crowd = |p: &crate::world::Prop| all.iter().filter(|q| q.kind == want && q.pos.distance(p.pos) < 6.0).count();
+            let at = all.iter().filter(|p| p.kind == want).max_by_key(|p| crowd(p)).unwrap().pos;
+            g.player.pos = vec3(at.x + 1.5, WATER - 1.15, at.z + 3.5);
+            g.player.enter(crate::player::State::Swim);
+            g.player.face = vec2(-0.4, -1.0).normalize();
+            if name == "weeds" {
+                g.player.pos.y = WATER - 2.0;
+                g.player.deep = true;
+            }
+            g.stream(usize::MAX);
+            look(g, 0.6, if name == "weeds" { 0.05 } else { 0.35 });
+        }
+        "tread" | "crawl" | "breast" | "frog" | "dolphin" | "shoal" => {
+            let t = g.world.places().tower;
+            let q = t.place(0.0, 9.0);
+            g.player.pos = vec3(q.x, crate::world::WATER - 1.15, q.y);
+            g.player.enter(crate::player::State::Swim);
+            g.player.face = t.dir;
+            if matches!(name, "frog" | "dolphin" | "shoal") {
+                g.player.pos.y = crate::world::WATER - 2.6;
+                g.player.deep = true;
+            }
+            g.stream(usize::MAX);
+            look(g, if name == "shoal" { 0.4 } else { 1.4 }, 0.0);
+        }
+        "golf0" | "golf1" | "golf2" | "golf3" | "golf4" => {
+            let s = *g.world.golf().find(|s| name.ends_with(&s.course.to_string())).unwrap();
+            before(g, vec3(s.spot().x, s.h, s.spot().y), -s.dir, vec2(0.0, 0.7));
+            look(g, 0.5, 0.42);
+        }
+        "slalom" => {
+            look(g, 0.0, 0.55);
+            g.cam.dist = 9.0;
+        }
+        "icecream" => {
+            let q = g.things.gelato.as_ref().unwrap();
+            let (at, d) = (q.pos, vec2(q.yaw.sin(), q.yaw.cos()));
+            g.sports.coins = 1;
+            before(g, at, d, vec2(0.3, 1.3));
+            look(g, -2.3, 0.05);
+        }
+        "beans" | "vinetop" | "carpet" => {
+            let q = crate::world::JUKEBOX;
+            let at = g.world.free_spot(21, 9.0, 1.4, &[vec3(q.x, 0.0, q.y)]).unwrap();
+            let mut v = crate::vine::Vine::new(at, Vec2::X);
+            g.sports.pot = true;
+            if name != "beans" {
+                v.wet = Some(6.99);
+            }
+            g.things.vine = Some(v);
+            before(g, at, -Vec2::X, vec2(0.0, 1.2));
+            look(g, if name == "beans" { 2.2 } else { 0.6 }, 0.0);
+            if name != "beans" {
+                g.step(&Pad::default());
+                g.step(&Pad::default());
+                let home = g.things.vine.as_ref().unwrap().home();
+                g.player.pos = home - vec3(1.3, 0.05, 0.0);
+                look(g, 0.5, 0.35);
+            }
+        }
+        "falls" | "minegate" | "behind" => {
+            let q = *g.world.places();
+            let s = if name == "minegate" { q.mine } else { q.falls };
+            before(g, s.pos, -s.dir, vec2(if name == "falls" { 2.5 } else { 0.0 }, 8.0));
+            if name == "behind" {
+                let p = s.place(0.0, 2.6);
+                g.player.pos = vec3(p.x, s.pos.y, p.y);
+                look(g, 0.0, 0.2);
+            }
+        }
+        "maze" | "shaft" | "mazepond" | "mazecart" | "mazedwarf" | "mazechest" => {
+            g.enter_mine(name == "shaft");
+            g.fade = 0.0;
+            let q = g.mine.take().unwrap();
+            q.visit(name, &mut g.player, &mut g.cam);
+            g.mine = Some(q);
         }
         "berth" | "raft" => {
             let q = crate::river::berth(&g.world).expect("Fluss");
@@ -868,6 +980,17 @@ fn stage(name: &str, g: &mut Game) {
                 }
             }
         }
+        "milk" => {
+            g.things.cows.clear();
+            g.things.crates.clear();
+            let mut c = crate::cow::Cow::new(vec3(-0.5, g.world.height(-0.5, -3.0), -3.0));
+            c.face = Vec2::X;
+            g.things.cows.push(c);
+            before(g, vec3(-0.9, 0.0, -3.0), Vec2::Y, vec2(0.0, 0.95));
+            (g.sports.pail, g.sports.stool, g.sports.tool) = (true, true, crate::inventory::Tool::Pail);
+            look(g, 1.75, 0.10);
+            g.cam.dist = 2.6;
+        }
         "cowfront" | "cowside" | "cowgraze" | "cowwalk" | "cowtrot" => {
             g.things.cows.clear();
             g.things.crates.clear();
@@ -914,6 +1037,10 @@ fn direct(name: &str, g: &mut Game, p: &mut Pad, i: i32) {
                 p.mv = Vec2::ZERO;
             }
         }
+        "beans" => p.act = i == 80,
+        "milk" => p.act = i == 10,
+        "carpet" => p.act = i == 2,
+        "maze" => p.mv = vec2(0.0, -1.0),
         "coaster" if i == 1 => {
             g.grotto.as_mut().unwrap().sit(&mut g.player);
         }
