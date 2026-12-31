@@ -12,6 +12,13 @@ use std::sync::LazyLock;
 pub const COLORS: usize = 6;
 pub const SPLATS: usize = COLORS * 2;
 pub const TAGS: usize = 8;
+/// Zwei Schlammspritzer dahinter
+pub const MUD: usize = SPLATS + TAGS;
+/// Farben der Sprühdose, als runde Tupfer
+pub const TINT: usize = MUD + 2;
+pub const TINTS: usize = 10;
+/// So viele Felder hat ein gesprühter Strich höchstens.
+const STROKE: usize = 200;
 
 type Cell = ([Vec3; 4], [Vec2; 4]);
 
@@ -177,7 +184,7 @@ impl Things {
             for c in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))).filter_map(|k| w.chunks.get(&k)) {
                 for p in &c.props {
                     let reach = match p.kind {
-                        PropKind::Tree | PropKind::Autumn | PropKind::Pine => 7.5,
+                        PropKind::Tree | PropKind::Fruit | PropKind::Autumn | PropKind::Pine => 7.5,
                         PropKind::Rock | PropKind::Bush | PropKind::Stump => 1.8,
                         _ => continue,
                     };
@@ -263,7 +270,12 @@ impl Things {
         if cells.is_empty() {
             return false;
         }
-        let list = match c.on {
+        self.lay(c.on, Decal { cells, art });
+        true
+    }
+
+    fn coat(&mut self, on: On) -> &mut Vec<Decal> {
+        match on {
             On::Ground | On::Plant(_) | On::Board | On::Build => &mut self.paint,
             On::Wall(i) => &mut self.walls[i].paint,
             On::Wreck(i) => &mut self.wrecks[i].paint,
@@ -271,13 +283,43 @@ impl Things {
             On::Crate(i) => &mut self.crates[i].paint,
             On::Ball(i) => &mut self.balls[i].paint,
             On::Duck(i) => &mut self.ducks[i].paint,
-        };
-        let most = if matches!(c.on, On::Ground | On::Plant(_) | On::Board | On::Build) { 400 } else { 30 };
+        }
+    }
+
+    fn lay(&mut self, on: On, d: Decal) {
+        let most = if matches!(on, On::Ground | On::Plant(_) | On::Board | On::Build) { 400 } else { 60 };
+        let list = self.coat(on);
         if list.len() >= most {
             list.remove(0);
         }
-        list.push(Decal { cells, art });
-        true
+        list.push(d);
+    }
+
+    /// Sprüht freihändig einen Tupfer und verbindet ihn mit dem vorigen Punkt desselben Strichs.
+    pub fn spray(&mut self, c: &Contact, last: Option<Vec3>, color: usize, r: f32) {
+        let back = self.frame(c.on).inverse();
+        let up = if c.n.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+        let x = up.cross(c.n).normalize();
+        let y = c.n.cross(x);
+        // Neuere Striche liegen eine Spur höher
+        let p = c.at + c.n * (0.013 + 0.0009 * (self.coat(c.on).len() % 12) as f32);
+        let mut cells: Vec<Cell> = Vec::new();
+        if let Some(q) = last {
+            let q = q + (p - c.at);
+            let s = c.n.cross(p - q).normalize_or_zero() * r;
+            let (a, b) = (vec2(0.5, 0.0), vec2(0.5, 1.0));
+            cells.push(([q + s, p + s, p - s, q - s], [a, a, b, b]));
+        }
+        cells.push(([p - x * r + y * r, p + x * r + y * r, p + x * r - y * r, p - x * r - y * r], [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)]));
+        let cells = cells.into_iter().map(|(p, uv)| (p.map(|p| back.transform_point3(p)), uv));
+        let art = TINT + color % TINTS;
+        match self.coat(c.on).last_mut() {
+            Some(d) if last.is_some() && d.art == art && d.cells.len() < STROKE => d.cells.extend(cells),
+            _ => {
+                let cells = cells.collect();
+                self.lay(c.on, Decal { cells, art });
+            }
+        }
     }
 
     /// Lage, relativ zu der die Farbe eines Ziels gespeichert ist.

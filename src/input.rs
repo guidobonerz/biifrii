@@ -6,8 +6,48 @@ use macroquad::prelude::*;
 
 const DEADZONE: f32 = 0.2;
 
+/// Beschriftung der vier Tasten rechts; gespielt wird immer nach den aufgedruckten Buchstaben.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Faces {
+    /// Nach dem Hersteller des Controllers
+    Auto,
+    /// A unten, B rechts, X links, Y oben
+    Xbox,
+    /// B unten, A rechts, Y links, X oben
+    Swapped,
+}
+
+impl Faces {
+    /// Sind A/B und X/Y gegenüber Xbox vertauscht? 8BitDo und Nintendo drucken sie andersherum auf.
+    fn swapped(self, vendor: Option<u16>) -> bool {
+        match self {
+            Faces::Auto => matches!(vendor, Some(0x2dc8 | 0x057e)),
+            Faces::Xbox => false,
+            Faces::Swapped => true,
+        }
+    }
+}
+
+/// Tauscht die gegenüberliegenden Tasten: aus der Lage wird die Beschriftung und umgekehrt.
+fn face(b: Button, swapped: bool) -> Button {
+    match b {
+        _ if !swapped => b,
+        Button::South => Button::East,
+        Button::East => Button::South,
+        Button::West => Button::North,
+        Button::North => Button::West,
+        _ => b,
+    }
+}
+
+/// 3D-Mäuse melden sich als Controller, sind aber keine.
+fn is_pad(vendor: Option<u16>, product: Option<u16>) -> bool {
+    !matches!((vendor, product), (Some(0x256f), _) | (Some(0x046d), Some(0xc603..=0xc62b)))
+}
+
 pub struct Controls {
     pads: Option<Gilrs>,
+    pub faces: Faces,
     jump: bool,
     pub pause: bool,
     pub music: bool,
@@ -41,13 +81,13 @@ fn stick(x: f32, y: f32) -> Vec2 {
 }
 
 impl Controls {
-    pub fn new() -> Self {
+    pub fn new(faces: Faces) -> Self {
         let pads = Gilrs::new().map_err(|e| eprintln!("Controller nicht verfügbar: {e}")).ok();
-        Controls { pads, jump: false, pause: false, music: false, help: false, leaf: 0, back: false, setup: false, west: false, line: 0, confirm: false, tilt: IVec2::ZERO, lever: Vec2::ZERO, bag: false, cycle: 0, quiet: false, grabbed: false, mouse: Vec2::ZERO }
+        Controls { pads, faces, jump: false, pause: false, music: false, help: false, leaf: 0, back: false, setup: false, west: false, line: 0, confirm: false, tilt: IVec2::ZERO, lever: Vec2::ZERO, bag: false, cycle: 0, quiet: false, grabbed: false, mouse: Vec2::ZERO }
     }
 
     pub fn has_pad(&self) -> bool {
-        self.pads.as_ref().is_some_and(|g| g.gamepads().next().is_some())
+        self.pads.as_ref().is_some_and(|g| g.gamepads().any(|(_, p)| is_pad(p.vendor_id(), p.product_id())))
     }
 
     pub fn grab(&mut self, on: bool) {
@@ -98,7 +138,16 @@ impl Controls {
         if let Some(g) = &mut self.pads {
             // Ereignisse melden auch neu angesteckte Controller.
             while let Some(ev) = g.next_event() {
-                match ev.event {
+                let p = g.gamepad(ev.id);
+                if !is_pad(p.vendor_id(), p.product_id()) {
+                    continue;
+                }
+                let swapped = self.faces.swapped(p.vendor_id());
+                let event = match ev.event {
+                    EventType::ButtonPressed(b, code) => EventType::ButtonPressed(face(b, swapped), code),
+                    e => e,
+                };
+                match event {
                     EventType::ButtonPressed(Button::South, _) => {
                         self.jump = true;
                         self.confirm = true;
@@ -118,8 +167,9 @@ impl Controls {
                     _ => {}
                 }
             }
-            for (_, p) in g.gamepads() {
-                let on = |b: Button| p.is_pressed(b);
+            for (_, p) in g.gamepads().filter(|(_, p)| is_pad(p.vendor_id(), p.product_id())) {
+                let swapped = self.faces.swapped(p.vendor_id());
+                let on = |b: Button| p.is_pressed(face(b, swapped));
                 let dpad = vec2(
                     on(Button::DPadRight) as i32 as f32 - on(Button::DPadLeft) as i32 as f32,
                     on(Button::DPadDown) as i32 as f32 - on(Button::DPadUp) as i32 as f32,
@@ -171,5 +221,23 @@ impl Controls {
     /// Ein Menü wurde geschlossen: Die noch gedrückte Aktionstaste zählt nicht mehr.
     pub fn hush(&mut self) {
         self.quiet = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_count_not_places() {
+        // 8BitDo: das aufgedruckte A liegt rechts, das X oben
+        let on = Faces::Auto.swapped(Some(0x2dc8));
+        assert_eq!([Button::East, Button::South, Button::North, Button::West].map(|b| face(b, on)), [Button::South, Button::East, Button::West, Button::North]);
+        assert_eq!(face(Button::Start, on), Button::Start);
+        let xbox = Faces::Auto.swapped(Some(0x045e));
+        assert_eq!(face(Button::South, xbox), Button::South);
+        // Das Setup hat Vorrang vor der Erkennung
+        assert!(!Faces::Xbox.swapped(Some(0x2dc8)) && Faces::Swapped.swapped(None));
+        assert!(is_pad(Some(0x2dc8), Some(0x310b)) && is_pad(Some(0x046d), Some(0xc21d)) && !is_pad(Some(0x046d), Some(0xc626)));
     }
 }

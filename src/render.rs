@@ -102,6 +102,8 @@ pub struct Renderer {
     sky_bind: Bindings,
     tiles: TextureId,
     body: Hero,
+    /// Zweite Figur bei der Auswahl
+    twin: Hero,
     held: Vec<Held>,
     chunks: HashMap<(i32, i32), (Mesh, Option<Mesh>)>,
     batch: Batch,
@@ -110,6 +112,11 @@ pub struct Renderer {
     suit: Batch,
     pilot: Batch,
     winter: Batch,
+    /// Alltag, Badesachen, Flieger, Winter: Junge und Mädchen, je sauber und voller Schlamm
+    skins: [[TextureId; 4]; 4],
+    /// Teile des Kinderzimmers
+    den: Vec<Mesh>,
+    cave: Vec<Mesh>,
     target: Option<(RenderPass, TextureId, TextureId)>,
     pub size: (u32, u32),
     /// Zu dieser Welt gehören die gespeicherten Körper.
@@ -257,8 +264,11 @@ void main() {
     l += (r - 0.5) * wild * 0.55 + (b - 0.5) * 0.10;
     l = clamp(floor(l * 5.0) / 4.0, 0.0, 1.0);
     vec3 q = c * mix(vec3(0.42, 0.48, 0.72), vec3(1.50, 1.36, 1.10), l);
-    q = mix(q, HAZE, smoothstep(50.0, FOG, dist));
-    gl_FragColor = vec4(lit(q), 1.0);
+    // In Räumen und Höhlen verliert sich die Ferne im Dunkeln
+    q = mix(mix(q, HAZE, smoothstep(50.0, FOG, dist)), mix(q, vec3(0.10, 0.08, 0.16), 0.75 * smoothstep(12.0, 75.0, dist)), info.z);
+    // Das Kinderzimmer verliert seine Farben
+    vec3 e = lit(q);
+    gl_FragColor = vec4(mix(e, dot(e, vec3(0.30, 0.59, 0.11)) * vec3(0.96, 1.0, 1.05), info.w), 1.0);
 }"#;
 
 const SKY_VS: &str = r#"#version 100
@@ -435,7 +445,8 @@ impl Renderer {
         let atlas = texture(ctx, ATLAS as u32, ATLAS as u32, &tex::atlas().px);
         let mut skin = |bytes: &[u8]| {
             let i = macroquad::prelude::Image::from_file_with_format(bytes, Some(macroquad::prelude::ImageFormat::Png)).expect("Figurentextur ist ungültig");
-            texture(ctx, i.width as u32, i.height as u32, &i.bytes)
+            let her = tex::girl(&i.bytes);
+            [&i.bytes, &tex::muddy(&i.bytes, i.width as usize), &her, &tex::muddy(&her, i.width as usize)].map(|px| texture(ctx, i.width as u32, i.height as u32, px))
         };
         let hero = skin(include_bytes!("../assets/hero_tex.png"));
         let suit = skin(include_bytes!("../assets/swim_tex.png"));
@@ -454,15 +465,19 @@ impl Renderer {
             sky_bind,
             tiles,
             body: Hero::load(),
+            twin: Hero::load(),
             built: HashMap::new(),
             seed: 0,
             held: Vec::new(),
             chunks: HashMap::new(),
             batch: Batch::new(ctx, atlas),
-            hero: Batch::new(ctx, hero),
-            suit: Batch::new(ctx, suit),
-            pilot: Batch::new(ctx, pilot),
-            winter: Batch::new(ctx, winter),
+            hero: Batch::new(ctx, hero[0]),
+            suit: Batch::new(ctx, suit[0]),
+            pilot: Batch::new(ctx, pilot[0]),
+            winter: Batch::new(ctx, winter[0]),
+            skins: [hero, suit, pilot, winter],
+            den: Vec::new(),
+            cave: Vec::new(),
             target: None,
             size: (0, 0),
         }
@@ -527,7 +542,93 @@ impl Renderer {
         (ground, water)
     }
 
+    /// Das Kinderzimmer: nur Zimmer, Figur und Licht, die Welt ruht.
+    fn draw_den(&mut self, ctx: &mut dyn RenderingBackend, g: &Game) {
+        if g.grotto.is_some() && self.cave.is_empty() {
+            self.cave = crate::grotto::parts().iter().map(|m| model_mesh(ctx, m)).collect();
+        }
+        if g.grotto.is_none() && self.den.is_empty() {
+            self.den = crate::den::parts().iter().map(|m| model_mesh(ctx, m)).collect();
+        }
+        let cave = g.grotto.as_ref();
+        let above = cave.map_or(Vec3::Y, |q| q.up);
+        let eye = g.cam.eye;
+        let aspect = self.size.0 as f32 / self.size.1 as f32;
+        let look = (g.cam.focus - eye).normalize_or(vec3(0.0, 0.0, -1.0));
+        let right = look.cross(above).normalize_or(Vec3::X);
+        let mvp = Mat4::perspective_rh_gl(g.cam.fov, aspect, 0.05, 140.0) * Mat4::look_to_rh(Vec3::ZERO, look, above);
+        let (dark, f) = if g.pick.is_some() { (0.10, Vec3::ZERO) } else { cave.map_or_else(|| g.den.gloom(), |q| q.gloom()) };
+        let night = vec4(dark + if cave.is_some_and(|q| q.wet()) { 2.0 } else { 0.0 }, f.x, f.y, f.z);
+        let size = Vec2::splat(ATLAS as f32);
+        let b = &mut self.batch;
+        let ground = match cave {
+            _ if g.pick.is_some() => None,
+            Some(q) => q.shadow(),
+            None => (!g.den.asleep).then_some(crate::den::FLOOR.y + 0.03),
+        };
+        if let Some(y) = ground {
+            let c = (vec3(g.player.pos.x, y, g.player.pos.z) - eye) * 0.99;
+            let (u, v) = (Vec3::X * 0.36, Vec3::Z * 0.36);
+            b.quad([c - u - v, c + u - v, c + u + v, c - u + v], tex::SHADOW, size, vec2(1.0, 1.1));
+        }
+        for (q, color, seen) in match (&g.pick, cave) { (Some(q), _) => q.glows(g.time), (_, Some(q)) => q.glows(), _ => g.den.glows(g.time) } {
+            use crate::den::Glow;
+            let area = match color { Glow::Sky => tex::BLUE, Glow::Grass => tex::LEAF, Glow::Leaf => tex::LEAF, Glow::Sun => tex::YELLOW, Glow::Pale => tex::WHITE, Glow::Rain => tex::DROP };
+            // Regen leuchtet nicht selbst
+            b.quad(q.map(|p| p - eye), area, size, vec2(if color == Glow::Rain { if g.pick.is_some() { 0.75 } else { 1.2 } } else { 2.0 }, seen));
+        }
+        if let Some(at) = cave.map_or_else(|| g.den.mark(), |q| q.mark()).filter(|_| g.pick.is_none() && g.title.is_none()) {
+            // Kleiner Pfeil über dem, was die Aktionstaste nimmt
+            let at = at - eye + Vec3::Y * (0.16 + 0.025 * (g.time * 5.0).sin());
+            let at = at - at.normalize() * 0.10;
+            let r = right * 0.040;
+            b.quad([at - r + Vec3::Y * 0.055, at + r + Vec3::Y * 0.055, at, at], tex::YELLOW, size, vec2(2.0, 1.1));
+        }
+        draw_bits(b, g, eye, right, size);
+        match &g.pick {
+            Some(q) => self.pair(q, g.time, eye),
+            None => self.figure(g, eye),
+        }
+        let pass = self.target.as_ref().expect("resize vor draw").0;
+        ctx.begin_pass(Some(pass), PassAction::clear_color(0.35, 0.37, 0.40, 1.0));
+        ctx.apply_pipeline(&self.props);
+        let to = g.player.pos + Vec3::Y * 0.9 - eye;
+        // Im Zimmer verdeckt nichts die Figur; Durchsicht bleibt aus
+        let hero = to.extend(0.5);
+        let mut put = |m: &Mesh, model: Mat4, grey: f32| {
+            ctx.apply_bindings(&m.bind);
+            ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(1.0, 200.0, 1.0, grey), night }));
+            ctx.draw(0, m.n, 1);
+        };
+        let (set, frames) = match cave {
+            Some(q) => (&self.cave, q.frames(g.time)),
+            None if g.pick.is_some() => (&self.den, vec![(5, crate::pick::Pick::frame())]),
+            None => (&self.den, g.den.frames()),
+        };
+        let grey = if cave.is_some() { 0.0 } else if g.pick.is_some() { 1.0 } else { g.den.grey() };
+        for (k, mut f) in frames {
+            f.w_axis -= eye.extend(0.0);
+            put(&set[k], f, grey);
+        }
+        for (item, mut m) in cave.map(|q| q.extras(g.time)).unwrap_or_default() {
+            m.w_axis -= eye.extend(0.0);
+            put(&self.items[item as usize], m, 0.0);
+        }
+        for h in &self.held {
+            put(&self.items[h.item as usize], h.at, 0.0);
+        }
+        ctx.apply_pipeline(&self.things);
+        for b in [&mut self.batch, &mut self.hero, &mut self.suit, &mut self.pilot, &mut self.winter].into_iter().filter(|b| !b.i.is_empty()) {
+            ctx.apply_uniforms(UniformsSource::table(&Uniforms { mvp, offset: vec4(0.0, 0.0, 0.0, g.time), night }));
+            b.draw(ctx);
+        }
+        ctx.end_render_pass();
+    }
+
     pub fn draw(&mut self, ctx: &mut dyn RenderingBackend, g: &Game, budget: usize) {
+        if g.home {
+            return self.draw_den(ctx, g);
+        }
         let w = &g.world;
         // Andere Welt: alles Alte wegwerfen und gleich vollständig aufbauen
         let fresh = std::mem::replace(&mut self.seed, w.seed) != w.seed;
@@ -620,6 +721,12 @@ impl Renderer {
             }
             if let Some(q) = &g.things.meadow {
                 need(4, q.spot.pos, q.rev, Mat4::from_translation(q.spot.pos), &|| q.model());
+            }
+            for q in &g.things.ice {
+                need(7, q.pos, q.step(), Mat4::from_translation(q.pos), &|| q.model(w));
+            }
+            for q in &g.things.puddles {
+                need(6, *q, 0, Mat4::from_translation(*q), &|| crate::mess::puddle(w, *q));
             }
         }
         self.built.retain(|k, (_, m)| {
@@ -779,6 +886,53 @@ impl Renderer {
             f.w_axis -= eye.extend(0.0);
             put(&self.items[Item::Duck as usize], f, 1.0, 80.0);
         }
+        for q in g.things.pats.iter().filter(|q| q.pos.distance(eye) < 70.0) {
+            let rot = Quat::from_rotation_arc(Vec3::Y, w.normal(q.pos.x, q.pos.z)) * Quat::from_rotation_y(q.pos.x * 5.0);
+            put(&self.items[Item::Pat as usize], Mat4::from_rotation_translation(rot, q.pos - eye), 1.0, 70.0);
+            if q.fuse.is_some() {
+                put(&self.items[Item::Banger as usize], Mat4::from_rotation_translation(rot * Quat::from_rotation_z(0.25), q.pos + Vec3::Y * 0.20 - eye), 1.0, 70.0);
+            }
+        }
+        if let Some(f) = g.things.forest.as_ref().filter(|f| crate::canopy::distance(&f.spot, vec2(eye.x, eye.z)) < 100.0) {
+            for mut q in f.beams() {
+                q.w_axis -= eye.extend(0.0);
+                put(&self.items[Item::Beam as usize], q, 1.0, 100.0);
+            }
+            let at = f.target(w);
+            let up = w.normal(at.x, at.z);
+            put(&self.items[Item::Target as usize], Mat4::from_scale_rotation_translation(Vec3::splat(1.35), Quat::from_rotation_arc(Vec3::Z, up), at + up * 0.04 - eye), 1.0, 90.0);
+        }
+        if g.player.line.is_some_and(|l| l.zip) {
+            let turn = Quat::from_rotation_y(crate::drive::yaw_of(g.player.face));
+            put(&self.items[Item::Grip as usize], Mat4::from_rotation_translation(turn, g.player.pos + Vec3::Y * 1.93 - eye), 1.0, 90.0);
+        }
+        for (item, mut m) in crate::fun::props(g) {
+            m.w_axis -= eye.extend(0.0);
+            put(&self.items[item as usize], m, 1.0, 90.0);
+        }
+        for q in g.things.fungi.iter().filter(|q| q.pos.distance(eye) < 60.0) {
+            // Nachwachsende schieben sich aus dem Boden
+            let k = 1.0 - (q.gone / 3.0).min(1.0);
+            if k > 0.0 {
+                let turn = Quat::from_rotation_y(q.pos.x * 3.0 + q.pos.z);
+                put(&self.items[q.kind.item() as usize], Mat4::from_scale_rotation_translation(Vec3::splat(1.25 * k), turn, q.pos - eye), 1.0, 60.0);
+            }
+        }
+        if g.player.bird {
+            for (item, mut m) in crate::bird::body(&g.player) {
+                m.w_axis -= eye.extend(0.0);
+                put(&self.items[item as usize], m, 1.0, 90.0);
+            }
+        } else if g.player.magic(crate::fungus::Magic::Dragon) {
+            for (item, mut m) in crate::fungus::dragon(&g.player, g.time) {
+                m.w_axis -= eye.extend(0.0);
+                put(&self.items[item as usize], m, 1.0, 90.0);
+            }
+        }
+        for (i, q) in g.things.stall.iter().flat_map(|s| &s.tins).enumerate() {
+            let item = if i % 3 == 1 { Item::TinBlue } else { Item::Tin };
+            put(&self.items[item as usize], Mat4::from_rotation_translation(q.rot, q.pos - eye), 1.0, 90.0);
+        }
         for (key, frame) in &relics {
             put(&self.built[key].1, *frame, 1.0, 124.0);
         }
@@ -859,8 +1013,6 @@ impl Renderer {
         let w = &g.world;
         let size = Vec2::splat(ATLAS as f32);
         let b = &mut self.batch;
-        let player = g.player.pos - eye;
-        let hero_dist = player.length();
 
         // Schatten zuerst, sie liegen auf dem Boden
         let mut shadow = |p: Vec3, r: f32| {
@@ -967,9 +1119,10 @@ impl Renderer {
         g.things.balls.iter().for_each(|q| decals(&q.paint, paint::ball_frame(q)));
         g.things.ducks.iter().for_each(|q| decals(&q.paint, paint::duck_frame(q)));
         for q in &g.things.pellets {
-            let a = tex::art_area(q.color);
+            let a = tex::art_area(if q.fill == crate::things::Fill::Mud { paint::MUD } else { q.color });
+            let r = match q.fill { crate::things::Fill::Paint => 0.05, crate::things::Fill::Mud => 0.075, crate::things::Fill::Water => 0.11 };
             let spot = [a[0] + 8.0, a[1] + 11.0, 1.0, 1.0];
-            cuboid(b, q.pos - eye, Vec3::X * 0.05, Vec3::Y * 0.05, Vec3::Z * 0.05, [spot; 6], size);
+            cuboid(b, q.pos - eye, Vec3::X * r, Vec3::Y * r, Vec3::Z * r, [spot; 6], size);
         }
         // Feuerwerkssterne leuchten: Helligkeit über 1.5
         let up = right.cross(look);
@@ -1005,32 +1158,72 @@ impl Renderer {
             let f = g.player.face;
             string(g.player.pos + vec3(f.x * 1.38 - f.y * 0.10, 2.20, f.y * 1.38 + f.x * 0.10), at + Vec3::Y * 0.1);
         }
-        for d in &g.bits {
-            let at = d.pos - eye;
-            let area = match d.kind {
-                Bits::Dust | Bits::Smoke => tex::DUST,
-                Bits::Bubble => tex::WHITE,
-                Bits::Drop => tex::DROP,
-                Bits::Leaf => tex::LEAF,
-                Bits::Wood => tex::WOOD,
-                Bits::Dirt => tex::EARTH,
-                Bits::Gold | Bits::Spark => tex::YELLOW,
-                Bits::Stone => tex::STEEL,
-                Bits::Party => [tex::RED, tex::YELLOW, tex::BLUE, tex::WHITE, tex::ORANGE][(d.vel.x.to_bits() >> 8) as usize % 5],
-            };
-            // Kleine Würfel, die sich beim Fliegen drehen
-            let rot = Quat::from_rotation_y(d.life * 9.0) * Quat::from_rotation_x(d.life * 7.0);
-            cuboid(b, at, rot * Vec3::X * 0.032, rot * Vec3::Y * 0.032, rot * Vec3::Z * 0.032, [area; 6], size);
-        }
+        draw_bits(b, g, eye, right, size);
+        self.figure(g, eye);
+    }
 
+    /// Beide Figuren der Auswahl; wer nicht gewählt ist, steht im Schatten.
+    fn pair(&mut self, q: &crate::pick::Pick, time: f32, eye: Vec3) {
+        self.held.clear();
+        for (k, p) in q.kids.iter().enumerate() {
+            let (body, batch) = if k == 0 { (&mut self.body, &mut self.hero) } else { (&mut self.twin, &mut self.winter) };
+            body.update(p, false, time);
+            let (skin, held) = body.build(p, eye);
+            self.held.extend(held);
+            let glow = 0.45 + 0.55 * q.front[k];
+            batch.bind.images[0] = self.skins[0][2 * k];
+            batch.v.extend(skin.into_iter().map(|(pos, n, uv)| Vert { pos, uv, tint: vec2((0.36 + light(n) * 0.68) * glow, 1.1) }));
+            batch.i.extend(&body.index);
+        }
+    }
+
+    /// Die Figur und was sie hält.
+    fn figure(&mut self, g: &Game, eye: Vec3) {
+        let hero_dist = (g.player.pos - eye).length();
         let carry = matches!(g.sports.act, Act::Carry { .. });
         self.body.update(&g.player, carry, g.time);
         let (skin, held) = self.body.build(&g.player, eye);
         self.held = held;
+        if g.player.bird || g.player.magic(crate::fungus::Magic::Dragon) {
+            // Statt der Figur steht dort ein Drache
+            self.held.clear();
+            return;
+        }
         let fade = ((hero_dist - 0.8) * 1.2).clamp(0.25, 1.1);
         let body = if g.player.pilot { &mut self.pilot } else if g.player.coat { &mut self.winter } else if g.player.suit { &mut self.suit } else { &mut self.hero };
+        let kind = if g.player.pilot { 2 } else if g.player.coat { 3 } else { g.player.suit as usize };
+        body.bind.images[0] = self.skins[kind][g.player.muddy as usize + 2 * g.player.girl as usize];
         body.v.extend(skin.into_iter().map(|(pos, n, uv)| Vert { pos, uv, tint: vec2(0.36 + light(n) * 0.68, fade) }));
         body.i.extend(&self.body.index);
+    }
+}
+
+/// Staub, Tropfen, Funken und Laub.
+fn draw_bits(b: &mut Batch, g: &Game, eye: Vec3, right: Vec3, size: Vec2) {
+    for d in &g.bits {
+        let at = d.pos - eye;
+        let area = match d.kind {
+            Bits::Dust | Bits::Smoke => tex::DUST,
+            Bits::Bubble => tex::WHITE,
+            Bits::Drop => tex::DROP,
+            Bits::Leaf => tex::LEAF,
+            Bits::Wood => tex::WOOD,
+            Bits::Dirt => tex::EARTH,
+            Bits::Gold | Bits::Spark => tex::YELLOW,
+            Bits::Stone => tex::STEEL,
+            Bits::Party => [tex::RED, tex::YELLOW, tex::BLUE, tex::WHITE, tex::ORANGE][(d.vel.x.to_bits() >> 8) as usize % 5],
+            Bits::Flame => {
+                // Wächst beim Fliegen und verglüht von Gelb nach Rot
+                let age = 1.0 - d.life / crate::game::FLAME_LIFE;
+                let (r, u) = (right * (0.04 + 0.14 * age), Vec3::Y * (0.04 + 0.15 * age));
+                let area = if age < 0.35 { tex::YELLOW } else if age < 0.75 { tex::ORANGE } else { tex::RED };
+                b.quad([at - r + u, at + r + u, at + r - u, at - r - u], area, size, vec2(2.0, 1.1));
+                continue;
+            }
+        };
+        // Kleine Würfel, die sich beim Fliegen drehen
+        let rot = Quat::from_rotation_y(d.life * 9.0) * Quat::from_rotation_x(d.life * 7.0);
+        cuboid(b, at, rot * Vec3::X * 0.032, rot * Vec3::Y * 0.032, rot * Vec3::Z * 0.032, [area; 6], size);
     }
 }
 

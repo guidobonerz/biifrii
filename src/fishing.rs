@@ -48,6 +48,11 @@ pub struct Camp {
 }
 
 impl Camp {
+    /// Setzt das aufgelegte Holz in Brand.
+    pub fn light(&mut self) {
+        self.burn = BURN;
+    }
+
     /// Was hier als Nächstes zu tun ist; `Err` sagt, was dafür fehlt.
     pub fn next(&self, wood: u32, fish: u32, rack: bool) -> Result<Job, &'static str> {
         if self.fish.is_some_and(|t| t >= COOK) {

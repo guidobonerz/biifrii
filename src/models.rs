@@ -29,6 +29,9 @@ const PINE: Vec3 = vec3(0.16, 0.40, 0.29);
 const BARK: Vec3 = vec3(0.43, 0.28, 0.19);
 const STEM: Vec3 = vec3(0.24, 0.52, 0.22);
 const ROCK: Vec3 = vec3(0.54, 0.55, 0.60);
+/// Apfel, Birne, Pflaume
+const FRUIT: [Vec3; 3] = [vec3(0.90, 0.16, 0.14), vec3(0.94, 0.84, 0.22), vec3(0.46, 0.20, 0.62)];
+const MIRE: Vec3 = vec3(0.34, 0.21, 0.13);
 
 fn rnd(a: i32, b: i32, s: u32) -> f32 {
     unit(hash(a, b, s))
@@ -42,7 +45,7 @@ impl Model {
 
     #[allow(clippy::too_many_arguments)]
     /// Unregelmäßige Kugel. `flat`: kantige Flächen wie bei Felsen.
-    fn blob(&mut self, at: Vec3, r: Vec3, wild: f32, fine: u32, flat: bool, color: Vec3, rough: f32, seed: i32) {
+    pub fn blob(&mut self, at: Vec3, r: Vec3, wild: f32, fine: u32, flat: bool, color: Vec3, rough: f32, seed: i32) {
         let (pts, tris) = sphere(fine);
         let lump = |p: Vec3| {
             let q = (p * 50.0).round();
@@ -68,7 +71,7 @@ impl Model {
 
     #[allow(clippy::too_many_arguments)]
     /// Stab mit `n` Seiten von `a` nach `b`, Radien `ra` und `rb`, oben geschlossen.
-    fn rod(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, n: u32, color: Vec3, rough: f32) {
+    pub fn rod(&mut self, a: Vec3, b: Vec3, ra: f32, rb: f32, n: u32, color: Vec3, rough: f32) {
         let axis = (b - a).normalize_or(Vec3::Y);
         let u = axis.any_orthonormal_vector();
         let w = axis.cross(u);
@@ -88,7 +91,7 @@ impl Model {
         }
     }
 
-    fn disc(&mut self, at: Vec3, n: Vec3, r: f32, sides: u32, color: Vec3, rough: f32) {
+    pub fn disc(&mut self, at: Vec3, n: Vec3, r: f32, sides: u32, color: Vec3, rough: f32) {
         let u = n.any_orthonormal_vector();
         let w = n.cross(u);
         let mid = self.vert(at, n, color, rough);
@@ -110,12 +113,12 @@ impl Model {
     }
 
     /// Quader mit den halben Kantenlängen `r`.
-    fn cuboid(&mut self, at: Vec3, r: Vec3, color: Vec3) {
+    pub fn cuboid(&mut self, at: Vec3, r: Vec3, color: Vec3) {
         self.block(at, Vec3::X * r.x, Vec3::Y * r.y, Vec3::Z * r.z, color);
     }
 
     /// Block mit beliebigen Halbachsen.
-    fn block(&mut self, at: Vec3, x: Vec3, y: Vec3, z: Vec3, color: Vec3) {
+    pub fn block(&mut self, at: Vec3, x: Vec3, y: Vec3, z: Vec3, color: Vec3) {
         for (n, u, v) in [(x, y, z), (y, z, x), (z, x, y)] {
             for s in [1.0, -1.0] {
                 let out = u.cross(v).normalize_or(n) * u.cross(v).dot(n).signum() * s;
@@ -172,7 +175,7 @@ fn sphere(fine: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
 fn build(kind: PropKind, v: i32, fine: u32) -> Model {
     let mut m = Model::default();
     match kind {
-        PropKind::Tree | PropKind::Autumn => {
+        PropKind::Tree | PropKind::Fruit | PropKind::Autumn => {
             let col = if kind == PropKind::Autumn { AUTUMN } else { GREEN };
             let h = 1.9 + v as f32 * 0.25;
             let r = 1.1 + v as f32 * 0.07;
@@ -185,6 +188,16 @@ fn build(kind: PropKind, v: i32, fine: u32) -> Model {
                 m.blob(vec3(d.x, y, d.y), vec3(1.0, 0.86, 1.0) * r * 0.76, 0.10, fine, false, col, 1.0, v * 7 + k);
             }
             m.blob(vec3(0.0, h + r * 0.95, 0.0), vec3(1.0, 0.88, 1.0) * r * 0.88, 0.10, fine, false, col * 1.05, 1.0, v * 7 + 5);
+            if kind == PropKind::Fruit {
+                // Äpfel, Birnen oder Pflaumen rundum in der Krone
+                for k in 0..21 {
+                    let d = Vec2::from_angle(k as f32 * 2.4 + v as f32);
+                    let up = rnd(k, v, 41);
+                    let q = vec3(d.x, 0.0, d.y) * r * (1.38 - 0.62 * up) + Vec3::Y * (h - 0.35 + up * r * 1.5);
+                    let s = Vec3::splat(0.125) * if v == 2 { vec3(0.85, 1.1, 0.85) } else if v == 1 { vec3(0.9, 1.25, 0.9) } else { Vec3::ONE };
+                    m.blob(q, s, 0.0, 1, false, FRUIT[v as usize % 3], 0.1, k);
+                }
+            }
         }
         PropKind::Pine => {
             m.trunk(1.2, 0.15);
@@ -290,7 +303,7 @@ pub enum Item {
     Coin,
     Hand,
     Drink,
-    Wing,
+    WingArm,
     Goggles,
     Chute,
     Perch,
@@ -347,14 +360,79 @@ pub enum Item {
     CowHead,
     CowHeadBrown,
     CowLeg,
+    Mudball,
+    Picker,
+    Apple,
+    Fork,
+    Band,
+    Sling,
+    SlingDrawn,
+    Tin,
+    TinBlue,
+    Pat,
+    Banger,
+    Beam,
+    Grip,
+    CowHind,
+    Balloon,
+    ShroomGreen,
+    ShroomBrown,
+    ShroomFly,
+    ShroomBit,
+    Nose,
+    Eyes,
+    DragonBody,
+    DragonHead,
+    DragonTail,
+    DragonWing,
+    DragonLeg,
+    /// Zopf mit Schleife, Rock
+    Pigtail,
+    Skirt,
+    /// Aus `fun`
+    Nut,
+    Nuts,
+    Icicle,
+    Cord,
+    Chisel,
+    Mallet,
+    Squirrel,
+    Finch,
+    FinchWing,
+    StatueSquirrel,
+    StatueDuck,
+    StatueCow,
+    StatueDragon,
+    Block,
+    /// Aus `park`
+    Bed,
+    Football,
+    Rope,
+    Chute2,
+    IceHole,
+    Skate,
+    WingHand,
+    Bird,
+    BirdTail,
+    BirdArm,
+    BirdHand,
+    Hoop,
+    HoopNext,
+    Raft,
+    Paddle,
+    RiverRock,
+    Foam,
+    /// Kuhbeine unter dem Gelenk
+    CowShin,
+    CowHindShin,
 }
 
-pub const ITEMS: [Item; 61] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::Wing, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg];
+pub const ITEMS: [Item; 122] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::WingArm, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg, Item::Mudball, Item::Picker, Item::Apple, Item::Fork, Item::Band, Item::Sling, Item::SlingDrawn, Item::Tin, Item::TinBlue, Item::Pat, Item::Banger, Item::Beam, Item::Grip, Item::CowHind, Item::Balloon, Item::ShroomGreen, Item::ShroomBrown, Item::ShroomFly, Item::ShroomBit, Item::Nose, Item::Eyes, Item::DragonBody, Item::DragonHead, Item::DragonTail, Item::DragonWing, Item::DragonLeg, Item::Pigtail, Item::Skirt, Item::Nut, Item::Nuts, Item::Icicle, Item::Cord, Item::Chisel, Item::Mallet, Item::Squirrel, Item::Finch, Item::FinchWing, Item::StatueSquirrel, Item::StatueDuck, Item::StatueCow, Item::StatueDragon, Item::Block, Item::Bed, Item::Football, Item::Rope, Item::Chute2, Item::IceHole, Item::Skate, Item::WingHand, Item::Bird, Item::BirdTail, Item::BirdArm, Item::BirdHand, Item::Hoop, Item::HoopNext, Item::Raft, Item::Paddle, Item::RiverRock, Item::Foam, Item::CowShin, Item::CowHindShin];
 
 const EARTH: Vec3 = vec3(0.42, 0.28, 0.18);
 const WOOD: Vec3 = vec3(0.52, 0.32, 0.17);
 const GOLD: Vec3 = vec3(0.98, 0.76, 0.22);
-const STEEL: Vec3 = vec3(0.62, 0.66, 0.72);
+pub const STEEL: Vec3 = vec3(0.62, 0.66, 0.72);
 const DARK: Vec3 = vec3(0.16, 0.17, 0.20);
 
 pub fn item(i: Item) -> Model {
@@ -407,13 +485,6 @@ pub fn item(i: Item) -> Model {
                 m.block(vec3(0.010, 0.030, z), vec3(0.012, 0.0, 0.0), vec3(0.014, 0.038, 0.0), Vec3::Z * 0.006, bolt);
                 m.block(vec3(0.0, -0.004, z), vec3(0.026, 0.0, 0.0), vec3(0.0, 0.010, 0.0), Vec3::Z * 0.006, bolt);
                 m.block(vec3(-0.010, -0.040, z), vec3(0.012, 0.0, 0.0), vec3(0.014, 0.038, 0.0), Vec3::Z * 0.006, bolt);
-            }
-        }
-        Item::Wing => {
-            // Zeigt nach +x, vorn und hinten gleich
-            for (k, (l, y)) in [(0.62, 0.10), (0.54, 0.02), (0.43, -0.06), (0.30, -0.13)].into_iter().enumerate() {
-                let white = vec3(1.0, 1.0, 0.98) * (1.0 - 0.05 * k as f32);
-                m.block(vec3(l / 2.0, y + l * 0.12, 0.0), vec3(l / 2.0, l * 0.13, 0.0), vec3(-0.012, 0.048, 0.0), Vec3::Z * (0.018 - 0.002 * k as f32), white);
             }
         }
         Item::Goggles => {
@@ -711,6 +782,75 @@ pub fn item(i: Item) -> Model {
                 m.cuboid(vec3(0.0, -2.80 + 0.14 * k as f32, -0.30), vec3(0.60, 0.052, 0.018), red);
             }
         }
+        Item::Mudball => {
+            m.blob(Vec3::ZERO, vec3(0.10, 0.09, 0.10), 0.16, 1, false, MIRE * 1.1, 0.5, 7);
+            m.blob(vec3(0.05, 0.06, 0.03), vec3(0.045, 0.035, 0.04), 0.1, 1, false, MIRE * 1.35, 0.3, 8);
+        }
+        Item::Picker => {
+            // Lange Stange, oben ein Ring mit Zinken und Fangbeutel
+            m.rod(vec3(0.0, -0.45, 0.0), vec3(0.0, 1.30, 0.0), 0.022, 0.018, 6, WOOD * 1.3, 0.2);
+            for k in 0..10 {
+                let p = |k: i32| { let a = Vec2::from_angle(k as f32 / 10.0 * TAU) * 0.12; vec3(a.x, 1.36, 0.10 + a.y) };
+                m.rod(p(k), p(k + 1), 0.013, 0.013, 5, STEEL, 0.0);
+                if k % 2 == 0 {
+                    m.rod(p(k), p(k) + vec3(0.0, 0.10, 0.0), 0.012, 0.006, 4, STEEL * 1.2, 0.0);
+                }
+            }
+            m.rod(vec3(0.0, 1.16, 0.10), vec3(0.0, 1.35, 0.10), 0.05, 0.112, 10, vec3(0.86, 0.26, 0.20), 0.3);
+        }
+        Item::Apple => {
+            m.blob(Vec3::ZERO, vec3(0.075, 0.070, 0.075), 0.0, 2, false, FRUIT[0], 0.1, 1);
+            m.rod(vec3(0.0, 0.06, 0.0), vec3(0.012, 0.11, 0.0), 0.008, 0.007, 4, BARK, 0.1);
+            m.gem(vec3(0.045, 0.10, 0.0), Vec3::X * 0.038, Vec3::Y * 0.008, Vec3::Z * 0.018, STEM);
+        }
+        Item::Fork | Item::Sling | Item::SlingDrawn => {
+            // Astgabel in Form eines Y; geschossen wird nach +Z
+            let wood = WOOD * 1.25;
+            m.rod(vec3(0.0, -0.13, 0.0), vec3(0.0, 0.05, 0.0), 0.026, 0.024, 7, wood, 0.4);
+            for s in [-1.0, 1.0] {
+                m.rod(vec3(0.0, 0.03, 0.0), vec3(s * 0.085, 0.13, 0.0), 0.023, 0.019, 7, wood, 0.4);
+                m.rod(vec3(s * 0.085, 0.13, 0.0), vec3(s * 0.095, 0.22, 0.0), 0.019, 0.016, 7, wood, 0.4);
+                m.disc(vec3(s * 0.095, 0.221, 0.0), Vec3::Y, 0.015, 7, vec3(0.92, 0.78, 0.54), 0.1);
+                if i != Item::Fork {
+                    let back = if i == Item::SlingDrawn { vec3(s * 0.02, 0.16, -0.36) } else { vec3(s * 0.025, 0.08, -0.07) };
+                    m.rod(vec3(s * 0.094, 0.18, 0.0), vec3(s * 0.094, 0.205, 0.0), 0.022, 0.022, 7, vec3(0.86, 0.22, 0.20), 0.0);
+                    m.rod(vec3(s * 0.094, 0.195, 0.0), back, 0.009, 0.009, 4, vec3(0.86, 0.22, 0.20), 0.0);
+                }
+            }
+            if i != Item::Fork {
+                let at = if i == Item::SlingDrawn { vec3(0.0, 0.16, -0.36) } else { vec3(0.0, 0.08, -0.07) };
+                m.cuboid(at, vec3(0.032, 0.022, 0.010), DARK * 1.4);
+            }
+        }
+        Item::Band => {
+            // Offener Gummiring
+            let p = |k: i32| { let a = k as f32 / 16.0 * TAU; vec3(a.cos() * 0.13, a.sin() * 0.09 + 0.012 * (a * 3.0).sin(), 0.012 * (a * 2.0).cos()) };
+            (0..16).for_each(|k| m.rod(p(k), p(k + 1), 0.014, 0.014, 5, vec3(0.88, 0.24, 0.20), 0.0));
+        }
+        Item::Tin | Item::TinBlue => {
+            // Ursprung in der Mitte
+            let (r, h) = (crate::cans::TIN.0, crate::cans::TIN.1 / 2.0);
+            let label = if i == Item::Tin { vec3(0.88, 0.22, 0.18) } else { vec3(0.18, 0.46, 0.82) };
+            m.rod(vec3(0.0, -h, 0.0), vec3(0.0, h, 0.0), r * 0.96, r * 0.96, 12, STEEL * 1.25, 0.1);
+            m.disc(vec3(0.0, -h, 0.0), -Vec3::Y, r * 0.96, 12, STEEL, 0.0);
+            m.rod(vec3(0.0, -h * 0.72, 0.0), vec3(0.0, h * 0.72, 0.0), r, r, 12, label, 0.0);
+            m.rod(vec3(0.0, -h * 0.16, 0.0), vec3(0.0, h * 0.16, 0.0), r * 1.02, r * 1.02, 12, vec3(0.98, 0.94, 0.82), 0.0);
+            m.disc(vec3(0.0, h + 0.001, 0.0), Vec3::Y, r * 0.78, 12, STEEL * 1.5, 0.0);
+        }
+        Item::Pat => {
+            // Drei Wülste übereinander
+            for (k, (q, y)) in [(0.27, 0.02), (0.20, 0.065), (0.12, 0.105)].into_iter().enumerate() {
+                let n = k as f32;
+                m.blob(vec3(0.02 * n, y, -0.015 * n), vec3(q, 0.045, q * 0.92), 0.08, 2, false, vec3(0.36, 0.25, 0.12) * (1.0 + 0.10 * n), 0.4, 31 + k as i32);
+            }
+        }
+        Item::Banger => {
+            m.rod(vec3(0.0, -0.11, 0.0), vec3(0.0, 0.09, 0.0), 0.040, 0.040, 10, vec3(0.88, 0.18, 0.16), 0.0);
+            m.rod(vec3(0.0, -0.05, 0.0), vec3(0.0, 0.03, 0.0), 0.042, 0.042, 10, vec3(0.98, 0.84, 0.30), 0.0);
+            m.disc(vec3(0.0, 0.091, 0.0), Vec3::Y, 0.036, 10, DARK, 0.0);
+            m.rod(vec3(0.0, 0.09, 0.0), vec3(0.02, 0.15, 0.0), 0.008, 0.007, 4, vec3(0.92, 0.90, 0.80), 0.0);
+            m.rod(vec3(0.02, 0.15, 0.0), vec3(0.05, 0.18, 0.01), 0.007, 0.006, 4, vec3(0.92, 0.90, 0.80), 0.0);
+        }
         Item::Knife => {
             m.cuboid(vec3(0.0, 0.0, 0.0), vec3(0.018, 0.062, 0.022), vec3(0.72, 0.24, 0.18));
             m.cuboid(vec3(0.0, 0.066, 0.0), vec3(0.020, 0.008, 0.026), DARK);
@@ -799,40 +939,89 @@ pub fn item(i: Item) -> Model {
             m.rod(vec3(0.0, -0.22, 0.01), vec3(0.0, -0.44, 0.0), 0.040, 0.034, 6, GOAT * 0.92, 0.3);
             m.cuboid(vec3(0.0, -0.465, 0.012), vec3(0.042, 0.035, 0.052), DARK);
         }
-        Item::Cow | Item::CowBrown => {
-            // Rumpf mit Flecken, Hals, Euter und Schwanz; Hufe im Ursprung, Blick nach +Z
-            let spot = if matches!(i, Item::Cow) { DARK } else { vec3(0.58, 0.32, 0.18) };
-            m.blob(vec3(0.0, 1.15, 0.0), vec3(0.43, 0.45, 0.92), 0.03, 3, false, COW, 0.4, 21);
-            for (x, y, z, r) in [(0.20, 1.28, 0.34, 0.34), (-0.22, 1.20, -0.10, 0.36), (0.22, 1.12, -0.48, 0.32), (-0.14, 1.32, 0.56, 0.24), (-0.10, 1.32, -0.62, 0.22)] {
-                m.blob(vec3(x, y, z), vec3(0.245, r * 0.82, r), 0.10, 2, false, spot, 0.3, (z * 10.0) as i32 + 40);
+        Item::ShroomGreen | Item::ShroomBrown | Item::ShroomFly => {
+            let (cap, dots, stem) = match i {
+                Item::ShroomGreen => (vec3(0.76, 0.88, 0.20), vec3(0.96, 0.98, 0.62), vec3(0.90, 0.92, 0.70)),
+                Item::ShroomBrown => (vec3(0.44, 0.42, 0.17), vec3(0.62, 0.60, 0.30), vec3(0.78, 0.72, 0.54)),
+                _ => (vec3(0.90, 0.13, 0.11), vec3(0.99, 0.98, 0.95), vec3(0.97, 0.95, 0.89)),
+            };
+            // Ein großer und zwei kleine
+            for (x, z, s) in [(0.0, 0.0, 1.0), (0.17, 0.10, 0.55), (-0.13, 0.15, 0.42)] {
+                let at = |v: Vec3| vec3(x, 0.0, z) + v * s;
+                m.rod(at(vec3(0.0, -0.05, 0.0)), at(vec3(0.02, 0.26, 0.0)), 0.062 * s, 0.042 * s, 9, stem, 0.1);
+                m.rod(at(vec3(0.0, 0.17, 0.0)), at(vec3(0.0, 0.20, 0.0)), 0.075 * s, 0.045 * s, 9, stem * 1.03, 0.0);
+                let ribs = [(0.215, 0.030), (0.225, 0.150), (0.250, 0.178), (0.300, 0.158), (0.350, 0.105), (0.378, 0.045), (0.384, 0.004)].map(|(y, r)| (at(vec3(0.0, y, 0.0)), r * s, r * s, r * s));
+                m.loft(&ribs, 2, 16, &|p| if p.y < 0.226 * s { stem * 0.86 } else { cap }, 0.1);
+                for k in 0..9 {
+                    // Tupfen auf dem Hut
+                    let a = Vec2::from_angle(k as f32 * 2.4) * if k < 3 { 0.055 } else { 0.125 };
+                    let y = if k < 3 { 0.362 } else { 0.322 };
+                    m.blob(at(vec3(a.x, y, a.y)), vec3(0.024, 0.013, 0.024) * s, 0.0, 1, false, dots, 0.0, k);
+                }
             }
-            m.rod(vec3(0.0, 1.20, 0.62), vec3(0.0, 1.42, 0.90), 0.27, 0.17, 10, COW, 0.3);
-            m.rod(vec3(0.0, 1.27, 0.80), vec3(0.0, 1.31, 0.85), 0.235, 0.225, 10, vec3(0.80, 0.22, 0.20), 0.0);
-            m.rod(vec3(0.0, 1.10, 0.98), vec3(0.0, 0.96, 0.98), 0.04, 0.085, 8, vec3(0.94, 0.74, 0.22), 0.0);
-            m.blob(vec3(0.0, 0.76, -0.42), vec3(0.17, 0.12, 0.20), 0.0, 2, false, vec3(0.95, 0.68, 0.66), 0.0, 23);
-            m.rod(vec3(0.0, 1.38, -0.86), vec3(0.0, 0.80, -1.02), 0.035, 0.022, 6, COW * 0.95, 0.2);
-            m.blob(vec3(0.0, 0.72, -1.03), vec3(0.055, 0.12, 0.055), 0.1, 1, false, spot, 0.3, 24);
         }
-        Item::CowHead | Item::CowHeadBrown => {
-            // Ursprung am Genick
-            let spot = if matches!(i, Item::CowHead) { DARK } else { vec3(0.58, 0.32, 0.18) };
-            m.blob(vec3(0.0, 0.14, 0.18), vec3(0.17, 0.18, 0.23), 0.02, 2, false, COW, 0.3, 25);
-            m.rod(vec3(0.0, 0.12, 0.28), vec3(0.0, 0.03, 0.52), 0.145, 0.125, 9, COW, 0.2);
-            m.blob(vec3(0.0, 0.01, 0.54), vec3(0.145, 0.115, 0.085), 0.0, 2, false, vec3(0.95, 0.70, 0.68), 0.0, 26);
+        Item::ShroomBit => {
+            m.rod(vec3(0.0, -0.08, 0.0), vec3(0.0, 0.03, 0.0), 0.022, 0.018, 7, vec3(0.94, 0.92, 0.82), 0.1);
+            m.blob(vec3(0.0, 0.045, 0.0), vec3(0.062, 0.042, 0.062), 0.0, 2, false, vec3(0.78, 0.46, 0.24), 0.1, 2);
+        }
+        Item::Nose => {
+            // Leicht gebogen, vorn eine rote Knolle
+            let skin = vec3(0.98, 0.76, 0.60);
+            m.loft(&[
+                (vec3(0.0, 0.0, -0.04), 0.030, 0.032, 0.030),
+                (vec3(0.0, 0.0, 0.04), 0.036, 0.036, 0.036),
+                (vec3(0.0, 0.012, 0.24), 0.030, 0.030, 0.030),
+                (vec3(0.0, 0.035, 0.46), 0.029, 0.029, 0.029),
+                (vec3(0.0, 0.050, 0.60), 0.042, 0.040, 0.044),
+                (vec3(0.0, 0.055, 0.67), 0.034, 0.032, 0.034),
+                (vec3(0.0, 0.056, 0.70), 0.006, 0.006, 0.006),
+            ], 4, 12, &|p| skin.lerp(vec3(0.94, 0.36, 0.30), ((p.z - 0.44) * 6.0).clamp(0.0, 1.0)), 0.0);
+        }
+        Item::Eyes => {
             for s in [-1.0, 1.0] {
-                m.blob(vec3(s * 0.105, 0.18, 0.20), vec3(0.085, 0.125, 0.15), 0.05, 2, false, spot, 0.2, 27);
-                m.blob(vec3(s * 0.27, 0.20, 0.08), vec3(0.13, 0.045, 0.07), 0.0, 1, false, spot, 0.2, 28);
-                m.blob(vec3(s * 0.150, 0.20, 0.31), vec3(0.036, 0.042, 0.040), 0.0, 1, false, vec3(0.98, 0.98, 0.96), 0.0, 29);
-                m.cuboid(vec3(s * 0.182, 0.20, 0.325), vec3(0.008, 0.020, 0.018), DARK * 0.4);
-                m.cuboid(vec3(s * 0.055, 0.03, 0.622), vec3(0.018, 0.018, 0.008), vec3(0.62, 0.36, 0.36));
-                m.rod(vec3(s * 0.10, 0.29, 0.12), vec3(s * 0.20, 0.44, 0.12), 0.036, 0.012, 6, vec3(0.88, 0.82, 0.68), 0.1);
+                let at = vec3(s * 0.082, 0.0, 0.0);
+                m.blob(at, vec3(0.094, 0.104, 0.080), 0.0, 3, false, vec3(0.99, 0.99, 0.97), 0.0, 1);
+                // Kreise in den Augen, dahinter nur noch Staunen
+                for (k, (r, c)) in [(0.070, vec3(0.30, 0.72, 0.86)), (0.056, vec3(0.98, 0.84, 0.30)), (0.043, vec3(0.92, 0.30, 0.52)), (0.030, vec3(0.06, 0.06, 0.10))].into_iter().enumerate() {
+                    m.rod(at + Vec3::Z * 0.050, at + Vec3::Z * (0.074 + 0.004 * k as f32), r, r * 0.92, 18, c, 0.0);
+                }
+                m.blob(at + vec3(0.022, 0.030, 0.088), Vec3::splat(0.011), 0.0, 1, false, Vec3::ONE, 0.0, 2);
             }
         }
-        Item::CowLeg => {
+        Item::DragonBody | Item::DragonHead | Item::DragonTail | Item::DragonWing | Item::DragonLeg => dragon(&mut m, i),
+        Item::Balloon => {
+            m.blob(Vec3::ZERO, vec3(0.105, 0.125, 0.105), 0.0, 2, false, vec3(0.26, 0.56, 0.94), 0.0, 5);
+            m.blob(vec3(0.05, 0.05, 0.06), Vec3::splat(0.022), 0.0, 1, false, vec3(0.90, 0.96, 1.0), 0.0, 6);
+            m.rod(vec3(0.0, 0.11, 0.0), vec3(0.0, 0.155, 0.0), 0.014, 0.028, 7, vec3(0.20, 0.46, 0.84), 0.0);
+        }
+        Item::Beam => m = crate::canopy::beam(),
+        Item::Grip => m = crate::canopy::grip(),
+        Item::Cow | Item::CowBrown => cow_body(&mut m, matches!(i, Item::Cow)),
+        Item::CowHead | Item::CowHeadBrown => cow_head(&mut m, matches!(i, Item::CowHead)),
+        Item::CowLeg | Item::CowHind => cow_leg(&mut m, matches!(i, Item::CowHind), false),
+        Item::CowShin | Item::CowHindShin => cow_leg(&mut m, matches!(i, Item::CowHindShin), true),
+        Item::Nut | Item::Nuts | Item::Icicle | Item::Cord | Item::Chisel | Item::Mallet | Item::Squirrel | Item::Finch | Item::FinchWing | Item::StatueSquirrel | Item::StatueDuck | Item::StatueCow | Item::StatueDragon | Item::Block => return crate::fun::model(i),
+        Item::Bed | Item::Football | Item::Rope | Item::Chute2 => return crate::park::model(i),
+        Item::WingArm | Item::WingHand | Item::Bird | Item::BirdTail | Item::BirdArm | Item::BirdHand | Item::Hoop | Item::HoopNext => return crate::bird::model(i),
+        Item::Raft | Item::Paddle | Item::RiverRock | Item::Foam => return crate::river::model(i),
+        Item::IceHole => return crate::ice::hole_model(),
+        Item::Skate => return crate::ice::skate_model(),
+        Item::Pigtail => {
+            // Steht frech zur Seite (+x) ab
+            let hair = vec3(0.60, 0.27, 0.15);
+            m.blob(vec3(0.02, 0.0, 0.0), vec3(0.030, 0.050, 0.050), 0.0, 2, false, vec3(0.98, 0.80, 0.24), 0.0, 1);
+            for (x, y, r) in [(0.075, 0.010, 0.056), (0.135, -0.010, 0.060), (0.185, -0.060, 0.050), (0.215, -0.120, 0.034)] {
+                m.blob(vec3(x, y, 0.0), vec3(r, r, r * 0.92), 0.16, 2, false, hair, 0.7, (x * 100.0) as i32);
+            }
+        }
+        Item::Skirt => {
             // Ursprung an der Hüfte
-            m.rod(vec3(0.0, 0.12, 0.0), vec3(0.0, -0.36, 0.01), 0.125, 0.075, 8, COW, 0.3);
-            m.rod(vec3(0.0, -0.36, 0.01), vec3(0.0, -0.70, 0.0), 0.072, 0.066, 7, COW * 0.95, 0.2);
-            m.rod(vec3(0.0, -0.68, 0.01), vec3(0.0, -0.80, 0.02), 0.076, 0.092, 7, DARK, 0.0);
+            let (n, top, low) = (14, 0.165, 0.275);
+            for k in 0..n {
+                let d = |k: u32, r: f32, y: f32| { let a = Vec2::from_angle(k as f32 / n as f32 * TAU); vec3(a.x * r, y, a.y * r * 0.92) };
+                let c = if k % 2 == 0 { vec3(0.30, 0.36, 0.62) } else { vec3(0.24, 0.29, 0.52) };
+                m.plate([d(k, top, 0.06), d(k + 1, top, 0.06), d(k + 1, low, -0.24), d(k, low, -0.24)], Vec3::ZERO, c);
+            }
         }
         Item::Bobble => m.blob(Vec3::ZERO, Vec3::splat(0.075), 0.16, 1, true, vec3(0.98, 0.96, 0.90), 0.6, 5),
         Item::Match => {
@@ -946,7 +1135,7 @@ pub fn bridge(b: &Bridge) -> Model {
 
 impl Model {
     /// Ebenes Viereck; die Vorderseite zeigt weg von `from`.
-    fn plate(&mut self, c: [Vec3; 4], from: Vec3, color: Vec3) {
+    pub fn plate(&mut self, c: [Vec3; 4], from: Vec3, color: Vec3) {
         let mid = (c[0] + c[1] + c[2] + c[3]) / 4.0;
         for t in [[0, 1, 2], [0, 2, 3]] {
             let n = (c[t[1]] - c[t[0]]).cross(c[t[2]] - c[t[0]]).normalize_or(Vec3::Y);
@@ -1273,6 +1462,12 @@ pub fn tower() -> Model {
         };
         let q = |x: f32, z: f32| vec3(x, y, z);
         for s in [-1.0, 1.0] {
+            if k == 1 && s < 0.0 {
+                // Hier geht es auf die Wasserrutsche
+                rail(q(x - hx, z - hz), q(x - hx, -0.30));
+                rail(q(x - hx, 0.90), q(x - hx, z + hz));
+                continue;
+            }
             rail(q(x + s * hx, z - hz), q(x + s * hx, z + hz));
         }
         for (z, gap) in [(z - hz, ladder.0), (z + hz, board.0)] {
@@ -1338,6 +1533,422 @@ fn shaft(m: &mut Model, z: f32) {
     for a in [0.0f32, 2.1, 4.2] {
         let d = vec3(a.sin(), a.cos(), 0.0);
         m.block(vec3(0.0, 0.0, z - 0.66) + d * 0.030, d * 0.026, d.cross(Vec3::Z) * 0.004, Vec3::Z * 0.065, if a == 0.0 { vec3(0.95, 0.92, 0.86) } else { vec3(0.88, 0.24, 0.22) });
+    }
+}
+
+/// Schlammfläche mit unregelmäßigem Rand, die dem Boden folgt.
+pub fn puddle(r: f32, seed: i32, ground: &dyn Fn(f32, f32) -> f32) -> Model {
+    const N: u32 = 32;
+    const RINGS: u32 = 7;
+    let mut m = Model::default();
+    let edge = |k: u32| { let a = k as f32 / N as f32 * TAU; r * (0.90 + 0.09 * (a * 3.0 + seed as f32).sin() + 0.06 * (a * 5.0 + seed as f32 * 2.0).cos()) };
+    let mid = m.vert(vec3(0.0, ground(0.0, 0.0) + 0.05, 0.0), Vec3::Y, MIRE, 0.35);
+    for q in 1..=RINGS {
+        for k in 0..N {
+            let l = edge(k) * q as f32 / RINGS as f32;
+            let d = Vec2::from_angle(k as f32 / N as f32 * TAU) * l;
+            // Der Rand taucht in den Boden ein, dahinter trocknet es heller
+            let up = if q == RINGS { -0.03 } else { 0.05 + 0.012 * (rnd(k as i32, q as i32, seed as u32) - 0.5) };
+            let color = MIRE * if q >= RINGS - 1 { 1.45 } else { 0.92 + 0.25 * rnd(k as i32 / 3, q as i32, 5) };
+            m.vert(vec3(d.x, ground(d.x, d.y) + up, d.y), Vec3::Y, color, 0.35);
+        }
+    }
+    for k in 0..N {
+        let n = (k + 1) % N;
+        m.i.extend([mid, mid + 1 + k, mid + 1 + n]);
+        for q in 0..RINGS - 1 {
+            let (a, b) = (mid + 1 + q * N, mid + 1 + (q + 1) * N);
+            m.i.extend([a + k, b + k, a + n, a + n, b + k, b + n]);
+        }
+    }
+    // Klumpen am Rand, Blasen und glänzende Pfützen darauf
+    for k in 0..9 {
+        let d = Vec2::from_angle(k as f32 * 0.7 + rnd(k, seed, 6)) * r * (0.80 + 0.12 * rnd(k, seed, 7));
+        let s = 0.09 + 0.09 * rnd(k, seed, 8);
+        m.blob(vec3(d.x, ground(d.x, d.y) + 0.03, d.y), vec3(s * 1.4, s * 0.7, s), 0.15, 1, false, MIRE * 1.2, 0.5, k);
+    }
+    for k in 0..6 {
+        let d = Vec2::from_angle(k as f32 * 1.9 + seed as f32) * r * (0.15 + 0.5 * rnd(k, seed, 9));
+        let y = ground(d.x, d.y) + 0.062;
+        if k % 2 == 0 {
+            m.disc(vec3(d.x, y, d.y), Vec3::Y, 0.16 + 0.10 * rnd(k, seed, 10), 9, vec3(0.50, 0.42, 0.38), 0.0);
+        } else {
+            m.blob(vec3(d.x, y - 0.02, d.y), Vec3::splat(0.07), 0.0, 1, false, MIRE * 1.5, 0.0, k);
+        }
+    }
+    m
+}
+
+/// Bank für den Dosenturm: Brett auf zwei Böcken.
+pub fn bench() -> Model {
+    let s = crate::cans::BENCH;
+    let mut m = Model::default();
+    for z in [-0.5, 0.5] {
+        m.cuboid(vec3(0.0, s.y - 0.03, z * s.z), vec3(s.x, 0.03, s.z * 0.48), WOOD * 1.45);
+    }
+    for x in [-0.8, 0.8] {
+        for z in [-1.0, 1.0] {
+            m.rod(vec3(x * s.x, -0.35, z * s.z), vec3(x * s.x, s.y - 0.06, z * s.z * 0.5), 0.035, 0.035, 6, WOOD, 0.3);
+        }
+        m.cuboid(vec3(x * s.x, 0.34, 0.0), vec3(0.025, 0.035, s.z * 0.8), WOOD * 1.1);
+    }
+    m.cuboid(vec3(0.0, s.y - 0.11, 0.0), vec3(s.x * 0.8, 0.045, 0.02), WOOD * 1.2);
+    m
+}
+
+/// Seilrutsche von oben nach unten; oben ein Galgen auf der Plattform, unten ein Pfosten.
+pub fn zipline(d: Vec3, high: f32, low: f32) -> Model {
+    let mut m = Model::default();
+    let sag = |k: f32| d * k - Vec3::Y * 1.1 * k * (1.0 - k);
+    for i in 0..24 {
+        m.rod(sag(i as f32 / 24.0), sag((i + 1) as f32 / 24.0), 0.024, 0.024, 5, STEEL * 0.9, 0.0);
+    }
+    for x in [-0.95, 0.95] {
+        m.rod(vec3(x, -high, 0.0), vec3(x, 0.10, 0.0), 0.07, 0.06, 8, WOOD * 1.3, 0.4);
+    }
+    m.rod(vec3(-1.05, 0.05, 0.0), vec3(1.05, 0.05, 0.0), 0.065, 0.065, 8, WOOD * 1.4, 0.4);
+    // Pfosten hinter dem Ziel, mit rotem Polster
+    let post = d + vec3(0.0, 0.0, -0.9);
+    m.rod(d, post + Vec3::Y * 0.1, 0.024, 0.024, 5, STEEL * 0.9, 0.0);
+    m.rod(post - Vec3::Y * (low + 1.6), post + Vec3::Y * 0.35, 0.13, 0.11, 9, WOOD * 1.2, 0.5);
+    m.rod(post - Vec3::Y * (low - 0.3), post - Vec3::Y * (low - 1.5), 0.21, 0.21, 10, vec3(0.86, 0.26, 0.22), 0.1);
+    m
+}
+
+/// Querschnitt eines Körpers: Mitte, halbe Breite, Höhe nach oben und nach unten.
+type Rib = (Vec3, f32, f32, f32);
+
+impl Model {
+    /// Glatte Haut über Querschnitte entlang einer Linie in der Ebene x = konstant.
+    fn loft(&mut self, ribs: &[Rib], steps: usize, sides: u32, color: &dyn Fn(Vec3) -> Vec3, rough: f32) {
+        let at = |i: i32| ribs[i.clamp(0, ribs.len() as i32 - 1) as usize];
+        let curve = |a: f32, b: f32, c: f32, d: f32, t: f32| 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t);
+        let mut fine: Vec<Rib> = Vec::new();
+        for i in 0..ribs.len() as i32 - 1 {
+            let q = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+            for s in 0..steps {
+                let t = s as f32 / steps as f32;
+                let f = |g: &dyn Fn(&Rib) -> f32| curve(g(&q[0]), g(&q[1]), g(&q[2]), g(&q[3]), t);
+                fine.push((vec3(f(&|r| r.0.x), f(&|r| r.0.y), f(&|r| r.0.z)), f(&|r| r.1).max(0.004), f(&|r| r.2).max(0.004), f(&|r| r.3).max(0.004)));
+            }
+        }
+        fine.push(at(ribs.len() as i32 - 1));
+        let n = fine.len();
+        let point = |k: usize, j: u32| {
+            let r = fine[k];
+            let t = (fine[(k + 1).min(n - 1)].0 - fine[k.saturating_sub(1)].0).normalize_or(Vec3::Z);
+            let up = t.cross(Vec3::X);
+            let a = Vec2::from_angle(j as f32 / sides as f32 * TAU);
+            // Etwas kantiger als eine Ellipse
+            let box_ = |v: f32| v.signum() * v.abs().powf(0.86);
+            r.0 + Vec3::X * box_(a.x) * r.1 + up * box_(a.y) * if a.y > 0.0 { r.2 } else { r.3 }
+        };
+        let base = self.v.len() as u32;
+        for k in 0..n {
+            for j in 0..sides {
+                let p = point(k, j);
+                let along = point((k + 1).min(n - 1), j) - point(k.saturating_sub(1), j);
+                let round = point(k, (j + 1) % sides) - point(k, (j + sides - 1) % sides);
+                self.vert(p, round.cross(along), color(p), rough);
+            }
+        }
+        for k in 0..n as u32 - 1 {
+            for j in 0..sides {
+                let (a, b) = (base + k * sides, base + (k + 1) * sides);
+                let l = (j + 1) % sides;
+                self.i.extend([a + j, a + l, b + j, a + l, b + l, b + j]);
+            }
+        }
+        // Enden schließen
+        for (k, s) in [(0, -1.0), (n - 1, 1.0)] {
+            let t = (fine[(k + 1).min(n - 1)].0 - fine[k.saturating_sub(1)].0).normalize_or(Vec3::Z) * s;
+            let mid = self.vert(fine[k].0, t, color(fine[k].0), rough);
+            let ring = base + k as u32 * sides;
+            for j in 0..sides {
+                let (a, b) = (ring + j, ring + (j + 1) % sides);
+                self.i.extend(if s > 0.0 { [mid, a, b] } else { [mid, b, a] });
+            }
+        }
+    }
+}
+
+const PINK: Vec3 = vec3(0.96, 0.70, 0.67);
+
+fn hide(dark: bool) -> Vec3 {
+    if dark { vec3(0.17, 0.16, 0.19) } else { vec3(0.62, 0.34, 0.18) }
+}
+
+/// Kleiner runder Comicdrache in Teilen; der Rumpf hat die Füße im Ursprung, alles andere sein Gelenk.
+fn dragon(m: &mut Model, i: Item) {
+    let green = vec3(0.60, 0.80, 0.22);
+    let belly = vec3(0.98, 0.92, 0.56);
+    let horn = vec3(0.98, 0.62, 0.22);
+    let skin = |p: Vec3, low: f32| if p.y < low { belly } else if ((p.x * 31.0).sin() * (p.z * 23.0 + p.y * 17.0).sin()) > 0.72 { green * 0.80 } else { green };
+    let spike = |m: &mut Model, at: Vec3, s: f32| m.gem(at, Vec3::X * 0.028 * s, Vec3::Y * 0.125 * s, Vec3::Z * 0.080 * s, horn);
+    match i {
+        Item::DragonBody => {
+            m.loft(&[
+                (vec3(0.0, 0.66, -0.60), 0.07, 0.07, 0.08),
+                (vec3(0.0, 0.64, -0.50), 0.20, 0.20, 0.22),
+                (vec3(0.0, 0.62, -0.26), 0.31, 0.29, 0.32),
+                (vec3(0.0, 0.62, 0.02), 0.33, 0.31, 0.35),
+                (vec3(0.0, 0.66, 0.28), 0.27, 0.29, 0.32),
+                (vec3(0.0, 0.74, 0.46), 0.17, 0.19, 0.22),
+                (vec3(0.0, 0.80, 0.54), 0.05, 0.06, 0.08),
+            ], 4, 22, &|p| skin(p, if p.x.abs() < 0.17 { 0.50 + 0.25 * (p.z - 0.1).max(0.0) } else { 0.30 }), 0.1);
+            for (z, y) in [(0.26, 0.96), (0.08, 0.955), (-0.10, 0.94), (-0.28, 0.92), (-0.44, 0.86)] {
+                spike(m, vec3(0.0, y, z), 1.0);
+            }
+        }
+        Item::DragonHead => {
+            // Hals
+            m.loft(&[
+                (vec3(0.0, -0.08, -0.06), 0.15, 0.16, 0.19),
+                (vec3(0.0, 0.06, 0.06), 0.135, 0.13, 0.16),
+                (vec3(0.0, 0.22, 0.14), 0.12, 0.11, 0.13),
+                (vec3(0.0, 0.34, 0.22), 0.11, 0.09, 0.10),
+            ], 4, 16, &|p| if p.z > 0.13 + p.y * 0.35 && p.x.abs() < 0.09 { belly } else { skin(p, -9.0) }, 0.1);
+            // Oberkopf mit Schnauze, darunter der offene Unterkiefer
+            m.loft(&[
+                (vec3(0.0, 0.42, 0.04), 0.06, 0.06, 0.06),
+                (vec3(0.0, 0.43, 0.12), 0.19, 0.17, 0.15),
+                (vec3(0.0, 0.43, 0.28), 0.215, 0.19, 0.13),
+                (vec3(0.0, 0.40, 0.46), 0.165, 0.12, 0.075),
+                (vec3(0.0, 0.385, 0.62), 0.150, 0.095, 0.050),
+                (vec3(0.0, 0.385, 0.74), 0.125, 0.080, 0.045),
+                (vec3(0.0, 0.385, 0.79), 0.040, 0.030, 0.020),
+            ], 4, 20, &|p| skin(p, -9.0), 0.1);
+            m.loft(&[
+                (vec3(0.0, 0.31, 0.16), 0.10, 0.05, 0.05),
+                (vec3(0.0, 0.265, 0.34), 0.135, 0.030, 0.050),
+                (vec3(0.0, 0.225, 0.54), 0.115, 0.022, 0.045),
+                (vec3(0.0, 0.205, 0.67), 0.070, 0.018, 0.035),
+                (vec3(0.0, 0.200, 0.71), 0.015, 0.010, 0.012),
+            ], 3, 14, &|p| if p.y > 0.30 - (p.z - 0.16) * 0.18 && p.z > 0.24 { vec3(0.86, 0.26, 0.30) } else { belly }, 0.0);
+            m.blob(vec3(0.0, 0.265, 0.50), vec3(0.05, 0.016, 0.14), 0.0, 1, false, vec3(0.96, 0.44, 0.48), 0.0, 4);
+            for s in [-1.0, 1.0] {
+                m.blob(vec3(s * 0.135, 0.545, 0.30), vec3(0.075, 0.090, 0.075), 0.0, 2, false, vec3(0.99, 0.99, 0.95), 0.0, 5);
+                m.blob(vec3(s * 0.155, 0.548, 0.350), vec3(0.036, 0.060, 0.034), 0.0, 2, false, vec3(0.08, 0.07, 0.10), 0.0, 6);
+                m.blob(vec3(s * 0.168, 0.575, 0.380), Vec3::splat(0.012), 0.0, 1, false, Vec3::ONE, 0.0, 7);
+                m.blob(vec3(s * 0.135, 0.590, 0.285), vec3(0.084, 0.055, 0.080), 0.0, 2, false, green * 0.9, 0.0, 8);
+                m.blob(vec3(s * 0.062, 0.465, 0.735), vec3(0.030, 0.026, 0.030), 0.0, 1, false, green * 0.92, 0.0, 9);
+                m.blob(vec3(s * 0.062, 0.475, 0.758), Vec3::splat(0.014), 0.0, 1, false, DARK * 0.6, 0.0, 10);
+                m.rod(vec3(s * 0.10, 0.57, 0.12), vec3(s * 0.155, 0.70, 0.02), 0.038, 0.026, 8, horn, 0.0);
+                m.rod(vec3(s * 0.155, 0.70, 0.02), vec3(s * 0.165, 0.80, -0.08), 0.026, 0.005, 8, horn * 1.05, 0.0);
+                // Zackige Ohren und Zähne
+                m.gem(vec3(s * 0.235, 0.44, 0.10), vec3(s * 0.10, 0.05, -0.05), Vec3::Y * 0.055, Vec3::Z * 0.03, horn * 0.95);
+                for z in [0.56, 0.68] {
+                    m.gem(vec3(s * 0.105, 0.325, z), Vec3::X * 0.016, Vec3::Y * 0.045, Vec3::Z * 0.016, Vec3::ONE);
+                }
+            }
+            for (y, z) in [(0.62, 0.10), (0.50, 0.0), (0.30, 0.0), (0.12, -0.08)] {
+                spike(m, vec3(0.0, y, z), 0.8);
+            }
+        }
+        Item::DragonTail => {
+            m.loft(&[
+                (vec3(0.0, 0.0, 0.10), 0.18, 0.18, 0.19),
+                (vec3(0.0, -0.05, -0.12), 0.145, 0.14, 0.15),
+                (vec3(0.0, -0.20, -0.42), 0.095, 0.09, 0.10),
+                (vec3(0.0, -0.28, -0.72), 0.060, 0.06, 0.06),
+                (vec3(0.0, -0.20, -1.00), 0.035, 0.035, 0.035),
+                (vec3(0.0, -0.10, -1.12), 0.012, 0.012, 0.012),
+            ], 4, 14, &|p| skin(p, -9.0), 0.1);
+            for (y, z, s) in [(0.10, -0.16, 0.9), (-0.06, -0.40, 0.75), (-0.18, -0.62, 0.6)] {
+                spike(m, vec3(0.0, y, z), s);
+            }
+            m.gem(vec3(0.0, -0.02, -1.20), Vec3::X * 0.13, Vec3::Y * 0.10, Vec3::Z * 0.13, horn);
+        }
+        Item::DragonWing => {
+            // Drei Finger, dazwischen Haut; zeigt nach +X
+            let (elbow, tips) = (vec3(0.46, 0.20, 0.06), [vec3(1.12, 0.20, 0.06), vec3(0.98, 0.06, -0.38), vec3(0.62, -0.02, -0.62)]);
+            let root = vec3(0.0, 0.0, -0.36);
+            m.rod(Vec3::ZERO, elbow, 0.045, 0.036, 8, green * 0.92, 0.0);
+            for t in tips {
+                m.rod(elbow, t, 0.030, 0.010, 7, green * 0.92, 0.0);
+            }
+            m.gem(elbow + vec3(0.0, 0.05, 0.03), Vec3::X * 0.02, Vec3::Y * 0.06, Vec3::Z * 0.02, horn);
+            let edge = |a: Vec3, b: Vec3| (a + b) / 2.0 + (elbow - (a + b) / 2.0) * 0.16;
+            let web = vec3(0.99, 0.74, 0.34);
+            for (a, b) in [(tips[0], tips[1]), (tips[1], tips[2]), (tips[2], root)] {
+                let e = edge(a, b);
+                for q in [[elbow, a, e, e], [elbow, e, b, b]] {
+                    m.plate(q, q[0] + Vec3::Y, web);
+                    m.plate(q, q[0] - Vec3::Y, web * 0.94);
+                }
+            }
+            for side in [1.0, -1.0] {
+                m.plate([Vec3::ZERO, elbow, root, root], Vec3::Y * side, web);
+            }
+        }
+        _ => {
+            m.loft(&[
+                (vec3(0.0, 0.16, 0.0), 0.05, 0.08, 0.08),
+                (vec3(0.0, 0.05, 0.0), 0.115, 0.15, 0.13),
+                (vec3(0.0, -0.12, 0.01), 0.100, 0.115, 0.105),
+                (vec3(0.0, -0.32, 0.01), 0.078, 0.085, 0.080),
+                (vec3(0.0, -0.45, 0.04), 0.098, 0.135, 0.090),
+                (vec3(0.0, -0.52, 0.05), 0.092, 0.130, 0.085),
+            ], 3, 14, &|p| skin(p, -9.0), 0.1);
+            for x in [-0.055, 0.0, 0.055] {
+                m.gem(vec3(x, -0.485, 0.18), Vec3::X * 0.022, Vec3::Y * 0.030, Vec3::Z * 0.045, belly);
+            }
+        }
+    }
+}
+
+/// Rumpf mit Widerrist, Hüfthöckern, rundem Bauch, Euter und Schwanz; Hufe im Ursprung, Blick nach +Z.
+fn cow_body(m: &mut Model, dark: bool) {
+    let spot = hide(dark);
+    let fur = |p: Vec3| {
+        // Unregelmäßige Flecken mit welligem Rand
+        let wave = 0.045 * ((p.z * 13.0).sin() + (p.y * 15.0 + p.x * 9.0).cos());
+        let patch = |at: Vec3, r: f32| ((p - at) * vec3(1.0, 1.15, 0.85)).length() < r + wave;
+        let on = patch(vec3(0.38, 1.38, 0.50), 0.36) || patch(vec3(-0.36, 1.20, 0.18), 0.35) || patch(vec3(0.36, 1.26, -0.34), 0.34)
+            || patch(vec3(-0.28, 1.46, -0.56), 0.33) || patch(vec3(0.20, 1.30, -0.92), 0.22) || patch(vec3(-0.30, 1.10, 0.72), 0.17);
+        if on { spot } else if p.y < 0.82 { COW.lerp(PINK, 0.25) } else { COW }
+    };
+    m.loft(&[
+        (vec3(0.0, 1.26, -0.985), 0.07, 0.08, 0.10),
+        (vec3(0.0, 1.22, -0.95), 0.20, 0.23, 0.25),
+        (vec3(0.0, 1.19, -0.80), 0.32, 0.36, 0.38),
+        (vec3(0.0, 1.17, -0.60), 0.385, 0.405, 0.41),
+        (vec3(0.0, 1.15, -0.32), 0.385, 0.385, 0.46),
+        (vec3(0.0, 1.13, 0.0), 0.425, 0.39, 0.51),
+        (vec3(0.0, 1.13, 0.28), 0.415, 0.41, 0.49),
+        (vec3(0.0, 1.15, 0.52), 0.355, 0.44, 0.45),
+        (vec3(0.0, 1.17, 0.72), 0.29, 0.40, 0.42),
+        (vec3(0.0, 1.17, 0.88), 0.20, 0.27, 0.32),
+        (vec3(0.0, 1.15, 0.97), 0.07, 0.10, 0.12),
+    ], 4, 28, &fur, 0.12);
+    for s in [-1.0, 1.0] {
+        // Hüfthöcker und Schulterblatt
+        m.blob(vec3(s * 0.27, 1.43, -0.60), vec3(0.105, 0.085, 0.13), 0.0, 2, false, fur(vec3(s * 0.33, 1.46, -0.60)), 0.1, 31);
+        m.blob(vec3(s * 0.27, 1.18, 0.56), vec3(0.11, 0.26, 0.17), 0.0, 2, false, fur(vec3(s * 0.36, 1.25, 0.56)), 0.1, 32);
+    }
+    // Euter mit Zitzen
+    m.blob(vec3(0.0, 0.76, -0.46), vec3(0.18, 0.15, 0.21), 0.0, 2, false, PINK, 0.0, 23);
+    for (x, z) in [(0.085, -0.38), (-0.085, -0.38), (0.085, -0.55), (-0.085, -0.55)] {
+        m.rod(vec3(x, 0.66, z), vec3(x * 1.1, 0.57, z), 0.030, 0.020, 7, PINK * 0.92, 0.0);
+    }
+    // Schwanz mit Quaste
+    m.loft(&[
+        (vec3(0.0, 1.50, -0.90), 0.05, 0.05, 0.05),
+        (vec3(0.0, 1.46, -1.02), 0.042, 0.042, 0.042),
+        (vec3(0.0, 1.20, -1.10), 0.030, 0.030, 0.030),
+        (vec3(0.0, 0.88, -1.09), 0.024, 0.024, 0.024),
+        (vec3(0.0, 0.80, -1.08), 0.045, 0.045, 0.045),
+        (vec3(0.0, 0.66, -1.08), 0.075, 0.070, 0.070),
+        (vec3(0.0, 0.52, -1.10), 0.012, 0.012, 0.012),
+    ], 3, 10, &|p| if p.y < 0.84 { spot } else { COW * 0.96 }, 0.1);
+}
+
+/// Hals und Kopf mit großen Comicaugen; Ursprung am Halsansatz, um den er sich senkt.
+fn cow_head(m: &mut Model, dark: bool) {
+    let spot = hide(dark);
+    let neck = |p: Vec3| if ((p - vec3(0.17, 0.16, 0.12)) * vec3(1.0, 1.0, 1.1)).length() < 0.20 + 0.02 * (p.z * 30.0).sin() { spot } else { COW };
+    m.loft(&[
+        (vec3(0.0, -0.06, -0.22), 0.20, 0.26, 0.30),
+        (vec3(0.0, 0.02, -0.02), 0.205, 0.25, 0.32),
+        (vec3(0.0, 0.13, 0.14), 0.165, 0.20, 0.25),
+        (vec3(0.0, 0.26, 0.29), 0.135, 0.155, 0.18),
+        (vec3(0.0, 0.36, 0.40), 0.115, 0.10, 0.13),
+    ], 4, 18, &neck, 0.12);
+    // Schädel, Nasenrücken, breites Maul: seitlich gefleckt, vorn die Blesse
+    let face = |p: Vec3| if p.z > 0.86 { PINK } else if p.z < 0.76 + 0.02 * (p.y * 40.0).sin() && p.x.abs() > 0.045 + 0.02 * (p.z * 25.0).sin() { spot } else { COW };
+    m.loft(&[
+        (vec3(0.0, 0.395, 0.29), 0.05, 0.05, 0.06),
+        (vec3(0.0, 0.40, 0.34), 0.125, 0.105, 0.13),
+        (vec3(0.0, 0.375, 0.45), 0.165, 0.140, 0.165),
+        (vec3(0.0, 0.325, 0.57), 0.155, 0.130, 0.160),
+        (vec3(0.0, 0.265, 0.70), 0.118, 0.100, 0.125),
+        (vec3(0.0, 0.215, 0.81), 0.115, 0.088, 0.105),
+        (vec3(0.0, 0.185, 0.89), 0.150, 0.098, 0.110),
+        (vec3(0.0, 0.170, 0.96), 0.140, 0.085, 0.095),
+        (vec3(0.0, 0.165, 1.00), 0.060, 0.035, 0.040),
+    ], 4, 24, &face, 0.10);
+    let black = vec3(0.07, 0.06, 0.09);
+    for s in [-1.0, 1.0] {
+        let x = |v: Vec3| vec3(v.x * s, v.y, v.z);
+        // Auge: Augapfel, große Pupille, Glanzlicht, schweres Lid
+        m.blob(x(vec3(0.128, 0.415, 0.565)), vec3(0.052, 0.066, 0.058), 0.0, 2, false, vec3(0.99, 0.99, 0.97), 0.0, 29);
+        m.blob(x(vec3(0.150, 0.410, 0.592)), vec3(0.036, 0.047, 0.040), 0.0, 2, false, black, 0.0, 30);
+        m.blob(x(vec3(0.172, 0.432, 0.616)), Vec3::splat(0.013), 0.0, 1, false, Vec3::ONE, 0.0, 31);
+        m.blob(x(vec3(0.130, 0.452, 0.560)), vec3(0.060, 0.040, 0.066), 0.0, 2, false, spot * 1.25, 0.0, 32);
+        // Hängeohr, innen rosa
+        m.loft(&[
+            (x(vec3(0.13, 0.44, 0.37)), 0.030, 0.030, 0.030),
+            (x(vec3(0.20, 0.435, 0.36)), 0.055, 0.025, 0.025),
+            (x(vec3(0.29, 0.405, 0.355)), 0.055, 0.022, 0.022),
+            (x(vec3(0.37, 0.355, 0.35)), 0.012, 0.010, 0.010),
+        ].map(|r| (r.0, r.1, r.2, r.3)), 1, 6, &|_| spot, 0.1);
+        m.blob(x(vec3(0.255, 0.425, 0.36)), vec3(0.125, 0.030, 0.070), 0.0, 2, false, spot, 0.1, 28);
+        m.blob(x(vec3(0.262, 0.418, 0.378)), vec3(0.092, 0.022, 0.056), 0.0, 1, false, PINK * 0.95, 0.0, 28);
+        // Geschwungenes Horn
+        let horn = [vec3(0.085, 0.49, 0.36), vec3(0.165, 0.545, 0.36), vec3(0.205, 0.620, 0.37), vec3(0.185, 0.700, 0.39)];
+        for (k, w) in horn.windows(2).enumerate() {
+            let c = vec3(0.93, 0.87, 0.72).lerp(vec3(0.40, 0.34, 0.30), k as f32 * 0.4);
+            m.rod(x(w[0]), x(w[1]), 0.036 - 0.010 * k as f32, 0.026 - 0.011 * k as f32, 8, c, 0.0);
+        }
+        m.blob(x(vec3(0.062, 0.205, 0.985)), vec3(0.026, 0.020, 0.016), 0.0, 1, false, vec3(0.50, 0.26, 0.27), 0.0, 33);
+        // Mundwinkel
+        m.rod(x(vec3(0.0, 0.112, 0.985)), x(vec3(0.085, 0.108, 0.955)), 0.008, 0.008, 5, vec3(0.55, 0.28, 0.29), 0.0);
+        m.rod(x(vec3(0.085, 0.108, 0.955)), x(vec3(0.140, 0.140, 0.890)), 0.008, 0.007, 5, vec3(0.55, 0.28, 0.29), 0.0);
+    }
+    // Haarschopf zwischen den Hörnern
+    for (dx, dy, dz, r) in [(0.0, 0.0, 0.0, 0.058), (0.045, -0.012, 0.03, 0.045), (-0.045, -0.012, 0.03, 0.045), (0.0, -0.02, 0.065, 0.040)] {
+        m.blob(vec3(dx, 0.505 + dy, 0.40 + dz), vec3(r, r * 0.85, r), 0.12, 2, false, COW * 0.97, 0.3, (r * 1000.0) as i32);
+    }
+    // Halsband mit Glocke
+    let along = vec3(0.0, 0.62, 0.78);
+    let ring = vec3(0.0, 0.12, 0.13);
+    m.loft(&[(ring - along * 0.035, 0.180, 0.215, 0.268), (ring + along * 0.035, 0.172, 0.205, 0.255)], 1, 20, &|_| vec3(0.84, 0.22, 0.20), 0.0);
+    let bell = ring + along.cross(Vec3::X) * -0.285;
+    m.rod(bell + Vec3::Y * 0.02, bell - Vec3::Y * 0.10, 0.045, 0.078, 10, vec3(0.96, 0.76, 0.22), 0.0);
+    m.blob(bell - Vec3::Y * 0.115, Vec3::splat(0.026), 0.0, 1, false, DARK, 0.0, 3);
+}
+
+/// Bein mit Muskel, Gelenk, Fessel und gespaltenem Huf. Oben mit Ursprung an der Hüfte,
+/// `shin`: der Teil unter dem Gelenk mit Ursprung dort.
+fn cow_leg(m: &mut Model, hind: bool, shin: bool) {
+    let ribs: &[Rib] = if hind {
+        &[
+            (vec3(0.0, 0.36, 0.0), 0.09, 0.15, 0.13),
+            (vec3(0.0, 0.18, -0.01), 0.135, 0.20, 0.17),
+            (vec3(0.0, -0.02, -0.01), 0.120, 0.165, 0.150),
+            (vec3(0.0, -0.18, -0.04), 0.080, 0.100, 0.100),
+            (vec3(0.0, -0.33, -0.09), 0.058, 0.062, 0.075),
+            (vec3(0.0, -0.42, -0.085), 0.050, 0.052, 0.058),
+            (vec3(0.0, -0.58, -0.045), 0.044, 0.046, 0.046),
+            (vec3(0.0, -0.67, -0.02), 0.056, 0.056, 0.060),
+            (vec3(0.0, -0.73, 0.005), 0.062, 0.070, 0.060),
+        ]
+    } else {
+        &[
+            (vec3(0.0, 0.30, 0.0), 0.08, 0.11, 0.10),
+            (vec3(0.0, 0.12, 0.0), 0.110, 0.135, 0.120),
+            (vec3(0.0, -0.08, 0.0), 0.088, 0.098, 0.095),
+            (vec3(0.0, -0.27, 0.0), 0.062, 0.066, 0.064),
+            (vec3(0.0, -0.37, 0.005), 0.069, 0.076, 0.062),
+            (vec3(0.0, -0.45, 0.0), 0.051, 0.052, 0.050),
+            (vec3(0.0, -0.60, 0.0), 0.044, 0.046, 0.046),
+            (vec3(0.0, -0.68, 0.0), 0.056, 0.056, 0.060),
+            (vec3(0.0, -0.73, 0.012), 0.062, 0.070, 0.060),
+        ]
+    };
+    // Beide Teile enden rund im Gelenk, damit beim Beugen keine Lücke bleibt
+    let knee = crate::cow::knee(hind);
+    let k = ribs.iter().position(|r| r.0.y <= knee.y + 0.001).unwrap_or(4);
+    let part: Vec<Rib> = if shin { ribs[k..].iter().map(|r| (r.0 - knee, r.1, r.2, r.3)).collect() } else { ribs[..=k].to_vec() };
+    m.loft(&part, 3, 14, &|_| COW, 0.1);
+    let (r, at) = (ribs[k], if shin { Vec3::ZERO } else { knee });
+    m.blob(at, vec3(r.1, r.1, (r.2 + r.3) / 2.0) * 0.99, 0.0, 2, false, COW, 0.1, 5);
+    if !shin {
+        return;
+    }
+    let z = if hind { 0.005 } else { 0.012 };
+    for s in [-1.0, 1.0] {
+        m.block(vec3(s * 0.036, -0.760, z + 0.018) - knee, Vec3::X * 0.032, vec3(0.0, 0.042, -0.012), Vec3::Z * 0.074, vec3(0.24, 0.20, 0.20));
     }
 }
 
@@ -1502,12 +2113,12 @@ pub fn wreck(w: &Wreck) -> Model {
 const COW: Vec3 = vec3(0.96, 0.95, 0.91);
 const GOAT: Vec3 = vec3(0.93, 0.90, 0.83);
 
-const KINDS: [PropKind; 9] = [
-    PropKind::Tree, PropKind::Autumn, PropKind::Pine, PropKind::Bush, PropKind::Flower, PropKind::Grass, PropKind::Rock, PropKind::Reed, PropKind::Stump,
+const KINDS: [PropKind; 10] = [
+    PropKind::Tree, PropKind::Fruit, PropKind::Autumn, PropKind::Pine, PropKind::Bush, PropKind::Flower, PropKind::Grass, PropKind::Rock, PropKind::Reed, PropKind::Stump,
 ];
 
 pub fn small(kind: PropKind) -> bool {
-    !matches!(kind, PropKind::Tree | PropKind::Autumn | PropKind::Pine)
+    !matches!(kind, PropKind::Tree | PropKind::Fruit | PropKind::Autumn | PropKind::Pine)
 }
 
 /// Größe eines einzelnen Exemplars.

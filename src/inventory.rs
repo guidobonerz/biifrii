@@ -1,8 +1,10 @@
 //! Gegenstände der Figur: Auswahl, Bilder und die Inventarseite.
 
 use crate::fishing::Job;
+use crate::fun::Fun;
 use crate::models::{self, Item};
 use crate::sports::{Club, Offer, Sports};
+use crate::lang::tr;
 use crate::textures::{Canvas, Rgb};
 use macroquad::math::{Quat, Vec3, vec3};
 use std::collections::HashMap;
@@ -42,12 +44,24 @@ pub enum Tool {
     Bow,
     Flute,
     Salt,
+    Mud,
+    Picker,
+    Fruit,
+    Fork,
+    Band,
+    Sling,
+    Banger,
+    Nuts,
+    Icicle,
+    Chisel,
+    Cord,
 }
 
-pub const TOOLS: [Tool; 30] = [
+pub const TOOLS: [Tool; 41] = [
     Tool::Hands, Tool::Stones, Tool::Spade, Tool::Axe, Tool::Golf, Tool::Hammer, Tool::Bat, Tool::Harpoon, Tool::Rod, Tool::Camp, Tool::Saw, Tool::Can, Tool::Gun, Tool::Duck, Tool::Fish, Tool::Wood, Tool::Grate, Tool::Stick, Tool::Coin, Tool::Drink, Tool::Remote, Tool::Rockets, Tool::Matches, Tool::Ski, Tool::Sled, Tool::Knife, Tool::Machete, Tool::Bow, Tool::Flute, Tool::Salt,
+    Tool::Mud, Tool::Picker, Tool::Fruit, Tool::Fork, Tool::Band, Tool::Sling, Tool::Banger, Tool::Nuts, Tool::Icicle, Tool::Chisel, Tool::Cord,
 ];
-const COLS: i32 = 8;
+const COLS: i32 = 10;
 
 impl Tool {
     pub fn name(self) -> &'static str {
@@ -82,6 +96,17 @@ impl Tool {
             Tool::Bow => "BOGEN",
             Tool::Flute => "SCHILFFLÖTE",
             Tool::Salt => "SALZ",
+            Tool::Mud => "SCHLAMM",
+            Tool::Picker => "OBSTPFLÜCKER",
+            Tool::Fruit => "OBST",
+            Tool::Fork => "ASTGABEL",
+            Tool::Band => "GUMMIBAND",
+            Tool::Sling => "ZWILLE",
+            Tool::Banger => "BÖLLER",
+            Tool::Nuts => "NÜSSE",
+            Tool::Icicle => "EISZAPFEN",
+            Tool::Chisel => "MEISSEL",
+            Tool::Cord => "GUMMISEIL",
         }
     }
 
@@ -95,7 +120,7 @@ impl Tool {
             Tool::Hammer => "FÜR ROTE MAUERN UND AUTOWRACKS.",
             Tool::Bat => "FÜR AUTOWRACKS.",
             Tool::Harpoon => "FÄNGT FISCHE BEIM TAUCHEN.",
-            Tool::Rod => "ZUM ANGELN VOM BOOT AUS.",
+            Tool::Rod => "ZUM ANGELN VOM BOOT AUS ODER AM EISLOCH.",
             Tool::Camp => "LEGT EINEN STEINKREIS FÜR EIN LAGERFEUER.",
             Tool::Fish => "ÜBER DEM LAGERFEUER GRILLEN.",
             Tool::Wood => "DREI SCHEITE REICHEN FÜR EIN FEUER.",
@@ -117,6 +142,17 @@ impl Tool {
             Tool::Bow => "FÜR DIE ZIELSCHEIBEN AN DEN RUINEN.",
             Tool::Flute => "SPIEL SIE, WENN DU MUTIG BIST.",
             Tool::Salt => "DAMIT GIBT DIE ZIEGE RUHE.",
+            Tool::Mud => "ZUM WERFEN. NACHSCHUB GIBT ES AM SCHLAMMLOCH.",
+            Tool::Picker => "HOLT ÄPFEL, BIRNEN UND PFLAUMEN VOM BAUM.",
+            Tool::Fruit => "SÜSS UND SAFTIG. EINFACH AUFESSEN.",
+            Tool::Fork => "MIT EINEM GUMMIBAND WIRD DARAUS EINE ZWILLE.",
+            Tool::Band => "MIT EINER ASTGABEL WIRD DARAUS EINE ZWILLE.",
+            Tool::Sling => "FÜR DEN DOSENTURM. HALTEN, ZIELEN, LOSLASSEN.",
+            Tool::Banger => "SPRENGT KUHFLADEN. BRAUCHT ZÜNDHÖLZER.",
+            Tool::Nuts => "AN EINEN BAUM LEGEN UND STILL WARTEN.",
+            Tool::Icicle => "AM UFER WERFEN. DANN FRIERT DER SEE ZU.",
+            Tool::Chisel => "MACHT MIT DEM HAMMER AUS EINEM FELSEN KUNST.",
+            Tool::Cord => "FÜR DEN SPRUNG VON EINER BRÜCKE.",
         }
     }
 
@@ -152,6 +188,17 @@ impl Tool {
             Tool::Bow => Item::Bow,
             Tool::Flute => Item::Flute,
             Tool::Salt => Item::Salt,
+            Tool::Mud => Item::Mudball,
+            Tool::Picker => Item::Picker,
+            Tool::Fruit => Item::Apple,
+            Tool::Fork => Item::Fork,
+            Tool::Band => Item::Band,
+            Tool::Sling => Item::Sling,
+            Tool::Banger => Item::Banger,
+            Tool::Nuts => Item::Nuts,
+            Tool::Icicle => Item::Icicle,
+            Tool::Chisel => Item::Chisel,
+            Tool::Cord => Item::Cord,
         }
     }
 
@@ -163,7 +210,11 @@ impl Tool {
             Tool::Machete => matches!(o, Offer::Hack),
             Tool::Salt => matches!(o, Offer::Feed),
             Tool::Golf => matches!(o, Offer::Putt(_)),
-            Tool::Hammer => matches!(o, Offer::Smash(_, Club::Hammer)),
+            Tool::Hammer => matches!(o, Offer::Smash(_, Club::Hammer) | Offer::Fun(Fun::Chip(_))),
+            Tool::Icicle => matches!(o, Offer::Fun(Fun::Freeze(_))),
+            Tool::Nuts => matches!(o, Offer::Fun(Fun::Nuts(_))),
+            Tool::Cord => matches!(o, Offer::Fun(Fun::Leap(_))),
+            Tool::Chisel => matches!(o, Offer::Fun(Fun::Rock(..) | Fun::Sculpt(_))),
             Tool::Bat => matches!(o, Offer::Smash(_, Club::Bat)),
             Tool::Saw => matches!(o, Offer::Saw(_)),
             Tool::Harpoon => matches!(o, Offer::Spear(_)),
@@ -175,14 +226,18 @@ impl Tool {
             Tool::Duck => matches!(o, Offer::Float(_) | Offer::Fling(_)),
             Tool::Coin => matches!(o, Offer::Juke(_)),
             Tool::Remote => matches!(o, Offer::Door(_)),
-            Tool::Rockets | Tool::Matches => matches!(o, Offer::Light(_)),
+            Tool::Rockets => matches!(o, Offer::Light(_)),
+            Tool::Matches => matches!(o, Offer::Light(_) | Offer::Bang(_)),
+            Tool::Banger => matches!(o, Offer::Bang(_)),
+            Tool::Picker => matches!(o, Offer::Harvest(..)),
+            Tool::Fork | Tool::Band => matches!(o, Offer::Craft),
             _ => false,
         }
     }
 
     /// Geht immer, auch ohne Ziel vor der Figur.
     pub fn anywhere(self) -> bool {
-        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow)
+        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow | Tool::Mud | Tool::Fruit | Tool::Sling)
     }
 }
 
@@ -200,6 +255,11 @@ impl Sports {
             Tool::Salt => Some(self.salt),
             Tool::Rockets => Some(self.rockets),
             Tool::Matches => Some(self.matches),
+            Tool::Mud => Some(self.mud),
+            Tool::Fruit => Some(self.fruit),
+            Tool::Banger => Some(self.bangers),
+            Tool::Nuts => Some(self.nuts),
+            Tool::Icicle => Some(self.icicles),
             _ => None,
         }
     }
@@ -216,6 +276,12 @@ impl Sports {
             Tool::Machete => self.machete,
             Tool::Bow => self.bow,
             Tool::Flute => self.flute,
+            Tool::Picker => self.picker,
+            Tool::Fork => self.fork,
+            Tool::Band => self.band,
+            Tool::Sling => self.sling,
+            Tool::Chisel => self.chisel,
+            Tool::Cord => self.cord,
             _ => self.amount(t) != Some(0),
         }
     }
@@ -250,13 +316,14 @@ pub fn step(k: usize, dx: i32, dy: i32) -> usize {
 
 type Icon = Vec<Option<Rgb>>;
 const BIG: i32 = 34;
+const MIDDLE: i32 = 26;
 const SMALL: i32 = 22;
 
 /// Zeichnet das 3D-Modell eines Gegenstands als Pixelbild mit Kontur.
 fn icon(t: Tool, size: i32) -> Icon {
     let m = models::item(t.item());
     let tilt = match t {
-        Tool::Spade | Tool::Axe | Tool::Golf | Tool::Hammer | Tool::Bat | Tool::Saw | Tool::Matches | Tool::Harpoon | Tool::Rod | Tool::Stick => -0.75,
+        Tool::Spade | Tool::Axe | Tool::Golf | Tool::Hammer | Tool::Bat | Tool::Saw | Tool::Matches | Tool::Harpoon | Tool::Rod | Tool::Stick | Tool::Picker => -0.75,
         Tool::Ski => 0.6,
         _ => 0.0,
     };
@@ -309,7 +376,7 @@ fn icon(t: Tool, size: i32) -> Icon {
         .collect()
 }
 
-static ICONS: LazyLock<HashMap<(Tool, i32), Icon>> = LazyLock::new(|| TOOLS.iter().flat_map(|t| [BIG, SMALL].map(|s| ((*t, s), icon(*t, s)))).collect());
+static ICONS: LazyLock<HashMap<(Tool, i32), Icon>> = LazyLock::new(|| TOOLS.iter().flat_map(|t| [BIG, MIDDLE, SMALL].map(|s| ((*t, s), icon(*t, s)))).collect());
 
 fn stamp(c: &mut Canvas, t: Tool, size: i32, x: i32, y: i32, known: bool) {
     for (i, p) in ICONS[&(t, size)].iter().enumerate() {
@@ -338,7 +405,7 @@ pub fn badge(c: &mut Canvas, s: &Sports) {
 pub fn draw(c: &mut Canvas, s: &Sports, k: usize, pad: bool) {
     c.clear();
     c.shade(214);
-    let (wide, high) = ((c.w / COLS).min(78), ((c.h - 74) / 4).clamp(40, 64));
+    let (wide, high) = ((c.w / COLS).min(78), ((c.h - 74) / ((TOOLS.len() as i32 + COLS - 1) / COLS)).clamp(32, 64));
     let left = (c.w - wide * COLS) / 2;
     c.text_center(8, 3, "INVENTAR", GOLD);
     for (i, t) in TOOLS.into_iter().enumerate() {
@@ -348,10 +415,10 @@ pub fn draw(c: &mut Canvas, s: &Sports, k: usize, pad: bool) {
             c.rect(x + 1, y + 1, wide - 2, high - 2, GOLD);
         }
         c.rect(x + 2, y + 2, wide - 4, high - 4, if t == s.tool { [70, 82, 140] } else { [44, 50, 84] });
-        let size = if high >= 48 { BIG } else { SMALL };
+        let size = if high >= 48 { BIG } else if high >= 38 { MIDDLE } else { SMALL };
         stamp(c, t, size, x + (wide - size) / 2, y + 3, known);
-        let name = if known { t.name() } else { "-" };
-        c.text(x + (wide - name.chars().count() as i32 * 4) / 2, y + high - 10, 1, name, if known { WHITE } else { [110, 116, 150] });
+        let name = tr(if known { t.name() } else { "-" });
+        c.raw(x + (wide - name.chars().count() as i32 * 4) / 2, y + high - 10, 1, &name, if known { WHITE } else { [110, 116, 150] });
         if let Some(n) = s.amount(t).filter(|n| *n > 0) {
             let n = n.to_string();
             c.text(x + wide - 5 - n.len() as i32 * 8, y + 5, 2, &n, GOLD);
@@ -371,12 +438,16 @@ mod tests {
     #[test]
     fn icons_and_texts_are_complete() {
         for t in TOOLS {
-            for (size, least) in [(BIG, 70), (SMALL, 35)] {
+            for (size, least) in [(BIG, 70), (MIDDLE, 45), (SMALL, 35)] {
                 let n = ICONS[&(t, size)].iter().flatten().count();
                 assert!(n > least, "{t:?} in {size}: nur {n} Pixel");
             }
-            assert!(t.about().chars().count() <= 55 && t.name().chars().count() <= 20);
-            assert!(t.about().chars().chain(t.name().chars()).filter(|c| *c != ' ').all(|c| glyph(c) != 0), "{t:?}");
+            for l in crate::lang::Lang::ALL {
+                crate::lang::set(l);
+                let (name, about) = (tr(t.name()), tr(t.about()));
+                assert!(about.chars().count() <= 55 && name.chars().count() <= 13, "{l:?}: {name}, {about}");
+                assert!(about.chars().chain(name.chars()).filter(|c| *c != ' ').all(|c| glyph(c) != 0), "{t:?}");
+            }
         }
         for (w, h) in [(480, 270), (270, 203), (900, 300)] {
             draw(&mut Canvas::new(w, h), &Sports::default(), 7, true);
@@ -399,6 +470,6 @@ mod tests {
         s.coins = 2;
         s.cycle(-1);
         assert_eq!(s.tool, Tool::Coin);
-        assert_eq!((step(0, -1, 0), step(0, 0, -1), step(22, 1, 1)), (7, 24, 0));
+        assert_eq!((step(0, -1, 0), step(0, 0, -1), step(22, 1, 1)), (9, 40, 33));
     }
 }

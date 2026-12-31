@@ -42,7 +42,10 @@ pub enum Bits {
     Stone,
     Bubble,
     Smoke,
+    Flame,
 }
+
+pub const FLAME_LIFE: f32 = 0.62;
 
 pub struct Bit {
     pub pos: Vec3,
@@ -86,11 +89,24 @@ impl Camera {
         }
     }
 
-    fn update(&mut self, w: &World, p: &Player, rooms: [Option<&Garage>; 2], pad: &Pad, dt: f32) {
+    fn update(&mut self, w: &World, p: &Player, rooms: [Option<&Garage>; 2], hut: Option<&crate::canopy::Forest>, canvas: Option<(Vec3, Vec2)>, near: Option<f32>, pad: &Pad, dt: f32) {
+        if let Some((at, d)) = canvas {
+            // Beim Sprühen über die Schulter auf die Wand schauen
+            let k = 1.0 - (-7.0 * dt).exp();
+            let turn = d.x.atan2(-d.y) - 0.30 - self.yaw;
+            self.yaw += ((turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) * k;
+            self.pitch += (0.10 - self.pitch) * k;
+            self.dist += (2.9 - self.dist) * k;
+            self.focus += (at - self.focus) * k;
+            let f = self.forward();
+            self.eye = self.focus - vec3(f.x * self.pitch.cos(), -self.pitch.sin(), f.y * self.pitch.cos()) * self.dist;
+            self.eye.y = self.eye.y.max(w.height(self.eye.x, self.eye.z) + 0.35);
+            return;
+        }
         self.yaw += pad.look.x * 2.6 * dt;
         self.pitch = (self.pitch + pad.look.y * 1.8 * dt).clamp(-0.25, 1.25);
         self.idle = if pad.look.length() > 0.05 { 0.0 } else { self.idle + dt };
-        let rolling = p.ride.is_some() || matches!(p.state, State::Slide | State::Lift);
+        let rolling = p.ride.is_some() || matches!(p.state, State::Slide | State::Lift | State::Zip | State::Tour);
         if rolling {
             // Hinter dem Fahrzeug bleiben, beim Zurücksetzen nicht herumschwenken
             if self.idle > 0.5 && p.speed() > 1.0 {
@@ -103,7 +119,13 @@ impl Camera {
             self.yaw += pad.mv.x * 0.75 * dt;
         }
         let chute = p.state == State::Chute;
-        let target = p.pos + Vec3::Y * if chute { 2.3 } else { 1.35 };
+        let target = p.pos + Vec3::Y * if matches!(p.gesture, crate::player::Gesture::Lotus(_)) { 0.8 } else if chute { 2.3 } else { 1.35 };
+        let mut target = target;
+        if near.is_some() && !matches!(p.gesture, crate::player::Gesture::Lotus(_)) {
+            // Über die Schulter, am Baumstamm vorbei
+            let f = self.forward();
+            target += vec3(-f.y, 0.0, f.x) * 0.9;
+        }
         let k = |r: f32| 1.0 - (-r * dt).exp();
         self.focus.x += (target.x - self.focus.x) * k(14.0);
         self.focus.z += (target.z - self.focus.z) * k(14.0);
@@ -118,12 +140,12 @@ impl Camera {
         let back = -vec3(f.x * self.pitch.cos(), -self.pitch.sin(), f.y * self.pitch.cos());
         // Kamera nicht durchs Gelände schieben
         let deep = p.deep && self.focus.y < WATER - 0.45;
-        let far = if deep { 4.6 } else if chute { 10.0 } else if rolling { 7.8 } else { 6.6 };
+        let far = if let Some(l) = near { l } else if deep { 4.6 } else if chute { 10.0 } else if rolling { 7.8 } else { 6.6 };
         let mut free = far;
         for s in 4..=26 {
             let l = s as f32 * far / 26.0;
             let q = self.focus + back * l;
-            if q.y < w.height(q.x, q.z) + 0.3 || rooms.iter().flatten().any(|g| g.inside(q)) {
+            if q.y < w.height(q.x, q.z) + 0.3 || rooms.iter().flatten().any(|g| g.inside(q)) || hut.is_some_and(|f| f.blocks(self.focus, q)) {
                 free = l - 0.3;
                 break;
             }
@@ -154,6 +176,21 @@ pub struct Game {
     /// Dunkelheit 0..1
     pub night: f32,
     pub fireworks: Fireworks,
+    /// Kinderzimmer, und ob die Figur gerade darin ist
+    pub den: crate::den::Den,
+    pub home: bool,
+    /// Auswahl der Figur vor dem Spiel; auch dann ist `home` gesetzt
+    pub pick: Option<crate::pick::Pick>,
+    /// Hauptseite; auch dann ist `home` gesetzt
+    pub title: Option<crate::title::Title>,
+    /// Begrüßung im Kinderzimmer statt der üblichen
+    pub hello: Option<String>,
+    /// In der Tauchhöhle; dann ist auch `home` gesetzt, denn die Welt ruht
+    pub grotto: Option<crate::grotto::Grotto>,
+    /// Weißes Licht beim Wechsel (1 bis 0)
+    pub fade: f32,
+    /// So lange leuchtet das gesprühte X schon
+    portal: f32,
     tick: i32,
 }
 
@@ -164,7 +201,7 @@ impl Game {
         let player = Player::new(&world);
         let focus = player.pos + Vec3::Y * 1.35;
         let cam = Camera { yaw: 0.0, pitch: 0.32, dist: 6.0, focus, eye: focus, fov: 0.92, idle: 0.0, before: None };
-        let mut g = Game { world, things: Things::default(), player, sports: Sports::default(), cam, bits: Vec::new(), time: 0.0, night: 0.0, fireworks: Fireworks::default(), tick: 0 };
+        let mut g = Game { world, things: Things::default(), player, sports: Sports::default(), cam, bits: Vec::new(), time: 0.0, night: 0.0, fireworks: Fireworks::default(), den: Default::default(), home: false, pick: None, title: None, hello: None, grotto: None, fade: 0.0, portal: 0.0, tick: 0 };
         let q = *g.world.places();
         let c = q.garage.place(0.0, 3.5);
         g.things.vehicles.push(Vehicle::new(Ride::Buggy, vec3(c.x, q.garage.pos.y, c.y), yaw_of(-q.garage.dir)));
@@ -195,6 +232,48 @@ impl Game {
             g.things.lift = Some(lift);
         }
         g.things.meadow = Some(crate::mountain::Meadow::new(&g.world, q.meadow));
+        let forest = crate::canopy::Forest::new(&g.world, q.forest);
+        g.things.builds.extend(forest.builds());
+        g.things.forest = Some(forest);
+        // Schlammloch und Dosenturm nicht weit vom Start
+        let mut taken: Vec<Vec3> = g.things.crates.iter().map(|c| c.pos).chain(g.things.jukes.iter().map(|j| j.0)).collect();
+        taken.extend(g.world.spawns.iter().filter_map(|s| match s { crate::world::Spawn::Crate(p) | crate::world::Spawn::Ball(p, _) => Some(*p), _ => None }));
+        if let Some(p) = g.world.free_spot(1, 13.0, 1.0, &taken) {
+            let stall = crate::cans::Stall::new(p, -flat(p).normalize());
+            g.things.builds.push((models::bench(), stall.frame(), 3.0));
+            g.things.stall = Some(stall);
+            taken.extend([p, p * 0.75, p * 0.5]);
+        }
+        // Von jeder Pilzsorte einer in der Nähe
+        for (i, kind) in crate::fungus::Magic::ALL.into_iter().enumerate() {
+            if let Some(p) = g.world.free_spot(3 + i as u32, 7.0 + 3.0 * i as f32, 0.3, &taken) {
+                g.things.add(crate::world::Spawn::Fungus(p, kind));
+                taken.push(p);
+            }
+        }
+        if let Some(p) = g.world.free_spot(2, 11.0, crate::mess::PIT, &taken) {
+            g.world.spawns.push(crate::world::Spawn::Mud(p));
+            taken.push(p);
+            g.stream(0);
+        }
+        let park = crate::park::Park::new(&g.world, &q.tower, &mut taken);
+        g.things.builds.extend(park.builds());
+        if let Some(b) = &park.board {
+            g.world.mow((b.pos + b.spot) / 2.0, b.pos.distance(b.spot) / 2.0 + 0.6);
+        }
+        if let Some(p) = park.tramp {
+            g.world.mow(p, crate::park::BED + 0.3);
+        }
+        g.things.park = park;
+        g.things.raft = crate::river::Raft::new(&g.world);
+        let (at, d) = crate::grotto::mouth(&g.world);
+        g.things.builds.push((crate::grotto::mouth_model(), macroquad::math::Mat4::from_rotation_translation(macroquad::math::Quat::from_rotation_y(yaw_of(d)), at), 4.0));
+        g.things.spire = crate::bird::Spire::new(&g.world, &taken);
+        if let Some(s) = &g.things.spire {
+            g.things.builds.extend(s.builds());
+            // Auch die Kronen dürfen nicht in die Treppe ragen
+            g.world.grub(s.pos, crate::bird::OUTER + 2.0);
+        }
         // Gestrüpp und Kisten verdecken den Eingang der Höhle
         g.things.thicket = Some(crate::things::Thicket { spot: q.cave, hits: 0 });
         for p in crate::drive::stack(&q.cave) {
@@ -205,8 +284,12 @@ impl Game {
 
     /// Lädt Gelände nach; einmal pro Bild.
     pub fn stream(&mut self, budget: usize) {
-        self.world.ensure(self.player.pos.x, self.player.pos.z, VIEW, budget);
+        let at = if self.home { self.den.back.0 } else { self.player.pos };
+        self.world.ensure(at.x, at.z, VIEW, budget);
         for s in std::mem::take(&mut self.world.spawns) {
+            if let crate::world::Spawn::Mud(p) = s {
+                self.world.mow(p, crate::mess::PIT + 0.2);
+            }
             self.things.add(s);
         }
     }
@@ -214,22 +297,191 @@ impl Game {
     pub fn step(&mut self, pad: &Pad) {
         self.time += DT;
         self.tick += 1;
+        self.fade = (self.fade - 1.4 * DT).max(0.0);
+        if let Some(q) = &mut self.pick {
+            if q.step(&mut self.player.girl, &mut self.sports, &mut self.cam, pad) {
+                self.unpick();
+            }
+            return;
+        }
+        if let Some(q) = &mut self.title {
+            q.step(&mut self.cam);
+            return;
+        }
+        if let Some(q) = &mut self.grotto {
+            let exit = q.step(&mut self.player, &mut self.sports, &mut self.cam, &mut self.bits, pad);
+            if let Some(e) = exit {
+                self.leave_cave(e);
+            }
+            self.drift();
+            return;
+        }
+        if self.home {
+            if self.den.step(&mut self.player, &mut self.sports, &mut self.cam, pad, self.time) {
+                self.leave_den();
+            }
+            self.drift();
+            return;
+        }
+        if std::mem::take(&mut self.sports.sink) {
+            self.enter_cave();
+            return;
+        }
+        if self.sports.portal {
+            // Das X leuchtet auf, dann öffnet es sich
+            self.portal += DT;
+            self.fade = self.fade.max((self.portal - 0.7) * 2.0).min(1.0);
+            if self.portal > 1.2 {
+                self.enter_den(false);
+                return;
+            }
+        }
         // Am Steuer: Stick lenkt, vor und zurück geben Gas und bremsen, ebenso die Schultertasten
         let gas = if pad.toss { 1.0 } else if pad.shoot { -1.0 } else { (-pad.mv.y * 1.3).clamp(-1.0, 1.0) };
         let drive = vec2((pad.mv.x * 1.2).clamp(-1.0, 1.0), gas);
         let dir = (self.cam.right() * pad.mv.x - self.cam.forward() * pad.mv.y).clamp_length_max(1.0);
         self.step_world(&Input { dir, run: pad.run, jump: pad.jump, jump_held: pad.jump_held, dive: pad.dive, act: pad.act, toss: pad.toss, dig: pad.dig, shoot: pad.shoot, cycle: pad.cycle, drive });
+        // Bis die Bombe gelandet ist, bleibt die Kamera, wo sie war
+        let falling = self.things.pellets.iter().any(|q| q.fill == crate::things::Fill::Water);
+        let up = self.things.forest.as_ref().is_some_and(|f| f.floor(self.player.pos) == Some(0));
+        let bombing = matches!(self.sports.act, crate::sports::Act::Bomb { .. }) || (falling && up);
+        let sits = matches!(self.player.gesture, crate::player::Gesture::Lotus(_));
+        if sits && pad.look.length() < 0.05 {
+            // Von vorn in die großen Augen schauen
+            let f = self.player.face;
+            let turn = (-f.x).atan2(f.y) + 0.45 * (self.time * 0.6).sin() - self.cam.yaw;
+            self.cam.yaw += ((turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) * (2.2 * DT);
+        }
+        if matches!(self.player.tour, Some(crate::park::Tour::Bungee(_))) && pad.look.length() < 0.05 {
+            // Von der Absprungseite her schauen, sonst verdeckt die Brücke den Sprung
+            let f = self.player.face;
+            let turn = (-f.x).atan2(f.y) + 0.5 - self.cam.yaw;
+            self.cam.yaw += ((turn + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI) * (4.0 * DT);
+            self.cam.pitch += (0.12 - self.cam.pitch) * (3.0 * DT);
+        }
+        if bombing && pad.look.length() < 0.05 {
+            self.cam.pitch += (0.72 - self.cam.pitch) * (3.0 * DT);
+        }
+        let near = if bombing { Some(2.9) } else { sits.then_some(3.0) };
         let show = if self.player.lie > 0.0 { Some(1.2) } else { (self.fireworks.active() && self.player.ride.is_none()).then_some(-0.20) };
         self.cam.admire(show, DT);
-        self.cam.update(&self.world, &self.player, [self.things.garage.as_ref(), self.things.cave.as_ref()], pad, DT);
+        self.cam.update(&self.world, &self.player, [self.things.garage.as_ref(), self.things.cave.as_ref()], self.things.forest.as_ref(), self.sports.canvas(), near, pad, DT);
+    }
+
+    /// Durch den Eingang am Seegrund in die Höhle.
+    pub fn enter_cave(&mut self) {
+        self.sports.act = crate::sports::Act::None;
+        self.den.back = (self.player.pos, self.player.face);
+        (self.home, self.fade) = (true, 1.0);
+        self.bits.clear();
+        self.grotto = Some(crate::grotto::Grotto::new(&mut self.player, &mut self.cam, self.sports.looted));
+        self.sports.noises.push(Noise::Splash);
+        self.sports.message = Some(("HIER GEHT ES TIEF HINEIN...".to_string(), 3.0));
+    }
+
+    fn leave_cave(&mut self, e: crate::grotto::Exit) {
+        (self.home, self.fade, self.grotto) = (false, 1.0, None);
+        self.bits.clear();
+        let p = &mut self.player;
+        (p.tour, p.tilt, p.roll) = (None, macroquad::math::Quat::IDENTITY, 0.0);
+        let t = self.world.places().tower;
+        let face = match e {
+            crate::grotto::Exit::Lake => {
+                let (at, d) = crate::grotto::mouth(&self.world);
+                p.enter(State::Swim);
+                p.deep = true;
+                (p.pos, p.vel) = (at + vec3(d.x, 0.0, d.y) * 2.6 + Vec3::Y * 0.6, Vec3::ZERO);
+                d
+            }
+            crate::grotto::Exit::Light => {
+                // In hohem Bogen hinaus und in den See
+                let q = t.place(1.0, 7.5);
+                p.enter(State::Air);
+                (p.pos, p.vel) = (vec3(q.x, WATER + 3.5, q.y), vec3(t.dir.x * 3.0, 5.0, t.dir.y * 3.0));
+                self.sports.message = Some(("WAS FÜR EINE FAHRT! +40".to_string(), 3.4));
+                self.sports.noises.push(Noise::Found);
+                t.dir
+            }
+        };
+        p.face = face;
+        let pos = p.pos;
+        self.cam = Camera { yaw: face.x.atan2(-face.y), pitch: 0.32, dist: 4.0, focus: pos + Vec3::Y * 1.35, eye: pos, fov: 0.92, idle: 0.0, before: None };
+        self.things.refresh();
+    }
+
+    /// Hauptseite vor dem Spiel, mit dem Kinderzimmer im Hintergrund.
+    pub fn open_title(&mut self) {
+        (self.home, self.fade, self.den.lamp) = (true, 1.0, true);
+        let mut q = crate::title::Title::new(&mut self.player);
+        q.step(&mut self.cam);
+        self.title = Some(q);
+    }
+
+    /// Von der Hauptseite ins Spiel.
+    pub fn start(&mut self) {
+        if let Some(q) = self.title.take() {
+            (self.player.pos, self.player.face) = q.spot;
+            self.den.lamp = false;
+        }
+        self.enter_den(true);
+    }
+
+    /// Von der Auswahl zurück zur Hauptseite.
+    pub fn unpick(&mut self) {
+        (self.pick, self.fade) = (None, 1.0);
+        if let Some(q) = &mut self.title {
+            q.step(&mut self.cam);
+        }
+    }
+
+    /// Auswahl: Wer möchtest du sein?
+    pub fn choose(&mut self) {
+        (self.home, self.fade) = (true, 1.0);
+        self.pick = Some(crate::pick::Pick::new(&self.world, self.player.girl));
+        crate::pick::Pick::film(&mut self.cam);
+    }
+
+    /// Auswahl und Kinderzimmer: Regen und traurige Musik.
+    pub fn gloomy(&self) -> bool {
+        self.home && self.grotto.is_none()
+    }
+
+    /// Ins Kinderzimmer; `first`: Das Spiel beginnt gerade.
+    pub fn enter_den(&mut self, first: bool) {
+        self.sports.act = crate::sports::Act::None;
+        (self.sports.portal, self.portal, self.sports.sight) = (false, 0.0, None);
+        self.home = true;
+        self.fade = 1.0;
+        self.bits.clear();
+        self.den.enter(&mut self.player, &mut self.cam, first);
+        let hello = self.hello.take().unwrap_or_else(|| if first { "SO EIN TRISTER TAG..." } else { "WIEDER IM KINDERZIMMER" }.to_string());
+        self.sports.message = Some((hello, 3.4));
+    }
+
+    fn leave_den(&mut self) {
+        self.home = false;
+        self.fade = 1.0;
+        self.bits.clear();
+        let (pos, face) = self.den.back;
+        self.player.enter(State::Ground);
+        (self.player.pos, self.player.face, self.player.vel) = (pos, face, Vec3::ZERO);
+        self.cam = Camera { yaw: face.x.atan2(-face.y), pitch: 0.32, dist: 2.0, focus: pos + Vec3::Y * 1.35, eye: pos, fov: 0.92, idle: 0.0, before: None };
+        self.sports.message = Some(("ENDLICH DRAUSSEN!".to_string(), 3.0));
+        self.things.refresh();
     }
 
     pub fn step_world(&mut self, input: &Input) {
         let mut input = *input;
         self.sports.dark = self.night > 0.5;
+        crate::park::stunts(&mut self.player, &mut self.things.park, &mut input);
         self.sports.control(&mut self.player, &mut self.things, &mut self.world, &mut input, DT);
+        if let Some(f) = &mut self.things.forest {
+            f.guide(&mut self.player, &mut input, DT);
+        }
         let flew = self.player.state;
         self.player.update(&self.world, &mut self.things, &input, DT);
+        self.canopy(flew == State::Zip);
+        self.trip();
         if flew != State::Chute && self.player.state == State::Chute {
             self.sports.noises.push(Noise::Rustle);
         }
@@ -286,6 +538,18 @@ impl Game {
         self.things.update(&self.world, self.player.pos, self.time, DT);
         self.things.update_ducks(&self.world, self.player.pos, DT);
         self.things.update_stones(&self.world, DT);
+        self.things.update_stall(&self.world, self.player.pos, DT);
+        crate::fun::update(self);
+        crate::park::update(self);
+        crate::ice::update(self);
+        crate::bird::update(self);
+        self.bits.extend(crate::grotto::bubble(&self.world, self.tick, self.player.pos));
+        for at in self.things.update_pats(DT) {
+            self.sports.burst(at, &mut self.player);
+            self.burst(60, at + Vec3::Y * 0.2, 4.0, 8.0, Bits::Dirt);
+            self.burst(14, at + Vec3::Y * 0.2, 2.6, 4.0, Bits::Spark);
+            self.burst(12, at + Vec3::Y * 0.4, 1.2, 1.4, Bits::Smoke);
+        }
         self.things.update_pellets(&self.world, DT);
         self.things.update_shafts(&self.world, DT);
         for at in std::mem::take(&mut self.things.thuds) {
@@ -306,6 +570,18 @@ impl Game {
                 Hit::Stone => self.burst(5, at, 1.4, 1.8, Bits::Stone),
                 Hit::Metal => {
                     self.burst(5, at, 1.8, 2.0, Bits::Spark);
+                    self.sports.noises.push(Noise::Clang);
+                }
+                Hit::Mud | Hit::Cow => {
+                    self.burst(9, at, 1.7, 2.2, Bits::Dirt);
+                    self.sports.noises.push(if hit == Hit::Cow { Noise::Moo } else { Noise::Splat });
+                }
+                Hit::Splash => {
+                    self.burst(34, at + Vec3::Y * 0.1, 3.2, 3.6, Bits::Drop);
+                    self.sports.noises.push(Noise::Splat);
+                }
+                Hit::Tin => {
+                    self.burst(3, at, 1.6, 1.8, Bits::Spark);
                     self.sports.noises.push(Noise::Clang);
                 }
                 Hit::Paint => {
@@ -364,8 +640,84 @@ impl Game {
     }
 
     /// Badesachen im Wasser und am Sprungturm, sonst die Reisekleidung.
+    /// Baumhaus, Wipfelpfad und Hochseilgarten: Erreichtes, Stürze, Wasserbomben.
+    fn canopy(&mut self, hung: bool) {
+        use crate::canopy::Event;
+        let Some(f) = &mut self.things.forest else { return };
+        let sliding = self.player.line.is_some_and(|l| l.zip);
+        let mut event = f.watch(&mut self.player);
+        if hung && self.player.state == State::Air && f.landed() {
+            event = Some(Event::Course);
+        }
+        let mut wet = Vec::new();
+        for at in std::mem::take(&mut self.things.splashes) {
+            wet.push((at, f.splash(&self.world, at)));
+        }
+        let s = &mut self.sports;
+        if let Some(e) = event {
+            let (text, points) = match e {
+                Event::House => ("DAS BAUMHAUS! +20", 20),
+                Event::Lookout => ("GANZ OBEN! WAS FÜR EINE AUSSICHT! +20", 20),
+                Event::Slipped => ("ABGERUTSCHT! DAS SEIL HÄLT DICH.", 0),
+                Event::Course => ("PARCOURS GESCHAFFT! +50", 50),
+            };
+            s.points += points;
+            s.noises.push(if points > 0 { Noise::Found } else { Noise::Rustle });
+            s.message = Some((text.to_string(), 2.8));
+        }
+        if sliding && self.tick % 30 == 0 {
+            s.noises.push(Noise::Hiss);
+        }
+        for (_, n) in wet.iter().filter(|q| q.1 > 0) {
+            s.points += n;
+            s.noises.push(Noise::Found);
+            s.message = Some((if *n == 10 { "VOLLTREFFER! +10" } else { "GETROFFEN! +5" }.to_string(), 2.0));
+        }
+        for (at, _) in wet {
+            self.things.cows.iter_mut().filter(|c| (c.pos - at).length() < 2.4).for_each(|c| c.flee());
+        }
+    }
+
+    /// Pilze: Die Wirkung läuft ab, der Drache speit Feuer.
+    fn trip(&mut self) {
+        self.things.update_fungi(DT);
+        let Some(t) = &mut self.player.trip else { return };
+        t.left -= DT;
+        let (kind, over, fresh) = (t.kind, t.left <= 0.0, t.left > crate::fungus::TRIP - 1.5 * DT);
+        let p = self.player.pos;
+        if fresh || over {
+            self.burst(26, p + Vec3::Y * 0.8, 2.2, 1.8, Bits::Smoke);
+            self.sports.noises.push(Noise::Pop);
+        }
+        if over {
+            self.player.trip = None;
+            self.sports.message = Some(("ALLES WIEDER NORMAL".to_string(), 1.8));
+            return;
+        }
+        if kind == crate::fungus::Magic::Eyes && self.tick % 22 == 0 {
+            self.burst(2, p + Vec3::Y * 1.0, 1.8, 2.6, Bits::Party);
+        }
+        if !self.sports.flaming || !self.player.breathes() {
+            return;
+        }
+        let d = vec3(self.player.face.x, -0.10, self.player.face.y);
+        let from = self.player.maw();
+        for i in 0..2 {
+            let h = hash(i, self.tick, 57);
+            let r = vec3(unit(h) - 0.5, unit(h >> 5) - 0.5, unit(h >> 10) - 0.5);
+            let drift = vec3(self.player.vel.x, 0.0, self.player.vel.z);
+            self.bits.push(Bit { pos: from + r * 0.08, vel: d * (10.0 + 4.0 * unit(h >> 14)) + r * 3.2 + drift, life: FLAME_LIFE, kind: Bits::Flame });
+        }
+        if self.tick % 6 == 0 {
+            self.things.scorch(&self.world, from, d);
+        }
+        if self.tick % 26 == 0 {
+            self.sports.noises.push(Noise::Hiss);
+        }
+    }
+
     fn dress(&mut self) {
-        let pilot = matches!(self.player.state, State::Fly | State::Chute);
+        let pilot = matches!(self.player.state, State::Fly | State::Chute) && !self.player.bird;
         if pilot != self.player.pilot {
             self.player.pilot = pilot;
             self.burst(12, self.player.pos + Vec3::Y * 0.9, 1.8, 1.4, Bits::Dust);
@@ -386,7 +738,7 @@ impl Game {
         let tower = x < 5.0 && (-6.5..18.0).contains(&z);
         // Beim Waten und bei Sprüngen aus dem Wasser bleiben sie an
         let wading = p.suit && self.world.height(p.pos.x, p.pos.z) < WATER - 0.05 && p.pos.y < WATER + 2.5;
-        let suit = !pilot && p.ride.is_none() && (p.state == State::Swim || tower || wading);
+        let suit = !pilot && !p.skates && p.ride.is_none() && (p.state == State::Swim || tower || wading || matches!(p.tour, Some(crate::park::Tour::Slide { .. })) || (p.suit && x < 13.0 && p.pos.y > WATER + 0.4 && (0.0..18.0).contains(&z)));
         if suit != p.suit {
             let at = p.pos + Vec3::Y * 0.9;
             self.player.suit = suit;
@@ -419,6 +771,14 @@ impl Game {
             // Schnee stäubt auf
             let f = self.player.face;
             self.burst(if self.player.skid { 5 } else { 2 }, p - vec3(f.x, 0.0, f.y) * 0.7, 1.3, 1.9, Bits::Dust);
+        }
+        if self.tick % 8 == 0 {
+            let lit: Vec<Vec3> = self.things.pats.iter().filter(|q| q.fuse.is_some()).map(|q| q.pos).collect();
+            lit.into_iter().for_each(|at| self.burst(3, at + Vec3::Y * 0.36, 0.8, 1.4, Bits::Spark));
+        }
+        if self.tick % 14 == 0 && self.player.speed() > 1.5 && self.player.state == State::Ground && crate::mess::wallow(&self.things, p).is_some() {
+            self.burst(5, p + Vec3::Y * 0.05, 1.3, 2.0, Bits::Dirt);
+            self.sports.noises.push(Noise::Splat);
         }
         if let Some(at) = self.things.bared.take() {
             self.burst(10, at + Vec3::Y * 0.2, 1.6, 2.4, Bits::Gold);
@@ -470,18 +830,23 @@ impl Game {
             let f = self.player.face;
             self.burst(3, vec3(p.x - f.x * 0.7, WATER, p.z - f.y * 0.7), 0.8, 1.4, Bits::Drop);
         }
+        self.drift();
+    }
+
+    fn drift(&mut self) {
         for b in &mut self.bits {
             match b.kind {
+                Bits::Flame => b.vel += (Vec3::Y * 0.8 - b.vel) * (2.0 * DT),
                 Bits::Bubble | Bits::Smoke => b.vel += (Vec3::Y * 1.3 - b.vel) * (3.0 * DT),
                 _ => b.vel.y -= 11.0 * DT,
             }
             b.pos += b.vel * DT;
             b.life -= DT;
         }
-        self.bits.retain(|b| b.life > 0.0 && !(b.kind == Bits::Bubble && b.pos.y > WATER));
+        self.bits.retain(|b| b.life > 0.0 && !(b.kind == Bits::Bubble && b.pos.y > WATER && b.pos.y < 30.0));
     }
 
-    fn burst(&mut self, n: i32, at: Vec3, side: f32, up: f32, kind: Bits) {
+    pub fn burst(&mut self, n: i32, at: Vec3, side: f32, up: f32, kind: Bits) {
         for i in 0..n {
             let h = hash(i, self.tick, 99);
             let a = unit(h) * std::f32::consts::TAU;
@@ -955,6 +1320,65 @@ mod tests {
         }
     }
 
+    /// Ohne Sprung geht es nie über die Kante, weder gerade noch schräg; aus dem Stand abspringen geht.
+    #[test]
+    fn nobody_walks_into_a_gorge() {
+        let (mut tried, mut held, mut leapt) = (0, 0, 0);
+        for k in 0..8u32 {
+            let mut g = Game::new(k);
+            g.stream(usize::MAX);
+            let mut here = 0;
+            for n in 0..3000 {
+                let q = vec2(unit(hash(n, 1, k)), unit(hash(n, 2, k))) * 180.0 - 90.0;
+                let deep = |q: Vec2| { let (h, rim, _) = g.world.sample(q.x, q.y); rim - h };
+                if here >= 5 || deep(q) < 10.0 {
+                    continue;
+                }
+                // Von der nächsten Kante drei Meter zurück, auf ebenem Boden
+                let edge = |d: &Vec2| (1..40).find(|i| deep(q - *d * *i as f32 * 0.2) < 0.1).unwrap_or(99);
+                let d = (0..32).map(|i| Vec2::from_angle(i as f32 * 0.196)).min_by_key(edge).unwrap();
+                let start = q - d * (edge(&d) as f32 * 0.2 + 3.0);
+                let y = g.world.height(start.x, start.y);
+                if edge(&d) == 99 || y < 1.0 || !(0..=6).all(|i| { let r = start + d * i as f32 * 0.5; deep(r) < 0.3 && (g.world.height(r.x, r.y) - y).abs() < 0.3 + i as f32 * 0.12 }) {
+                    continue;
+                }
+                here += 1;
+                for (turn, run) in [(0.0, true), (0.0, false), (0.7, true), (-1.1, true), (1.4, false)] {
+                    g.things = Things::default();
+                    g.player = Player::new(&g.world);
+                    g.player.pos = vec3(start.x, y, start.y);
+                    let dir = Vec2::from_angle(turn).rotate(d);
+                    let (mut brink, mut last) = (false, y);
+                    for _ in 0..360 {
+                        g.step_world(&Input { dir, run, ..Default::default() });
+                        let p = g.player.pos;
+                        let (h, rim, _) = g.world.sample(p.x, p.z);
+                        if g.player.state == State::Climb {
+                            // Eine Felswand hinaufklettern darf man, nur nicht vorher abstürzen
+                            assert!(p.y > last - 0.5, "Welt {k}, {turn}: abgestürzt bei {p}");
+                            break;
+                        }
+                        last = p.y;
+                        assert!(p.y > rim - 1.0 || rim - h < 2.6, "Welt {k}, {turn}: über die Kante bei {p}, Rand {rim}, {:?}", g.player.state);
+                        brink |= g.player.brink;
+                    }
+                    tried += 1;
+                    held += brink as u32;
+                    if turn == 0.0 && g.player.brink {
+                        let from = flat(g.player.pos);
+                        for i in 0..60 {
+                            g.step_world(&Input { dir, run: true, jump: i == 0, jump_held: true, ..Default::default() });
+                        }
+                        assert!((flat(g.player.pos) - from).dot(dir) > 1.0, "Welt {k}: kein Absprung an der Kante");
+                        leapt += 1;
+                    }
+                }
+            }
+        }
+        println!("{tried} Anläufe, {held} an der Kante gehalten, {leapt} abgesprungen");
+        assert!(held > 60 && leapt > 20, "{tried} {held} {leapt}");
+    }
+
     /// Stellt die Figur vor jede gefundene Schlucht und springt mit Anlauf.
     #[test]
     fn gorges_can_be_jumped() {
@@ -1419,6 +1843,95 @@ mod tests {
         check(&g, "Farbe");
     }
 
+    /// Sprühmodus an, fertiges Motiv auf die Wand.
+    fn motif(g: &mut Game) {
+        hold(g, 3, Input { act: true, ..Default::default() });
+        hold(g, 60, Input::default());
+        hold(g, 3, Input { toss: true, ..Default::default() });
+        hold(g, 60, Input::default());
+    }
+
+    /// Freihändig sprühen: Der Strich folgt dem Stick, die Farbe wechselt, die Dose wird leerer.
+    #[test]
+    fn tags_are_drawn_freehand() {
+        let mut done = 0;
+        for k in 0..4 {
+            let mut g = Game::new(k);
+            g.stream(usize::MAX);
+            for i in 0..g.things.walls.len().min(18) {
+                let (p, yaw, high) = { let q = &g.things.walls[i]; (q.pos, q.yaw, q.high) };
+                face(&mut g, p, yaw, 1.0);
+                (g.sports.spray, g.sports.tool, g.sports.color) = (2, Tool::Can, 0);
+                if high < 1.5 || !matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(Offer::Spray(_, On::Wall(n))) if n == i) {
+                    continue;
+                }
+                let before = g.sports.tags;
+                hold(&mut g, 3, Input { act: true, ..Default::default() });
+                hold(&mut g, 30, Input::default());
+                assert!(g.sports.canvas().is_some());
+                let n = g.player.face;
+                // Hin und her und hoch, dann andere Farbe
+                for (turn, color) in [(1.57, 0), (3.14, 0), (-1.57, 1)] {
+                    g.step_world(&Input { cycle: color, ..Default::default() });
+                    hold(&mut g, 90, Input { act: true, dir: Vec2::from_angle(turn).rotate(n), ..Default::default() });
+                    hold(&mut g, 5, Input::default());
+                }
+                let arts: Vec<usize> = g.things.walls[i].paint.iter().map(|d| d.art).collect();
+                let cells: usize = g.things.walls[i].paint.iter().map(|d| d.cells.len()).sum();
+                assert!(arts.contains(&crate::paint::TINT) && arts.contains(&(crate::paint::TINT + 1)) && cells > 20, "Welt {k}, Mauer {i}: {arts:?}, {cells} Felder");
+                hold(&mut g, 1, Input { jump: true, ..Default::default() });
+                assert!(g.sports.canvas().is_none() && g.player.state == State::Ground && (cells < 60 || g.sports.tags == before + 1), "Welt {k}, Mauer {i}: {:?} {:?} {}, Dose {}", g.sports.canvas(), g.player.state, g.sports.tags - before, g.sports.spray);
+                done += 1;
+            }
+        }
+        assert!(done >= 8, "nur {done} Mauern");
+    }
+
+    /// Ein mit dem Stick gesprühtes X führt ins Kinderzimmer, ein einzelner Strich nicht.
+    #[test]
+    fn a_sprayed_cross_leads_home() {
+        let mut done = 0;
+        for k in 0..4 {
+            let mut g = Game::new(k);
+            g.stream(usize::MAX);
+            for i in 0..g.things.walls.len().min(18) {
+                let (p, yaw, high) = { let q = &g.things.walls[i]; (q.pos, q.yaw, q.high) };
+                face(&mut g, p, yaw, 1.0);
+                (g.sports.spray, g.sports.tool) = (10, Tool::Can);
+                if high < 1.5 || !matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(Offer::Spray(_, On::Wall(n))) if n == i) {
+                    continue;
+                }
+                hold(&mut g, 3, Input { act: true, ..Default::default() });
+                hold(&mut g, 30, Input::default());
+                let (o, d) = g.sports.canvas().unwrap();
+                let d = d.normalize();
+                let right = vec2(-d.y, d.x);
+                let go = |g: &mut Game, x: f32, y: f32, act: bool| for _ in 0..400 {
+                    let Some((q, _)) = g.sports.canvas() else { return };
+                    let off = vec2(x - flat(q - o).dot(right), o.y + y - q.y);
+                    if off.length() < 0.03 {
+                        break;
+                    }
+                    let v = off.clamp_length_max(0.1) * 10.0;
+                    g.step_world(&Input { act, dir: right * v.x + d * v.y, ..Default::default() });
+                };
+                go(&mut g, 0.0, -0.3, false);
+                go(&mut g, 0.6, 0.3, true);
+                go(&mut g, 0.6, -0.3, false);
+                assert!(!g.sports.portal, "Welt {k}, Mauer {i}: Ein Strich ist kein X");
+                go(&mut g, 0.0, 0.3, true);
+                hold(&mut g, 5, Input::default());
+                if g.sports.portal {
+                    (0..200).for_each(|_| g.step(&Pad::default()));
+                    assert!(g.home);
+                    done += 1;
+                    break;
+                }
+            }
+        }
+        assert!(done >= 3, "nur {done} Mauern");
+    }
+
     /// Sprühdosen kommen aus dem Boden; Graffiti haften an Mauern und Felsen und fallen mit den Steinen.
     #[test]
     fn walls_and_rocks_can_be_tagged() {
@@ -1447,8 +1960,7 @@ mod tests {
                 if high < 1.5 || !matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(Offer::Spray(_, On::Wall(n))) if n == i) {
                     continue;
                 }
-                hold(&mut g, 20, Input { act: true, ..Default::default() });
-                hold(&mut g, 110, Input::default());
+                motif(&mut g);
                 let tag = g.things.walls[i].paint.last().unwrap_or_else(|| panic!("Welt {k}: Mauer {i} ohne Bild"));
                 assert!(tag.cells.len() > 40, "Bild hat nur {} Felder", tag.cells.len());
                 walls += 1;
@@ -1461,13 +1973,14 @@ mod tests {
                     assert!(left * 4 < n, "Farbe schwebt: {left} von {n}");
                 }
             }
-            let near: Vec<Vec3> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == PropKind::Rock).map(|p| p.pos).take(25).collect();
-            for p in near {
+            let mut near: Vec<Vec3> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == PropKind::Rock).map(|p| p.pos).collect();
+            // Feste Reihenfolge, damit jeder Lauf gleich ist
+            near.sort_by(|a, b| a.length().total_cmp(&b.length()));
+            for p in near.into_iter().take(40) {
                 face(&mut g, p, 0.4, 1.2);
                 let n = g.sports.tags;
                 if matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(Offer::Spray(_, On::Plant(_)))) {
-                    hold(&mut g, 20, Input { act: true, ..Default::default() });
-                    hold(&mut g, 110, Input::default());
+                    motif(&mut g);
                     assert_eq!(g.sports.tags, n + 1, "Welt {k}: Fels bei {p}");
                     rocks += 1;
                 }
@@ -1520,7 +2033,8 @@ mod tests {
                 assert!(low > -0.5, "Welt {k}: auf Brücke {i} um {low} m eingesunken");
                 crossed += 1;
                 // Auf der Brücke stehend durchsägen
-                // Eine Ente im Rucksack darf die Säge nicht verdrängen
+                // Eine Ente im Rucksack darf die Säge nicht verdrängen; gesprungen wird ein andermal
+                g.sports.cord = false;
                 g.sports.ducks = 1;
                 g.player.pos = a.lerp(b, 0.5) + Vec3::Y * 0.1;
                 g.player.vel = Vec3::ZERO;

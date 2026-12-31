@@ -27,6 +27,33 @@ pub struct Input {
     pub drive: Vec2,
 }
 
+/// Kunststücke auf dem Trampolin neben dem Vorwärtssalto, der in `turns` und `roll` steckt.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Stunt {
+    /// Gewünschte Rückwärtssalti und Schrauben, und wie weit sie gedreht sind
+    pub back: u32,
+    pub twist: u32,
+    pub rb: f32,
+    pub rt: f32,
+    /// Grätscht gerade, und wie lange schon in diesem Sprung
+    pub split: bool,
+    pub long: f32,
+}
+
+impl Stunt {
+    /// Mitten in einem Rückwärtssalto?
+    pub fn backing(&self) -> bool {
+        let r = self.rb.rem_euclid(std::f32::consts::TAU);
+        self.rb < self.back as f32 * std::f32::consts::TAU && r > 0.001 && r < std::f32::consts::TAU - 0.001
+    }
+
+    /// Was an Rückwärtssalto und Schraube noch fehlt
+    pub fn rest(&self) -> (f32, f32) {
+        let full = |n: u32| n as f32 * std::f32::consts::TAU;
+        (full(self.back) - self.rb, full(self.twist) - self.rt)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum State {
     Ground,
@@ -47,6 +74,21 @@ pub enum State {
     Lift,
     /// Reitet auf einer Kuh.
     Cow,
+    /// Hängt an einem Seil: Seilrutsche oder Sicherung.
+    Zip,
+    /// Wird geführt: Wasserrutsche, Gummiseil.
+    Tour,
+}
+
+/// Weg am Seil, für die Füße.
+#[derive(Clone, Copy)]
+pub struct Line {
+    pub from: Vec3,
+    pub to: Vec3,
+    /// Zurückgelegt: Meter auf der Rutsche, sonst Sekunden
+    pub at: f32,
+    pub speed: f32,
+    pub zip: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,6 +141,26 @@ pub enum Gesture {
     Bow(f32),
     /// Spielt Flöte.
     Flute(f32),
+    /// Spannt die Zwille wie den Bogen.
+    Sling(f32),
+    /// Baut die Zwille zusammen.
+    Craft(f32),
+    /// Angelt mit der langen Stange nach Obst.
+    Harvest(f32),
+    /// Wirft Schlamm.
+    Muck(f32),
+    /// Hält eine Wasserbombe wurfbereit.
+    Bomb(f32),
+    /// Pflückt einen Pilz und isst ihn.
+    Nibble(f32),
+    /// Sitzt im Schneidersitz.
+    Lotus(f32),
+    /// Beißt in einen Apfel.
+    Snack(f32),
+    /// Wirft einen Eiszapfen.
+    Toss(f32),
+    /// Schlägt mit dem Hammer auf den Meißel.
+    Chisel(f32),
     /// Hält Salz hin.
     Feed(f32),
     /// Liegt auf dem Rücken; so weit sind Arme und Beine ausgebreitet.
@@ -131,6 +193,9 @@ const FLOAT: f32 = 1.15;
 pub const GORGE_LIMIT: f32 = 4.0;
 /// Ab dieser Tiefe zählt ein Riss als Schlucht.
 pub const GORGE_DEPTH: f32 = 5.0;
+/// Abgrund: so tief geht es auf drei Metern hinunter, mehr als zwei Kisten; so weit davor ist Schluss.
+const ABYSS: f32 = 2.6;
+const BRINK: f32 = 0.25;
 
 pub struct Player {
     pub pos: Vec3,
@@ -172,10 +237,30 @@ pub struct Player {
     pub coat: bool,
     /// Liegt auf dem Rücken (0..1)
     pub lie: f32,
+    /// Rollt sich dabei um die eigene Achse
+    pub spin: f32,
+    /// Von oben bis unten voller Schlamm
+    pub muddy: bool,
+    /// Freches Mädchen statt frechem Jungen
+    pub girl: bool,
+    pub tour: Option<crate::park::Tour>,
+    /// Fliegt gerade vom Trampolin hoch; Sprungtaste gehalten.
+    pub bounce: bool,
+    pub stunt: Stunt,
+    pub held: bool,
+    /// Auf Schlittschuhen
+    pub skates: bool,
+    /// In einen Vogel verwandelt
+    pub bird: bool,
+    /// Lenkwunsch während einer geführten Fahrt
+    pub helm: Vec2,
+    /// Wirkung eines Pilzes
+    pub trip: Option<crate::fungus::Trip>,
     /// Höhe, von der aus zuletzt abgesprungen wurde
     pub from: f32,
     /// Sessel im Lift
     pub chair: Option<usize>,
+    pub line: Option<Line>,
     pub board: Option<Board>,
     /// Abfahrt: Höhe am Anfang, Spitzentempo, Zeit in der Luft
     begin: f32,
@@ -193,7 +278,7 @@ pub struct Player {
     pub flight: f32,
     /// Drehung beim Sprung ins Wasser (nach vorn) und offene Salti
     pub roll: f32,
-    turns: u32,
+    pub turns: u32,
     /// Höchster Punkt des laufenden Sprungs
     apex: f32,
     /// Gerade eingetaucht: Fallhöhe und Salti
@@ -207,6 +292,12 @@ pub struct Player {
     /// Rettungsrichtung beim Sturz in eine Schlucht.
     rescue: Option<Vec2>,
     still: f32,
+    /// Steht vor einem Abgrund und will weiter; hinüber geht es nur mit einem Sprung.
+    pub brink: bool,
+    /// Schwung beim Anhalten an der Kante, kurz auch für einen etwas späten Absprung
+    rush: (Vec2, f32),
+    /// Ohne Absprung in der Luft, von einer Stufe gelaufen
+    stepped: bool,
 }
 
 impl Player {
@@ -238,8 +329,20 @@ impl Player {
             pilot: false,
             coat: false,
             lie: 0.0,
+            spin: 0.0,
+            muddy: false,
+            girl: false,
+            tour: None,
+            bounce: false,
+            stunt: Stunt::default(),
+            held: false,
+            skates: false,
+            bird: false,
+            helm: Vec2::ZERO,
+            trip: None,
             from: 0.0,
             chair: None,
+            line: None,
             board: None,
             begin: 0.0,
             top: 0.0,
@@ -259,6 +362,9 @@ impl Player {
             buffer: 0.0,
             rescue: None,
             still: 0.0,
+            brink: false,
+            rush: (Vec2::ZERO, 0.0),
+            stepped: false,
         }
     }
 
@@ -300,6 +406,7 @@ impl Player {
                 self.squash_v = self.vel.y.max(-14.0) * 0.32;
             }
             self.state = s;
+            self.stepped = false;
             self.deep = false;
             self.anim = 0.0;
             self.rescue = None;
@@ -317,6 +424,7 @@ impl Player {
     fn jump(&mut self, v: f32) {
         self.squash_v = 3.4;
         self.set(State::Air);
+        self.stepped = false;
         self.vel.y = v;
         self.buffer = 0.0;
         self.coyote = 0.0;
@@ -329,7 +437,9 @@ impl Player {
     }
 
     pub fn update(&mut self, w: &World, t: &mut Things, i: &Input, dt: f32) {
-        if matches!(self.state, State::Drive | State::Lift | State::Cow) {
+        self.held = i.jump_held;
+        self.helm = i.dir;
+        if matches!(self.state, State::Drive | State::Lift | State::Cow | State::Tour) {
             self.anim += dt;
             self.lean = Vec2::ZERO;
             self.squash = 0.0;
@@ -340,13 +450,15 @@ impl Player {
         self.kick_t -= dt;
         self.push_t -= dt;
         self.land_t -= dt;
+        self.rush.1 -= dt;
+        self.brink = false;
         if self.state != State::Chute {
             self.canopy = (self.canopy - 1.5 * dt).max(0.0);
         }
         self.squash_v += (-260.0 * self.squash - 17.0 * self.squash_v) * dt;
         self.squash = (self.squash + self.squash_v * dt).clamp(-0.28, 0.24);
         let speed_before = flat(self.vel);
-        if !matches!(self.state, State::Climb | State::Mantle | State::Slide) && i.dir.length() > 0.15 {
+        if !matches!(self.state, State::Climb | State::Mantle | State::Slide | State::Zip) && i.dir.length() > 0.15 {
             // Weich in die Laufrichtung drehen
             let a = self.face.angle_between(i.dir);
             self.face = Vec2::from_angle(a * (16.0 * dt).min(1.0)).rotate(self.face).normalize();
@@ -361,12 +473,13 @@ impl Player {
             State::Fly => self.fly(w, t, i, dt),
             State::Chute => self.chute(w, t, i, dt),
             State::Slide => self.slide(w, t, i, dt),
-            State::Drive | State::Lift | State::Cow => {}
+            State::Zip => self.glide(dt),
+            State::Drive | State::Lift | State::Cow | State::Tour => {}
         }
         let acc = (flat(self.vel) - speed_before) / dt;
         self.lean += (acc - self.lean) * (9.0 * dt).min(1.0);
         self.collide_crates(w, t, i, dt);
-        if !matches!(self.state, State::Climb | State::Mantle) {
+        if !matches!(self.state, State::Climb | State::Mantle | State::Zip) {
             for s in &t.solids {
                 // Unter einer Decke stößt nur der Kopf an
                 if s.roof && self.pos.y < s.low {
@@ -413,6 +526,69 @@ impl Player {
         (rise > STEEP && g.dot(d) > 0.0).then(|| g.normalize())
     }
 
+    /// Boden bei `q`: Gelände, Kiste, Mauer oder Brücke.
+    fn level(&self, w: &World, t: Option<&Things>, q: Vec2) -> f32 {
+        let (h, rim, _) = w.sample(q.x, q.y);
+        // Ein See fängt den Sturz auf, eine Schlucht nicht
+        let h = if rim - h > GORGE_DEPTH { h } else { h.max(WATER) };
+        t.and_then(|t| t.support(vec3(q.x, self.pos.y, q.y))).map_or(h, |y| y.max(h))
+    }
+
+    /// Abstand von `at` bis zur nächsten Kante eines Abgrunds, höchstens `BRINK`.
+    fn margin(&self, w: &World, t: Option<&Things>, at: Vec2) -> f32 {
+        const STEP: f32 = 0.05;
+        let here = self.level(w, t, at);
+        let mut gap = (BRINK / STEP).round() as i32;
+        for k in 0..16 {
+            let d = Vec2::from_angle(k as f32 / 16.0 * std::f32::consts::TAU);
+            let mut high = here;
+            for n in 0..gap {
+                let next = self.level(w, t, at + d * ((n + 1) as f32 * STEP));
+                if high - next > STEEP * STEP {
+                    if (1..=12).any(|m| high - self.level(w, t, at + d * (n as f32 * STEP + m as f32 * 0.25)) > ABYSS) {
+                        gap = n;
+                    }
+                    break;
+                }
+                high = next;
+            }
+        }
+        gap as f32 * STEP
+    }
+
+    /// Hält vor einem Abgrund an; an der Kante entlang und von ihr weg geht es weiter.
+    fn halt(&mut self, w: &World, t: &Things, dt: f32) {
+        let v = flat(self.vel);
+        // Oben im Kletterwald gibt es Geländer und Sicherungsseile
+        if v.length() < 0.01 || t.forest.as_ref().is_some_and(|f| f.aloft(self.pos)) {
+            return;
+        }
+        let at = flat(self.pos);
+        // Kisten, Mauern und Brücken nur beachten, wenn welche in Reichweite sind
+        let near = t.crates.iter().any(|c| flat(c.pos).distance(at) < 5.0)
+            || t.solids.iter().any(|s| s.nearest(at).distance(at) < 4.0)
+            || t.bridges.iter().any(|b| b.a.distance(self.pos).min(b.b.distance(self.pos)) < b.length() + 4.0)
+            || t.forest.as_ref().is_some_and(|f| crate::canopy::distance(&f.spot, at) < 4.0);
+        let t = near.then_some(t);
+        if self.margin(w, t, at + v * dt) >= BRINK - 0.01 {
+            return;
+        }
+        let (now, here) = (self.margin(w, t, at), self.level(w, t, at));
+        let fine = |v: Vec2| {
+            let q = at + v * dt;
+            let m = self.margin(w, t, q);
+            m >= now - 0.01 && (m > 0.01 || self.level(w, t, q) > here - 0.6 * v.length() * dt)
+        };
+        let way = [0.0, 0.3, -0.3, 0.7, -0.7, 1.1, -1.1, 1.4, -1.4].into_iter().map(|a: f32| (a, Vec2::from_angle(a).rotate(v) * a.cos())).find(|(_, v)| fine(*v));
+        if way.is_none_or(|(a, _)| a.abs() > 0.9) {
+            self.brink = true;
+        }
+        if v.length() > WALK && way.is_none_or(|(a, _)| a != 0.0) && (self.rush.1 <= 0.0 || v.length() > self.rush.0.length()) {
+            self.rush = (v, 0.2);
+        }
+        (self.vel.x, self.vel.z) = way.map_or(Vec2::ZERO, |(_, v)| v).into();
+    }
+
     fn ground(&mut self, w: &World, t: &Things, i: &Input, dt: f32) {
         let want = i.dir.length();
         let max = if self.push_t > 0.0 {
@@ -424,7 +600,7 @@ impl Player {
         };
         // Kräftiger Antritt, dann Schwung bis zur Höchstgeschwindigkeit; Richtungswechsel rutschen.
         let turn = flat(self.vel).normalize_or_zero().dot(i.dir);
-        self.skid = self.speed() > 5.0 && turn < 0.1;
+        self.skid = self.speed() > 5.0 && turn < 0.1 && (want > 0.1 || !self.skates);
         let rate = if self.skid {
             30.0
         } else if want < 0.1 {
@@ -434,14 +610,22 @@ impl Player {
         } else {
             40.0
         };
+        // Auf dem Eis gleitet es: langsam schneller werden, kaum bremsen
+        let (max, rate) = if self.skates { (max * 1.2, if self.skid { 11.0 } else if want < 0.1 { 0.9 } else { 8.0 }) } else { (max, rate) };
         self.accelerate(i.dir * max, rate, dt);
         self.anim += if self.speed() > 0.3 { self.speed() * dt } else { dt };
         if self.buffer > 0.0 {
+            if self.rush.1 > 0.0 && self.rush.0.dot(i.dir) > 0.0 {
+                // Etwas zu spät gedrückt: mit dem vollen Anlauf in die gewünschte Richtung
+                let v = i.dir.normalize() * self.rush.0.length();
+                (self.vel.x, self.vel.z) = v.into();
+                self.rush.1 = 0.0;
+            }
             self.jump(JUMP + LEAP * (self.speed() / RUN).min(1.0));
             return;
         }
         if want > 0.2
-            && let Some(l) = t.tower.as_ref().and_then(|s| crate::drive::ladder(s, w, self.pos, i.dir)) {
+            && let Some(l) = t.tower.as_ref().and_then(|s| crate::drive::ladder(s, w, self.pos, i.dir)).or_else(|| t.forest.as_ref()?.ladder(self.pos, i.dir)) {
                 self.grab(l.2);
                 self.pos = l.0 + Vec3::Y * 0.05;
                 self.ladder = Some(l);
@@ -454,6 +638,7 @@ impl Player {
                 self.grab(up);
                 return;
             }
+        self.halt(w, t, dt);
         self.pos += vec3(self.vel.x, 0.0, self.vel.z) * dt;
         let h = w.height(self.pos.x, self.pos.z);
         let floor = t.support(self.pos).map_or(h, |y| y.max(h));
@@ -463,6 +648,7 @@ impl Player {
             self.vel.y = 0.0;
             self.set(State::Air);
             self.coyote = 0.12;
+            self.stepped = true;
             return;
         }
         self.pos.y = floor;
@@ -482,16 +668,16 @@ impl Player {
         }
         // Hoch über dem See: Sprungtaste dreht Salti, vor dem Eintauchen Kopf nach unten
         let below = w.height(self.pos.x, self.pos.z);
-        if self.suit && below < WATER - 1.5 && self.pos.y > WATER {
+        if self.bounce || (self.suit && below < WATER - 1.5 && self.pos.y > WATER) {
             use std::f32::consts::TAU;
-            if i.jump && self.coyote <= 0.0 && self.pos.y > WATER + 1.0 {
+            if i.jump && self.coyote <= 0.0 && (self.pos.y > WATER + 1.0 && (!self.bounce || self.anim > 0.12)) {
                 self.turns += 1;
                 self.buffer = 0.0;
             }
             let full = self.turns as f32 * TAU;
-            if self.roll < full {
+            if self.roll < full && !self.stunt.backing() {
                 self.roll = (self.roll + 10.5 * dt).min(full);
-            } else if self.vel.y < -5.5 {
+            } else if self.roll >= full && self.vel.y < -5.5 && !self.bounce {
                 self.roll = (self.roll + 6.0 * dt).min(full + 2.7);
             }
         }
@@ -499,7 +685,9 @@ impl Player {
             self.jump(JUMP + LEAP * (self.speed() / RUN).min(1.0));
         }
         // Schneller Absprung, kurzes Schweben am höchsten Punkt, kräftiger Fall
-        let g = if self.vel.y > 0.0 && !i.jump_held {
+        let g = if self.bounce {
+            GRAVITY
+        } else if self.vel.y > 0.0 && !i.jump_held {
             GRAVITY * 2.0
         } else if self.vel.y.abs() < 1.6 {
             GRAVITY * 0.62
@@ -524,6 +712,9 @@ impl Player {
             self.vel = vec3(d.x * 5.0, self.vel.y.max(-1.5), d.y * 5.0);
         }
 
+        if self.stepped {
+            self.halt(w, t, dt);
+        }
         self.pos += self.vel * dt;
         let (h, rim, _) = w.sample(self.pos.x, self.pos.z);
         let top = t.support(self.pos).filter(|y| *y > h);
@@ -566,6 +757,12 @@ impl Player {
                 self.vel.y = 0.0;
             }
         }
+    }
+
+    /// Das Trampolin schleudert die Figur hoch.
+    pub fn launch(&mut self, up: f32) {
+        self.jump(up);
+        (self.bounce, self.stunt) = (true, Stunt::default());
     }
 
     pub fn take_off(&mut self) {
@@ -628,11 +825,11 @@ impl Player {
             self.bail(w, t);
             return;
         }
-        self.accelerate(i.dir * if i.run { FLY } else { WALK }, 20.0, dt);
+        self.accelerate(i.dir * if i.run { FLY } else { WALK }, if self.bird { 15.0 } else { 20.0 }, dt);
         let level = |q: Vec2| { let (h, rim, _) = w.sample(q.x, q.y); (h.max(WATER), rim.max(WATER)) };
         let (_, rim) = level(flat(self.pos));
         let mut lift = if i.jump_held { LIFT } else if i.dive { -LIFT } else { 0.0 };
-        if self.pos.y > rim + CEILING {
+        if self.pos.y > rim + if self.bird { CEILING * 1.6 } else { CEILING } {
             lift = lift.min(-1.5);
         }
         // Vor einer Felswand rechtzeitig hochziehen
@@ -652,7 +849,7 @@ impl Player {
         if self.pos.y <= floor && (self.vel.y <= 0.0 || floor > h) {
             self.pos.y = floor;
             self.vel.y = 0.0;
-            if i.dive && (floor > h || w.slope(self.pos.x, self.pos.z, 0.3).length() < STEEP) {
+            if i.dive && !(self.bird && self.flight > crate::bird::TIME - 2.0) && (floor > h || w.slope(self.pos.x, self.pos.z, 0.3).length() < STEEP) {
                 self.set(State::Ground);
             }
         }
@@ -788,6 +985,39 @@ impl Player {
     }
 
     /// Erst hoch, dann nach vorn über die Kante.
+    /// Am Seil: Die Rutsche wird schneller, die Sicherung zieht zurück auf die Plattform.
+    fn glide(&mut self, dt: f32) {
+        self.anim += dt;
+        let Some(mut l) = self.line else { return self.set(State::Air) };
+        let d = l.to - l.from;
+        let long = d.length().max(0.01);
+        if l.zip {
+            l.speed = (l.speed + 5.0 * dt).min(12.0);
+            l.at += l.speed * dt;
+            let k = (l.at / long).min(1.0);
+            self.pos = l.from + d * k - Vec3::Y * 1.1 * k * (1.0 - k);
+            self.vel = d / long * l.speed;
+            self.face = flat(d).normalize_or(self.face);
+        } else {
+            l.at += dt / 1.1;
+            let k = smooth(0.15, 1.0, l.at);
+            self.pos = l.from + d * k + Vec3::Y * 1.3 * k * (1.0 - k);
+            self.vel = Vec3::ZERO;
+        }
+        self.line = Some(l);
+        if l.at >= if l.zip { long } else { 1.0 } {
+            self.line = None;
+            if l.zip {
+                self.set(State::Air);
+                let f = flat(d).normalize();
+                self.vel = vec3(f.x, 0.0, f.y) * 3.0;
+            } else {
+                self.pos = l.to;
+                self.set(State::Ground);
+            }
+        }
+    }
+
     fn pull_up(&mut self, dt: f32) {
         self.anim += dt;
         let t = self.anim / MANTLE;
@@ -951,7 +1181,7 @@ impl Player {
     /// Tritt berührte Bälle in Bewegungsrichtung weg, ohne langsamer zu werden.
     pub fn kick(&mut self, w: &World, t: &mut Things, sports: &Sports) {
         let v = flat(self.vel);
-        if v.length() < 1.2 || matches!(self.state, State::Climb | State::Mantle | State::Drive | State::Lift | State::Cow) {
+        if v.length() < 1.2 || matches!(self.state, State::Climb | State::Mantle | State::Drive | State::Lift | State::Cow | State::Tour) {
             return;
         }
         let d = v.normalize();

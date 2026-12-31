@@ -1,5 +1,7 @@
 //! Einstellungen: Seite im Spiel, Speichern und Tag/Nacht nach der Uhr.
 
+use crate::input::Faces;
+use crate::lang::Lang;
 use crate::textures::{Canvas, Rgb};
 use crate::world::smooth;
 use std::path::PathBuf;
@@ -22,15 +24,20 @@ pub struct Settings {
     pub invert: bool,
     pub signs: bool,
     pub full: bool,
+    pub lang: Lang,
+    /// Spielfigur: Mädchen statt Junge
+    pub girl: bool,
+    /// Lage von A/B und X/Y am Controller
+    pub faces: Faces,
 }
 
-pub const ROWS: usize = 8;
+pub const ROWS: usize = 11;
 /// Zeile „Neue Welt“
-pub const NEW: usize = 7;
+pub const NEW: usize = 10;
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { sky: Sky::Day, music: 6, sound: 6, camera: 5, invert: false, signs: true, full: false }
+        Settings { sky: Sky::Day, music: 6, sound: 6, camera: 5, invert: false, signs: true, full: false, lang: Lang::German, girl: false, faces: Faces::Auto }
     }
 }
 
@@ -66,8 +73,9 @@ impl Settings {
 
     fn write(&self) -> String {
         let sky = match self.sky { Sky::Day => "tag", Sky::Night => "nacht", Sky::Auto => "auto" };
-        let (i, s, f) = (self.invert as i32, self.signs as i32, self.full as i32);
-        format!("himmel={sky}\nmusik={}\ngeraeusche={}\nkamera={}\numkehren={i}\nschilder={s}\nvollbild={f}\n", self.music, self.sound, self.camera)
+        let faces = match self.faces { Faces::Auto => "auto", Faces::Xbox => "xbox", Faces::Swapped => "vertauscht" };
+        let (i, s, f, g) = (self.invert as i32, self.signs as i32, self.full as i32, self.girl as i32);
+        format!("himmel={sky}\nmusik={}\ngeraeusche={}\nkamera={}\numkehren={i}\nschilder={s}\nvollbild={f}\nsprache={}\nmaedchen={g}\ntasten={faces}\n", self.music, self.sound, self.camera, self.lang.code())
     }
 
     /// Unbekanntes und Kaputtes wird übergangen.
@@ -78,6 +86,12 @@ impl Settings {
             if k == "himmel" {
                 s.sky = match v { "nacht" => Sky::Night, "auto" => Sky::Auto, _ => Sky::Day };
             }
+            if k == "tasten" {
+                s.faces = match v { "xbox" => Faces::Xbox, "vertauscht" => Faces::Swapped, _ => Faces::Auto };
+            }
+            if k == "sprache" {
+                s.lang = Lang::from_code(v);
+            }
             let Ok(n) = v.parse::<i32>() else { continue };
             match k {
                 "musik" => s.music = n.clamp(0, 10),
@@ -86,6 +100,7 @@ impl Settings {
                 "umkehren" => s.invert = n != 0,
                 "schilder" => s.signs = n != 0,
                 "vollbild" => s.full = n != 0,
+                "maedchen" => s.girl = n != 0,
                 _ => {}
             }
         }
@@ -106,6 +121,16 @@ impl Settings {
             4 => self.invert = !self.invert,
             5 => self.signs = !self.signs,
             6 => self.full = !self.full,
+            7 => {
+                let now = Lang::ALL.iter().position(|l| *l == self.lang).unwrap_or(0) as i32;
+                self.lang = Lang::ALL[(now + d).rem_euclid(4) as usize];
+            }
+            8 => self.girl = !self.girl,
+            9 => {
+                let all = [Faces::Auto, Faces::Xbox, Faces::Swapped];
+                let now = all.iter().position(|s| *s == self.faces).unwrap_or(0) as i32;
+                self.faces = all[(now + d).rem_euclid(3) as usize];
+            }
             _ => {}
         }
     }
@@ -140,13 +165,16 @@ pub fn draw(c: &mut Canvas, set: &Settings, (row, sure): (usize, bool), pad: boo
         ("KAMERA HOCH/RUNTER TAUSCHEN", Ok(yes(set.invert))),
         ("BLAUE SCHILDER", Ok(yes(set.signs))),
         ("VOLLBILD", Ok(yes(set.full))),
+        ("SPRACHE / LANGUAGE", Ok(set.lang.name())),
+        ("SPIELFIGUR", Ok(if set.girl { "MÄDCHEN" } else { "JUNGE" })),
+        ("TASTEN A/B UND X/Y", Ok(match set.faces { Faces::Auto => "AUTOMATISCH", Faces::Xbox => "WIE XBOX", Faces::Swapped => "VERTAUSCHT" })),
         ("NEUE WELT", Ok(if sure { "WIRKLICH?" } else { "ERSCHAFFEN" })),
     ];
     for (k, (name, value)) in rows.into_iter().enumerate() {
-        let y = (25 + k as i32 * 11) * s;
+        let y = (20 + k as i32 * 8) * s;
         let on = k == row;
         if on {
-            c.rect(left - 4 * s, y - 3 * s, 228 * s, 11 * s, [52, 60, 104]);
+            c.rect(left - 4 * s, y - 2 * s, 228 * s, 9 * s, [52, 60, 104]);
         }
         let col = if on { GOLD } else { WHITE };
         c.text(left, y, s, name, col);
@@ -165,11 +193,12 @@ pub fn draw(c: &mut Canvas, set: &Settings, (row, sure): (usize, bool), pad: boo
     let info = match set.sky {
         _ if row == NEW && sure => format!("NOCHMAL {go}: PUNKTE UND FUNDE BEGINNEN VON VORN."),
         _ if row == NEW => format!("{go}: EINE ANDERE, ZUFÄLLIGE WELT."),
+        _ if row == 9 => "AUTOMATISCH ERKENNT 8BITDO UND NINTENDO.".to_string(),
         Sky::Auto => format!("ES IST {h:02}:{m:02} UHR. DUNKEL VON 21 BIS 7 UHR."),
         Sky::Night => "NACHTS FINDEST DU BEIM GRABEN FEUERWERK.".to_string(),
         Sky::Day => "AUTOMATISCH RICHTET SICH NACH DER ECHTEN UHRZEIT.".to_string(),
     };
-    c.text_center(116 * s, s, &info, BLUE);
+    c.text_center(111 * s, s, &info, BLUE);
     c.text_center(c.h - 9 * s, s, if pad { "STICK: WÄHLEN UND ÄNDERN   B: ZURÜCK" } else { "PFEILE: WÄHLEN UND ÄNDERN   O: ZURÜCK" }, GOLD);
 }
 
@@ -180,10 +209,10 @@ mod tests {
     #[test]
     fn settings_survive_saving() {
         let mut s = Settings::default();
-        for (row, d) in [(0, -1), (1, 1), (2, -1), (3, 1), (4, 1), (5, 1), (6, 1)] {
+        for (row, d) in [(0, -1), (1, 1), (2, -1), (3, 1), (4, 1), (5, 1), (6, 1), (7, -1), (8, 1), (9, -1)] {
             s.change(row, d);
         }
-        assert_eq!(s, Settings { sky: Sky::Auto, music: 7, sound: 5, camera: 6, invert: true, signs: false, full: true });
+        assert_eq!(s, Settings { sky: Sky::Auto, music: 7, sound: 5, camera: 6, invert: true, signs: false, full: true, lang: Lang::Spanish, girl: true, faces: Faces::Swapped });
         assert_eq!(Settings::parse(&s.write()), s);
         assert_eq!(Settings::parse("musik=99\nquatsch\nkamera=x\nhimmel=?"), Settings { music: 10, ..Default::default() });
         for _ in 0..30 {

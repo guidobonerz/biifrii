@@ -3,7 +3,7 @@
 use crate::fishing::{COOK, Camp, Shoal};
 use crate::drive::{Garage, Vehicle, table_solid, tower_solids};
 use crate::models::Model;
-use crate::paint::{COLORS, Decal, On, SPLATS};
+use crate::paint::{COLORS, Decal, MUD, On, SPLATS};
 use crate::relics::{Bridge, Solid, Wall, Wreck};
 use crate::sports::ROLL;
 use crate::world::{Prop, STEEP, Spawn, WATER, World, Spot, hash, unit};
@@ -48,6 +48,8 @@ pub struct Crate {
     pub up: Vec3,
     pub phase: f32,
     pub paint: Vec<Decal>,
+    /// Schläge mit Hammer oder Schläger
+    pub hits: u32,
 }
 
 pub const HALF: f32 = 0.6;
@@ -61,6 +63,24 @@ pub struct Falling {
     pub angle: f32,
     spin: f32,
     pub rest: f32,
+    /// Schon nach einer Astgabel durchsucht
+    pub searched: bool,
+}
+
+/// So lange bleibt ein gefällter Baum liegen.
+const REST: f32 = 10.0;
+
+impl Falling {
+    /// Stelle am liegenden Stamm in Reichweite von `p`, solange er nicht durchsucht ist.
+    pub fn reach(&self, w: &World, p: Vec3) -> Option<Vec3> {
+        if self.searched || self.rest >= REST {
+            return None;
+        }
+        let l = flat(p - self.tree.pos).dot(self.dir).clamp(0.6, 4.2);
+        let q = flat(self.tree.pos) + self.dir * l;
+        let at = vec3(q.x, w.height(q.x, q.y), q.y);
+        (at.distance(p) < 1.8).then_some(at)
+    }
 }
 
 /// Geworfener Stein.
@@ -70,6 +90,8 @@ pub struct Stone {
     pub life: f32,
     /// Wie oft er übers Wasser gehüpft ist.
     pub skips: u32,
+    /// Mit der Zwille geschossen
+    pub sling: bool,
 }
 
 /// Was ein Stein gerade getroffen hat, für Partikel.
@@ -83,6 +105,12 @@ pub enum Hit {
     Stone,
     Metal,
     Paint,
+    Mud,
+    /// Schlamm auf eine Kuh
+    Cow,
+    Tin,
+    /// Eine Wasserbombe platzt
+    Splash,
 }
 
 /// Gegrabenes Loch, `depth` zählt die Spatenstiche.
@@ -147,11 +175,20 @@ impl Duck {
 }
 
 /// Fliegende Farbkugel.
+/// Was in einem Geschoss steckt.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Fill {
+    Paint,
+    Mud,
+    Water,
+}
+
 pub struct Pellet {
     pub pos: Vec3,
     pub vel: Vec3,
     pub color: usize,
     pub life: f32,
+    pub fill: Fill,
 }
 
 /// Herausgebrochener Stein oder zersplittertes Brett.
@@ -214,6 +251,27 @@ pub struct Things {
     /// Hier wurde gerade ein Versteck frei.
     pub bared: Option<Vec3>,
     pub meadow: Option<crate::mountain::Meadow>,
+    /// Schlammlöcher und Kuhfladen
+    pub puddles: Vec<Vec3>,
+    pub pats: Vec<crate::mess::Pat>,
+    pub fungi: Vec<crate::fungus::Fungus>,
+    /// Ausgelegte Nüsse und Skulpturen
+    pub feasts: Vec<crate::fun::Feast>,
+    pub statues: Vec<crate::fun::Statue>,
+    pub park: crate::park::Park,
+    /// Turm mit Wendeltreppe
+    pub spire: Option<crate::bird::Spire>,
+    /// Schlauchboot, Felsen und Münzen im Fluss
+    pub raft: Option<crate::river::Raft>,
+    /// Zugefrorene Seen und Löcher darin
+    pub ice: Vec<crate::ice::Ice>,
+    pub ice_holes: Vec<crate::ice::Hole>,
+    /// Bank mit dem Dosenturm
+    pub stall: Option<crate::cans::Stall>,
+    /// Baumhaus, Wipfelpfad und Hochseilgarten
+    pub forest: Option<crate::canopy::Forest>,
+    /// Hier sind gerade Wasserbomben geplatzt.
+    pub splashes: Vec<Vec3>,
     pub tower: Option<Spot>,
     /// Körper der festen Bauten: Form, Lage, Reichweite
     pub builds: Vec<(Model, Mat4, f32)>,
@@ -231,6 +289,12 @@ pub struct Things {
 
 fn overlaps(a: Vec3, b: Vec3) -> bool {
     (a.x - b.x).abs() < SIZE - 0.01 && (a.z - b.z).abs() < SIZE - 0.01 && (a.y - b.y).abs() < SIZE - 0.05
+}
+
+impl Fill {
+    fn hit(self) -> Hit {
+        match self { Fill::Paint => Hit::Paint, Fill::Mud => Hit::Mud, Fill::Water => Hit::Splash }
+    }
 }
 
 impl Things {
@@ -276,6 +340,9 @@ impl Things {
             roof: false,
         }));
         self.solids.extend(self.tower.iter().filter(|t| near(t.pos)).flat_map(tower_solids));
+        self.solids.extend(self.park.solids().filter(|s| s.mid.distance(center) < 75.0));
+        self.solids.extend(self.stall.iter().filter(|s| near(s.spot)).map(|s| s.solid()));
+        self.solids.extend(self.forest.iter().filter(|f| crate::canopy::distance(&f.spot, center) < 75.0).flat_map(|f| f.solids()));
         self.solids.extend(self.vehicles.iter().enumerate().filter(|(i, v)| near(v.pos) && self.driven != Some(*i)).map(|(_, v)| v.solid()));
     }
 
@@ -305,13 +372,13 @@ impl Things {
 
     /// Lauffläche einer Brücke unter `p`.
     pub fn deck(&self, p: Vec3, extra: f32) -> Option<f32> {
-        self.bridges.iter().filter_map(|b| b.top(flat(p), extra)).find(|y| p.y > y - 0.45)
+        self.bridges.iter().filter_map(|b| b.top(flat(p), extra)).chain(self.forest.as_ref().and_then(|f| f.top(p, extra))).chain(self.park.top(p)).chain(self.frozen(p)).chain(self.spire.as_ref().and_then(|s| s.top(p))).find(|y| p.y > y - 0.45)
     }
 
     /// Schießt eine Farbkugel ab.
     pub fn shoot(&mut self, pos: Vec3, dir: Vec3, color: usize) {
         if self.pellets.len() < 60 {
-            self.pellets.push(Pellet { pos, vel: dir * 42.0, color: color % COLORS, life: 2.5 });
+            self.pellets.push(Pellet { pos, vel: dir * 42.0, color: color % COLORS, life: 2.5, fill: Fill::Paint });
         }
     }
 
@@ -320,12 +387,26 @@ impl Things {
         pellets.retain_mut(|p| {
             p.life -= dt;
             // Fliegt zunächst gerade, dann im Bogen
-            if p.life < 2.1 {
+            if p.fill != Fill::Paint || p.life < 2.1 {
                 p.vel.y -= G * dt;
             }
             let to = p.pos + p.vel * dt;
+            if let Some(at) = self.stall.as_mut().and_then(|q| q.knock(p.pos, to, p.vel, 0.05, false)) {
+                self.hits.extend([(at, Hit::Tin), (at, p.fill.hit())]);
+                return false;
+            }
+            if p.fill != Fill::Paint && let Some(c) = self.cows.iter_mut().find(|c| (to - c.pos - Vec3::Y * 1.1).length() < 0.8) {
+                c.flee();
+                self.hits.extend([(to, Hit::Cow), (to, p.fill.hit())]);
+                return false;
+            }
             if let Some(c) = self.trace(w, p.pos, to, None) {
                 if c.on == On::Ground && c.at.y < WATER {
+                    return false;
+                }
+                if p.fill == Fill::Water {
+                    self.hits.push((c.at, Hit::Splash));
+                    self.splashes.push(c.at);
                     return false;
                 }
                 let k = hash((c.at.x * 90.0) as i32, (c.at.z * 90.0) as i32, 5);
@@ -336,8 +417,9 @@ impl Things {
                 };
                 let art = p.color + COLORS * (k as usize >> 8 & 1);
                 debug_assert!(art < SPLATS);
+                let (art, size) = if p.fill == Fill::Mud { (MUD + (k as usize >> 8 & 1), size * 1.5) } else { (art, size) };
                 self.stamp(w, &c, -c.n, Vec2::splat(size), art, 3);
-                self.hits.push((c.at, Hit::Paint));
+                self.hits.push((c.at, p.fill.hit()));
                 // Leichtes bekommt einen kleinen Stoß
                 if let On::Ball(i) = c.on {
                     self.balls[i].vel += p.vel * 0.05 + Vec3::Y * 0.6;
@@ -390,7 +472,7 @@ impl Things {
     }
 
     pub fn fell(&mut self, tree: Prop, dir: Vec2) {
-        self.falling.push(Falling { tree, dir, angle: 0.02, spin: 0.3, rest: 7.0 });
+        self.falling.push(Falling { tree, dir, angle: 0.02, spin: 0.3, rest: REST, searched: false });
     }
 
     /// Lässt Bäume kippen; liefert, wo gerade einer aufschlägt.
@@ -525,7 +607,7 @@ impl Things {
         if self.stones.len() >= 40 {
             self.stones.remove(0);
         }
-        self.stones.push(Stone { pos, vel, life: 10.0, skips: 0 });
+        self.stones.push(Stone { pos, vel, life: 10.0, skips: 0, sling: false });
     }
 
     pub fn update_stones(&mut self, w: &World, dt: f32) {
@@ -548,7 +630,12 @@ impl Things {
         }
         let above = s.pos.y > WATER;
         s.vel.y -= G * dt;
+        let from = s.pos;
         s.pos += s.vel * dt;
+        if let Some(at) = self.stall.as_mut().and_then(|q| q.knock(from, s.pos, s.vel, STONE_R, s.sling)) {
+            self.hits.push((at, Hit::Tin));
+            s.vel *= 0.5;
+        }
         let h = w.height(s.pos.x, s.pos.z);
         if above && s.pos.y <= WATER && h < WATER {
             self.hits.push((vec3(s.pos.x, WATER, s.pos.z), Hit::Water));
@@ -655,6 +742,8 @@ impl Things {
                 });
             }
             Spawn::Cow(p) => self.cows.push(crate::cow::Cow::new(p)),
+            Spawn::Mud(p) => self.puddles.push(p),
+            Spawn::Fungus(pos, kind) => self.fungi.push(crate::fungus::Fungus { pos, kind, gone: 0.0 }),
             Spawn::Duck(p) => self.ducks.push(Duck::new(p, p.x * 7.0)),
             Spawn::Wall(p, yaw, half, high, weak, seed) => {
                 self.walls.push(Wall::new(p, yaw, half, high, weak, seed));
@@ -678,7 +767,7 @@ impl Things {
                     if low && crate::world::hash((p.x * 8.0) as i32, (p.z * 8.0) as i32, 191).is_multiple_of(3) {
                         self.caches.push(Cache { pos: p, open: false });
                     }
-                    self.crates.push(Crate { pos: p, vy: 0.0, up: Vec3::Y, phase: p.x + p.z, paint: Vec::new() });
+                    self.crates.push(Crate { pos: p, vy: 0.0, up: Vec3::Y, phase: p.x + p.z, paint: Vec::new(), hits: 0 });
                 }
             }
         }

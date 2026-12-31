@@ -59,6 +59,8 @@ pub struct Point {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PropKind {
     Tree,
+    /// Obstbaum mit reifen Früchten; abgeerntet ist er ein `Tree`.
+    Fruit,
     Autumn,
     Pine,
     Bush,
@@ -82,7 +84,7 @@ impl Prop {
     /// Radius des Hindernisses (Baumstämme), 0 = durchlässig.
     pub fn solid(&self) -> f32 {
         match self.kind {
-            PropKind::Tree | PropKind::Autumn => 0.28,
+            PropKind::Tree | PropKind::Fruit | PropKind::Autumn => 0.28,
             PropKind::Pine => 0.22,
             _ => 0.0,
         }
@@ -175,6 +177,8 @@ pub struct Places {
     pub hill: Option<Spot>,
     /// Mitte der Gänseblümchenwiese
     pub meadow: Spot,
+    /// Baumhaus, von dort nach beiden Seiten Wipfelpfad und Hochseilgarten
+    pub forest: Spot,
 }
 
 impl Spot {
@@ -198,9 +202,12 @@ pub struct World {
     /// Axthiebe je Baum (Chunk, Nummer); ab `CHOPS` steht nur noch ein Stumpf.
     chops: HashMap<PropId, u32>,
     picked: HashSet<PropId>,
+    /// Abgeerntete Obstbäume
+    harvested: HashSet<PropId>,
     /// Chunks, deren Bälle und Kisten schon ausgelegt wurden.
     spawned: HashSet<(i32, i32)>,
     pub spawns: Vec<Spawn>,
+    pub river: Option<crate::river::River>,
 }
 
 pub enum Spawn {
@@ -210,6 +217,9 @@ pub enum Spawn {
     Target(Vec2),
     Duck(Vec3),
     Cow(Vec3),
+    /// Schlammloch
+    Mud(Vec3),
+    Fungus(Vec3, crate::fungus::Magic),
     /// Mauerstück: Fuß, Drehung, halbe Länge, Höhe, brüchig, Zufall
     Wall(Vec3, f32, f32, f32, bool, u32),
     /// Autowrack: Ort, Drehung, Bodennormale, Zufall
@@ -235,8 +245,10 @@ impl World {
             chunks: HashMap::new(),
             chops: HashMap::new(),
             picked: HashSet::new(),
+            harvested: HashSet::new(),
             spawned: HashSet::new(),
             spawns: Vec::new(),
+            river: None,
         };
         // Von jeder Sportart liegt ein Platz offen vor dem Startpunkt, alle auf einer Höhe.
         let h = w.natural(0, 0).rim.max(2.5);
@@ -248,6 +260,10 @@ impl World {
         let r = w.natural(21, -34).h.max(2.5);
         w.start_relics.push(Relic { center: vec2(21.0, -34.0), h: r, yaw: -0.55, ruin: true, seed: seed ^ 5 });
         w.places = Some(w.find_places());
+        w.river = w.find_river();
+        if let Some((a, b)) = w.river.as_ref().and_then(|r| r.bridge(&|q| w.height(q.x, q.y))) {
+            w.spawns.push(Spawn::Bridge(a, b));
+        }
         // Ein Golfball gleich am Start, zum weiten Abschlagen
         let y = w.height(2.5, -1.5);
         w.spawns.push(Spawn::Ball(vec3(2.5, y, -1.5), Kind::Golf));
@@ -261,9 +277,24 @@ impl World {
         self.places.as_ref().expect("Orte stehen nach World::new fest")
     }
 
+    /// Ein Fluss, der allen Orten und Plätzen am Start aus dem Weg geht.
+    fn find_river(&self) -> Option<crate::river::River> {
+        let q = self.places();
+        let far = |p: Vec2| {
+            [q.garage, q.cave, q.boat, q.tower].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > 25.0)
+                && vec2(q.meadow.pos.x, q.meadow.pos.z).distance(p) > mountain::MEADOW + 9.0
+                && crate::canopy::distance(&q.forest, p) > 13.0
+                && p.length() > 40.0
+                && self.start_sites.iter().all(|s| s.center.distance(p) > SITE_R + 14.0)
+                && self.start_relics.iter().all(|s| s.center.distance(p) > 19.0)
+                && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 10.0)
+        };
+        crate::river::River::find(self.seed, &|p| self.natural(p.x.round() as i32, p.y.round() as i32).h, &far)
+    }
+
     /// Weit genug weg von Garage, Höhle, Boot und Sprungturm?
     fn apart(&self, p: Vec2, r: f32) -> bool {
-        self.places.is_none_or(|q| [q.garage, q.cave, q.boat, q.tower, q.meadow].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > r) && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 20.0))
+        self.river.as_ref().is_none_or(|q| q.off(p) > r) && self.places.is_none_or(|q| [q.garage, q.cave, q.boat, q.tower, q.meadow].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > r) && crate::canopy::distance(&q.forest, p) > r && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 20.0))
     }
 
     /// Geht in wachsenden Ringen um den Start, bis `ok` etwas liefert.
@@ -386,7 +417,18 @@ impl World {
             let even = (0..24).all(|k| { let q = at(p + Vec2::from_angle(k as f32 * 0.785) * (4.0 + (k / 8) as f32 * 3.5)); (q.h - h).abs() < 1.3 && q.rim - q.h < 0.05 });
             (h > 2.4 && even && away(p, &old.map(|p| (p, 27.0))) && top.is_none_or(|t| t.distance(p) > mountain::FOOT + 14.0)).then(|| Spot { pos: ground(p), dir: vec2(0.0, -1.0), top: 0.0 })
         });
-        Places { garage, cave, boat, tower, hill, meadow }
+        // Kletterwald: ein langer, halbwegs ebener Streifen
+        let forest = self.ring(46.0, 4.0, |p| {
+            (0..12).map(|k| Spot { pos: ground(p), dir: Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_6), top: 0.0 }).find(|s| {
+                let far = |q: Vec2, r: f32| crate::canopy::distance(s, q) > r;
+                let clear = far(Vec2::ZERO, 16.0) && self.start_sites.iter().all(|q| far(q.center, 17.0)) && self.start_relics.iter().all(|q| far(q.center, 12.0));
+                clear
+                    && old.iter().chain([&meadow.pos]).all(|q| far(vec2(q.x, q.z), 24.0))
+                    && top.is_none_or(|t| far(t, mountain::FOOT + 14.0))
+                    && crate::canopy::fits(s, &|q| { let q = at(q); (q.h, q.rim) })
+            })
+        });
+        Places { garage, cave, boat, tower, hill, meadow, forest }
     }
 
     /// Alle Sportplätze, deren Mitte höchstens `r` entfernt ist.
@@ -494,12 +536,17 @@ impl World {
                 }
             }
             let l = q.tower.local(at);
+            // Auf der Seite der Wasserrutsche reicht das tiefe Becken weiter
+            let l = vec2(if l.x < 0.0 { l.x / 1.8 } else { l.x }, l.y);
             if l.x.abs() < 8.0 && (1.0..20.0).contains(&l.y) {
                 // Unter den Sprungbrettern ist der See tief
                 let k = smooth(1.8, 5.5, l.y) * (1.0 - smooth(13.0, 19.0, l.y)) * (1.0 - smooth(4.5, 7.5, l.x.abs()));
                 p.h += (p.h.min(-3.9) - p.h) * k;
                 p.rim = if k > 0.0 { p.h } else { p.rim };
             }
+        }
+        if let Some(h) = self.river.as_ref().and_then(|r| r.carve(vec2(x as f32, z as f32), p.h)) {
+            (p.h, p.rim) = (h, h);
         }
         p
     }
@@ -579,6 +626,7 @@ impl World {
                 match k2 >> 27 {
                     0..=12 => PropKind::Pine,
                     13..=17 => PropKind::Autumn,
+                    28..=31 => PropKind::Fruit,
                     _ => PropKind::Tree,
                 }
             } else if p < 0.34 && !meadow {
@@ -593,7 +641,7 @@ impl World {
             // Im Schnee stehen nur Tannen und Felsen
             let kind = match kind {
                 k if self.snow(vec2(wx, wz)) < 0.4 => k,
-                PropKind::Tree | PropKind::Autumn | PropKind::Pine => PropKind::Pine,
+                PropKind::Tree | PropKind::Fruit | PropKind::Autumn | PropKind::Pine => PropKind::Pine,
                 PropKind::Rock => PropKind::Rock,
                 _ => continue,
             };
@@ -618,6 +666,11 @@ impl World {
                 c.props[*i].kind = PropKind::Gone;
             }
         }
+        for (x, z, i) in &self.harvested {
+            if (*x, *z) == (cx, cz) && c.props[*i].kind == PropKind::Fruit {
+                c.props[*i].kind = PropKind::Tree;
+            }
+        }
         c
     }
 
@@ -625,9 +678,12 @@ impl World {
     fn cleared(&self, p: Vec2, low: bool) -> bool {
         let q = self.places();
         let t = q.tower.local(p);
+        if self.river.as_ref().is_some_and(|r| r.off(p) < if low { 5.0 } else { 7.0 }) {
+            return true;
+        }
         // Vor der Höhle darf es weiter hinten zuwachsen
         let room = |s: &Spot, yard: f32| { let g = s.local(p); g.x.abs() < 5.2 && (if low { -1.0 } else { yard }..9.2).contains(&g.y) };
-        room(&q.garage, -13.0) || room(&q.cave, -6.0) || q.hill.is_some_and(|s| mountain::cleared(s.local(p))) || q.meadow.local(p).length() < mountain::MEADOW + 0.8 || p.distance(JUKEBOX) < 1.7 || (!low && t.x.abs() < 4.5 && (-6.0..12.0).contains(&t.y))
+        room(&q.garage, -13.0) || room(&q.cave, -6.0) || q.hill.is_some_and(|s| mountain::cleared(s.local(p))) || q.meadow.local(p).length() < mountain::MEADOW + 0.8 || p.distance(JUKEBOX) < 1.7 || crate::canopy::cleared(&q.forest, p, low) || (!low && t.x.abs() < 4.5 && (-6.0..12.0).contains(&t.y))
     }
 
     /// Wie viel Schnee liegt hier (0..1)?
@@ -679,6 +735,28 @@ impl World {
             }
             out.extend(herd.into_iter().map(Spawn::Cow));
         }
+        // Ab und zu ein Schlammloch in einer Mulde ohne Bäume und Büsche
+        let k = hash(cx, cz, self.seed ^ 71);
+        if k.is_multiple_of(5) {
+            let spot = (0..12).find_map(|i| {
+                let q = hash(cx * 11 + i, cz * 31, self.seed ^ 72);
+                let at = vec2((cx * CHUNK) as f32 + 4.0 + unit(q) * 24.0, (cz * CHUNK) as f32 + 4.0 + unit(q >> 7 ^ q << 11) * 24.0);
+                let far = relics.iter().all(|r| r.center.distance(at) > r.room() + 3.0) && sites.iter().all(|s| s.center.distance(at) > SITE_R + 3.0);
+                (far && at.length() > 62.0).then(|| self.level(at, crate::mess::PIT)).flatten()
+            });
+            out.extend(spot.map(Spawn::Mud));
+        }
+        // Pilze, einzeln verstreut
+        let k = hash(cx, cz, self.seed ^ 73);
+        for i in 0..(k % 4) as i32 - 1 {
+            let q = hash(cx * 17 + i, cz * 37, self.seed ^ 74);
+            let at = vec2((cx * CHUNK) as f32 + 1.0 + unit(q) * 30.0, (cz * CHUNK) as f32 + 1.0 + unit(q >> 7 ^ q << 11) * 30.0);
+            let (h, rim, _) = self.sample(at.x, at.y);
+            let far = relics.iter().all(|r| r.center.distance(at) > r.room()) && sites.iter().all(|s| s.center.distance(at) > SITE_R);
+            if far && h > 0.6 && rim - h < 0.05 && self.snow(at) < 0.05 && self.slope(at.x, at.y, 0.4).length() < 0.6 && !self.cleared(at, true) {
+                out.push(Spawn::Fungus(vec3(at.x, h, at.y), crate::fungus::Magic::ALL[(q >> 13) as usize % 3]));
+            }
+        }
         // In jedem dritten Stück hat jemand eine Quietscheente verloren
         let k = hash(cx, cz, self.seed ^ 21);
         if k.is_multiple_of(3) {
@@ -716,6 +794,72 @@ impl World {
         }
         out.extend(self.find_bridge(cx, cz));
         self.spawns.extend(out);
+    }
+
+    /// Ebene, trockene Stelle mit Halbmesser `r`, auf der höchstens Gras und Blumen wachsen.
+    pub fn level(&self, p: Vec2, r: f32) -> Option<Vec3> {
+        let (h, rim, _) = self.sample(p.x, p.y);
+        let even = (0..16).all(|k| {
+            let q = p + Vec2::from_angle(k as f32 * 0.785) * r * if k < 8 { 0.55 } else { 1.1 };
+            let s = self.sample(q.x, q.y);
+            (s.0 - h).abs() < 0.28 && s.1 - s.0 < 0.05
+        });
+        let (cx, cz) = chunk_of(p.x, p.y);
+        let free = |q: &Prop| matches!(q.kind, PropKind::Grass | PropKind::Flower | PropKind::Gone) || vec2(q.pos.x, q.pos.z).distance(p) > r + 1.2;
+        let open = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))).filter_map(|k| self.chunks.get(&k)).all(|c| c.props.iter().all(free));
+        (h > 0.6 && rim - h < 0.05 && even && open && !self.cleared(p, false) && self.snow(p) < 0.05).then_some(vec3(p.x, h, p.y))
+    }
+
+    /// Platz für etwas Neues nahe dem Start, abseits der Sportplätze, Ruinen und Laufwege dorthin.
+    pub fn free_spot(&self, turn: u32, from: f32, r: f32, taken: &[Vec3]) -> Option<Vec3> {
+        self.free_place(turn, from, r, taken, Some)
+    }
+
+    /// Wie `free_spot`; `fit` prüft den Platz genauer und macht daraus, was gebraucht wird.
+    pub fn free_place<T>(&self, turn: u32, from: f32, r: f32, taken: &[Vec3], fit: impl Fn(Vec3) -> Option<T>) -> Option<T> {
+        let start = unit(hash(turn as i32, 7, self.seed)) * std::f32::consts::TAU;
+        let away = |p: Vec2, a: Vec2, d: f32| p.distance(a) > d + r;
+        (0..24).map(|k| from + k as f32 * 2.0).take_while(|l| *l < 60.0).find_map(|l| {
+            (0..32).find_map(|k| {
+                let p = Vec2::from_angle(start + k as f32 / 32.0 * std::f32::consts::TAU) * l;
+                // Zwischen Start und den ersten Plätzen bleibt der Weg frei
+                let lane = self.start_sites.iter().all(|s| { let t = (p.dot(s.center) / s.center.length_squared()).clamp(0.0, 1.0); away(p, s.center * t, 3.0) });
+                let ok = lane && self.apart(p, 18.0) && taken.iter().all(|q| away(p, vec2(q.x, q.z), 4.0)) && self.sites_near(p, SITE_R + 2.0 + r).is_empty() && self.relics_near(p, 8.0 + r).is_empty();
+                ok.then(|| self.level(p, r)).flatten().and_then(&fit)
+            })
+        })
+    }
+
+    /// Kein Sportplatz, keine Ruine und kein besonderer Ort im Umkreis `r`.
+    pub fn vacant(&self, p: Vec2, r: f32) -> bool {
+        let lane = self.start_sites.iter().all(|s| { let t = (p.dot(s.center) / s.center.length_squared()).clamp(0.0, 1.0); p.distance(s.center * t) > r + 3.0 });
+        lane && self.apart(p, 15.0 + r) && self.sites_near(p, SITE_R + 2.0 + r).is_empty() && self.relics_near(p, 8.0 + r).is_empty() && !self.cleared(p, false) && self.snow(p) < 0.05
+    }
+
+    /// Entfernt Gras und Blumen um `at`.
+    pub fn mow(&mut self, at: Vec3, r: f32) {
+        self.weed(at, r, false);
+    }
+
+    /// Rodet alles um `at`, auch Bäume und Felsen.
+    pub fn grub(&mut self, at: Vec3, r: f32) {
+        self.weed(at, r, true);
+    }
+
+    fn weed(&mut self, at: Vec3, r: f32, all: bool) {
+        let (cx, cz) = chunk_of(at.x, at.z);
+        for key in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))) {
+            let Some(c) = self.chunks.get_mut(&key) else { continue };
+            let mut cut = false;
+            for (i, q) in c.props.iter_mut().enumerate() {
+                if (all || matches!(q.kind, PropKind::Grass | PropKind::Flower)) && q.kind != PropKind::Gone && vec2(q.pos.x - at.x, q.pos.z - at.z).length() < r {
+                    q.kind = PropKind::Gone;
+                    self.picked.insert((key.0, key.1, i));
+                    cut = true;
+                }
+            }
+            c.rev += cut as u32;
+        }
     }
 
     /// Sucht in einem Landschaftsstück eine schmale Stelle der Schlucht für eine Brücke.
@@ -856,6 +1000,22 @@ impl World {
             .filter(|(_, f)| f.kind == PropKind::Reed && near(f).length() < 1.9 && (f.pos.y - p.y).abs() < 1.4 && near(f).dot(face) > -0.3)
             .min_by(|a, b| near(a.1).length().total_cmp(&near(b.1).length()))
             .map(|(id, f)| (id, f.pos))
+    }
+
+    /// Obstbaum mit Früchten direkt vor der Figur.
+    pub fn fruit_near(&self, p: Vec3, face: Vec2) -> Option<(PropId, Vec3)> {
+        self.tree_near(p, face).filter(|(id, _)| self.chunks.get(&(id.0, id.1)).is_some_and(|c| c.props[id.2].kind == PropKind::Fruit))
+    }
+
+    /// Erntet einen Obstbaum ab; liefert ihn, wenn noch etwas daran hing.
+    pub fn harvest(&mut self, id: PropId) -> Option<Prop> {
+        let c = self.chunks.get_mut(&(id.0, id.1))?;
+        let t = c.props.get_mut(id.2).filter(|t| t.kind == PropKind::Fruit)?;
+        let tree = *t;
+        t.kind = PropKind::Tree;
+        c.rev += 1;
+        self.harvested.insert(id);
+        Some(tree)
     }
 
     /// Merkt sich einen durchsuchten Busch; false, wenn er es schon war.

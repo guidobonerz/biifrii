@@ -27,6 +27,19 @@ const PAGES: &[(&str, &[Row])] = &[
         Key("START", "P, ESC", "PAUSE"),
         Key("START, DANN X", "O, F2", "SETUP"),
     ]),
+    ("KINDERZIMMER", &[
+        Head("ANFANG"),
+        Line("DAS SPIEL BEGINNT IN EINEM TRISTEN ZIMMER."),
+        Line("AUF DEM SCHREIBTISCH LIEGT EIN ZETTEL MIT RÄTSEL."),
+        Key("X", "F, LINKE MAUST.", "BENUTZEN, ÖFFNEN"),
+        Key("STEUERKREUZ", "MAUSRAD", "ANDERES DING DANEBEN"),
+        Head("HINAUS"),
+        Line("SCHREIB DIE LÖSUNG AUF, DANN ÖFFNET SICH ETWAS."),
+        Head("ZURÜCK"),
+        Line("SPRÜH EIN GROSSES X AN EINE WAND."),
+        Head("JUNGE ODER MÄDCHEN"),
+        Line("MAL DICH MIT DEM STIFT NEU, ODER WÄHL IM SETUP."),
+    ]),
     ("UNTERWEGS", &[
         Head("KLETTERN"),
         Line("LAUF EINFACH GEGEN EINE FELSWAND ODER LEITER."),
@@ -184,6 +197,133 @@ const PAGES: &[(&str, &[Row])] = &[
         Key("L-STICK LEICHT", "SHIFT", "IM SCHRITT"),
         Key("A ODER X", "LEERTASTE ODER F", "ABSTEIGEN"),
     ]),
+    ("ZWILLE UND OBST", &[
+        Head("ZWILLE BAUEN"),
+        Line("FÄLLE BÄUME UND DURCHSUCHE SIE MIT AKTION, BIS DU"),
+        Line("EINE ASTGABEL HAST. EIN GUMMIBAND STECKT IM BODEN"),
+        Line("ODER IM GEBÜSCH. HAST DU BEIDES, BAUT AKTION SIE."),
+        Head("DOSENTURM"),
+        Line("EINER STEHT NICHT WEIT VOM START. AKTION HALTEN,"),
+        Line("ZIELEN UND LOSLASSEN. ER STELLT SICH WIEDER AUF."),
+        Head("OBSTBÄUME"),
+        Line("ÄPFEL, BIRNEN UND PFLAUMEN HÄNGEN HOCH. FINDE IM"),
+        Line("BODEN ODER IM GEBÜSCH EINEN OBSTPFLÜCKER."),
+        Line("OBST KANNST DU AUS DEM INVENTAR ESSEN."),
+    ]),
+    ("SCHLAMM UND KUHFLADEN", &[
+        Head("SCHLAMMLOCH"),
+        Line("AM RAND NIMMT AKTION SCHLAMM AUF. IN DER HAND"),
+        Line("WIRFST DU IHN MIT AKTION."),
+        Line("IN DER MITTE WÄLZT DU DICH MIT LEEREN HÄNDEN."),
+        Line("IM WASSER WIRST DU WIEDER SAUBER."),
+        Head("KUHFLADEN"),
+        Line("KÜHE LASSEN MANCHMAL EINEN FALLEN. MIT BÖLLER UND"),
+        Line("ZÜNDHÖLZERN SPRENGST DU IHN. DANN SCHNELL WEG!"),
+        Head("BÖLLER UND ZÜNDHÖLZER"),
+        Line("BÖLLER STECKEN IM BODEN ODER IM GEBÜSCH. HAST DU"),
+        Line("EINEN, FINDEST DU IM GEBÜSCH AUCH ZÜNDHÖLZER."),
+    ]),
+    ("TAGS SPRÜHEN", &[
+        Head("SPRÜHDOSE"),
+        Line("SIE STECKT IM BODEN. NIMM SIE IN DIE HAND UND"),
+        Line("STELL DICH VOR MAUER, FELS, WRACK ODER KISTE."),
+        Head("FREIHÄNDIG"),
+        Key("X", "F", "ANFANGEN, HALTEN: SPRÜHEN"),
+        Key("L-STICK", "WASD", "ZIELEN"),
+        Key("STEUERKREUZ", "MAUSRAD", "FARBE WÄHLEN"),
+        Key("RT", "R", "FERTIGES MOTIV"),
+        Key("A", "LEERTASTE", "FERTIG"),
+    ]),
+    ("KLETTERWALD", &[
+        Head("BAUMHAUS"),
+        Line("DIE LEITER FÜHRT HINAUF. AM GELÄNDER WIRFST DU"),
+        Line("WASSERBOMBEN AUF DIE ZIELSCHEIBE. LÄNGER HALTEN"),
+        Line("WIRFT WEITER."),
+        Head("BAUMWIPFELPFAD"),
+        Line("VOM BAUMHAUS NACH RECHTS BIS ZUM AUSGUCK."),
+        Head("HOCHSEILGARTEN"),
+        Line("NACH LINKS: WACKELBRÜCKE, DRAHTSEIL, BALKEN."),
+        Line("AUF DEM SEIL STEUERST DU SEITLICH DAGEGEN."),
+        Line("ÜBER DIE BALKEN SPRINGST DU. EIN SEIL SICHERT DICH."),
+        Line("AM ENDE BRINGT DICH DIE SEILRUTSCHE HINUNTER."),
+    ]),
+    ("KISTEN UND TIERE", &[
+        Head("KISTEN ZERSCHLAGEN"),
+        Line("ZWEI SCHLÄGE MIT HAMMER ODER SCHLÄGER. ES STECKT"),
+        Line("IMMER ETWAS DARIN: EINE MÜNZE ODER EIN GERÄT."),
+        Head("NÜSSE"),
+        Line("LEG SIE AN EINEN BAUM UND GEH EIN STÜCK WEG."),
+        Line("VÖGEL UND EICHHÖRNCHEN KOMMEN. RENNEN VERSCHEUCHT SIE."),
+        Head("SKULPTUREN"),
+        Line("MIT DEM MEISSEL VOR EINEM FELSEN AKTION HALTEN."),
+        Line("DAS MOTIV WECHSELST DU BEI DEN ERSTEN SCHLÄGEN."),
+    ]),
+    ("FREIZEITPARK", &[
+        Head("TRAMPOLIN"),
+        Line("SPRUNGTASTE HALTEN: ES GEHT IMMER HÖHER. OBEN"),
+        Line("KURZ TIPPEN MACHT EINEN SALTO."),
+        Key("X, Y, B", "F, G, C", "ANDERE KUNSTSTÜCKE"),
+        Head("TORWAND"),
+        Line("AM BALL AKTION HALTEN, MIT DEM STICK ZIELEN,"),
+        Line("LOSLASSEN. DREI LÖCHER, OBEN GIBT ES AM MEISTEN."),
+        Head("WASSERRUTSCHE"),
+        Line("SIE BEGINNT OBEN AUF DEM SPRUNGTURM."),
+        Head("BUNGEE"),
+        Line("MIT DEM GUMMISEIL MITTEN AUF EINER BRÜCKE."),
+        Line("AKTION ZIEHT DICH WIEDER HOCH."),
+    ]),
+    ("EIS", &[
+        Head("SEE ZUFRIEREN"),
+        Line("EISZAPFEN STECKEN IN KISTEN, BÜSCHEN UND IM BODEN."),
+        Line("WIRF EINEN VOM UFER AUS INS WASSER."),
+        Head("SCHLITTSCHUHLAUFEN"),
+        Line("LAUF EINFACH AUFS EIS. BREMSEN BRAUCHT PLATZ."),
+        Head("EISANGELN"),
+        Line("DREI HAMMERSCHLÄGE MACHEN EIN LOCH INS EIS."),
+        Line("NIMM DIE ANGEL IN DIE HAND UND WIRF SIE HINEIN."),
+        Line("DRÜCK AKTION, SOBALD EINER ANBEISST."),
+    ]),
+    ("FLIEGEN", &[
+        Head("VOGELTURM"),
+        Line("LAUF DIE WENDELTREPPE HINAUF UND TRITT OBEN AUF"),
+        Line("DEN KREIS: DU WIRST ZUM VOGEL."),
+        Head("RINGE"),
+        Line("DER ROTE IST DER NÄCHSTE. JEDER RING ZÄHLT MEHR"),
+        Line("UND SCHENKT DIR ZEIT."),
+        Head("ABSPRINGEN"),
+        Line("AKTION BEENDET DEN FLUG AM FALLSCHIRM."),
+    ]),
+    ("RAFTING", &[
+        Head("SCHLAUCHBOOT"),
+        Line("ES LIEGT AM UFER, WO DER FLUSS BEGINNT."),
+        Line("STEIG EIN, DIE STRÖMUNG NIMMT DICH MIT."),
+        Head("STEUERN"),
+        Line("MIT DEM STICK AN DEN FELSEN VORBEI UND DIE"),
+        Line("MÜNZEN EINSAMMELN. OHNE KRATZER ZÄHLT DOPPELT."),
+        Line("SPRINGEN BRICHT DIE FAHRT AB."),
+    ]),
+    ("TAUCHHÖHLE", &[
+        Head("EINGANG"),
+        Line("AM GRUND DES SEES MIT DEM SPRUNGTURM. FOLGE DEN"),
+        Line("LUFTBLASEN UND TAUCH HINUNTER."),
+        Head("GROTTE"),
+        Line("AM ENDE DES GANGS WARTEN EINE TRUHE UND EINE LORE."),
+        Head("MINENACHTERBAHN"),
+        Line("EINSTEIGEN UND FESTHALTEN. SIE FÄHRT DURCH EINEN"),
+        Line("LOOPING BIS ANS LICHT."),
+    ]),
+    ("PILZE", &[
+        Head("ESSEN"),
+        Line("STELL DICH DAVOR UND DRÜCK AKTION. DIE WIRKUNG"),
+        Line("HÄLT 15 SEKUNDEN, DANACH WÄCHST ER NACH."),
+        Head("GELBGRÜN"),
+        Line("DU WIRST EIN DRACHE. AKTION HALTEN: FEUER SPEIEN."),
+        Line("DOSEN, KUHFLADEN UND LAGERFEUER MERKEN DAS."),
+        Head("BRAUNGRÜN"),
+        Line("DU BEKOMMST EINE LANGE NASE."),
+        Head("FLIEGENPILZ"),
+        Line("DU MACHST GROSSE AUGEN UND SITZT STAUNEND IM GRAS."),
+    ]),
     ("NACHT UND FEUERWERK", &[
         Head("TAG UND NACHT"),
         Line("IM SETUP WÄHLST DU TAG, NACHT ODER AUTOMATISCH."),
@@ -249,7 +389,8 @@ mod tests {
     /// Alles passt in die Zeile, jedes Zeichen gibt es in der Schrift, nichts läuft in die Fußzeile.
     #[test]
     fn pages_fit_and_are_readable() {
-        for (title, rows) in PAGES {
+        for (l, (title, rows)) in crate::lang::Lang::ALL.into_iter().flat_map(|l| PAGES.iter().map(move |p| (l, p))) {
+            crate::lang::set(l);
             let mut texts = vec![(*title, 36)];
             for r in *rows {
                 match r {
@@ -258,7 +399,8 @@ mod tests {
                 }
             }
             for (t, max) in texts {
-                assert!(t.chars().count() as i32 <= max, "zu lang: {t}");
+                let t = crate::lang::tr(t);
+                assert!(t.chars().count() as i32 <= max, "{l:?} zu lang: {t}");
                 for ch in t.chars().filter(|c| *c != ' ') {
                     assert!(glyph(ch) != 0, "{ch} fehlt in der Schrift: {t}");
                 }

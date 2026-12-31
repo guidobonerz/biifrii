@@ -7,6 +7,9 @@ use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound
 pub const TITLES: [&str; 7] = ["VOLLGAS", "DONNERWETTER", "STAHLGEWITTER", "FRECHDACHS", "WELLENREITER", "STAUBSTRASSE", "FINSTERWALD"];
 const LENGTH: f64 = 60.0; // Sekunden je Titel
 const VOLUME: f32 = 0.45;
+/// Klavier im Kinderzimmer, Regen davor
+const SAD: f32 = 0.60;
+const RAIN: f32 = 0.30;
 
 pub struct Music {
     effects: Vec<(Noise, Sound)>,
@@ -14,7 +17,13 @@ pub struct Music {
     running: bool,
     tracks: Vec<Sound>,
     now: usize,
+    /// Beginn des laufenden Titels; `MIN`: keiner läuft
     started: f64,
+    sad: Option<Sound>,
+    rain: Option<Sound>,
+    /// Klavier und Regen laufen, langsam eingeblendet (0..1)
+    gloomy: bool,
+    swell: f32,
     pub on: bool,
     /// Lautstärken aus dem Setup, 1 ist normal
     pub loud: f32,
@@ -185,6 +194,92 @@ fn motor(f: f32, rough: f32) -> Vec<f32> {
         .collect()
 }
 
+/// Langsames Klavierstück in a-Moll, sechzehn Takte, nahtlos wiederholbar.
+fn ballad() -> Vec<f32> {
+    use std::f32::consts::TAU;
+    /// Sekunden je Schlag
+    const BEAT: f32 = 0.86;
+    // Basston und Dreiklang je Takt
+    const AM: [i32; 4] = [45, 52, 57, 60];
+    const F: [i32; 4] = [41, 48, 53, 57];
+    const C: [i32; 4] = [48, 55, 60, 64];
+    const G: [i32; 4] = [43, 50, 55, 59];
+    const DM: [i32; 4] = [38, 45, 53, 57];
+    const E: [i32; 4] = [40, 47, 52, 56];
+    const BARS: [[i32; 4]; 16] = [AM, F, C, G, AM, F, DM, E, F, C, DM, AM, F, DM, E, AM];
+    // Melodie: Schlag im Stück, Ton
+    const TUNE: [(f32, i32); 38] = [
+        (0.0, 76), (3.0, 74), (4.0, 72), (7.0, 69), (8.0, 67), (10.0, 72), (11.0, 76), (12.0, 74),
+        (16.0, 76), (18.0, 81), (20.0, 79), (21.0, 77), (22.0, 76), (23.0, 72), (24.0, 74), (26.0, 77), (27.0, 76), (28.0, 71),
+        (32.0, 69), (33.0, 72), (34.0, 77), (36.0, 76), (39.0, 74), (40.0, 74), (41.0, 72), (42.0, 69), (44.0, 72),
+        (48.0, 81), (50.0, 79), (51.0, 77), (52.0, 77), (53.0, 76), (54.0, 74), (56.0, 76), (58.0, 74), (59.0, 71), (60.0, 69), (62.0, 64),
+    ];
+    let n = (64.0 * BEAT * RATE as f32) as usize;
+    let mut out = vec![0.0f32; n];
+    // Ein Klavierton; was über das Ende hinausklingt, klingt am Anfang weiter
+    let mut key = |beat: f32, note: i32, loud: f32, hold: f32| {
+        let f = 440.0 * 2f32.powf((note - 69) as f32 / 12.0);
+        let from = (beat * BEAT * RATE as f32) as usize;
+        for k in 0..(hold * RATE as f32) as usize {
+            let s = k as f32 / RATE as f32;
+            let tone: f32 = (1..6).map(|p| {
+                let p = p as f32;
+                (s * f * p * (1.0 + 0.0004 * p * p) * TAU).sin() * (-s * (0.7 + 0.55 * p)).exp() / p.powf(1.7)
+            }).sum();
+            out[(from + k) % n] += tone * loud * (s * 180.0).min(1.0) * ((hold - s) * 5.0).min(1.0);
+        }
+    };
+    for (i, bar) in BARS.iter().enumerate() {
+        let b = i as f32 * 4.0;
+        for (k, note) in [bar[0], bar[1], bar[2], bar[3], bar[2], bar[1], bar[2], bar[1]].into_iter().enumerate() {
+            key(b + k as f32 * 0.5, note, if k == 0 { 0.20 } else { 0.085 }, if k == 0 { 3.4 } else { 2.0 });
+        }
+    }
+    for (k, (beat, note)) in TUNE.into_iter().enumerate() {
+        // Nicht ganz im Takt, wie jemand, der nachdenkt
+        key(beat + 0.03 * (k % 3) as f32, note, 0.24, 3.2);
+    }
+    // Leerer Raum: ein paar leiser werdende Echos im Kreis
+    let dry = out.clone();
+    for (late, much) in [(0.043, 0.22), (0.097, 0.18), (0.171, 0.14), (0.263, 0.10), (0.389, 0.07)] {
+        let d = (late * RATE as f32) as usize;
+        for (k, s) in out.iter_mut().enumerate() {
+            *s += dry[(k + n - d) % n] * much;
+        }
+    }
+    out
+}
+
+/// Gleichmäßiger Regen mit einzelnen Tropfen am Blech, nahtlos wiederholbar.
+fn drizzle() -> Vec<f32> {
+    use std::f32::consts::TAU;
+    let (n, blend) = (RATE as usize * 6, RATE as usize / 2);
+    let mut soft = 0.0f32;
+    let raw: Vec<f32> = (0..n + blend)
+        .map(|k| {
+            let white = (crate::world::hash(k as i32, 3, 7) & 0xffff) as f32 / 32768.0 - 1.0;
+            soft += (white - soft) * 0.32;
+            soft * 0.42
+        })
+        .collect();
+    let mut out: Vec<f32> = (0..n)
+        .map(|k| {
+            // Der Überhang blendet in den Anfang über
+            let t = (k as f32 / blend as f32).min(1.0);
+            if k < blend { raw[k] * t.sqrt() + raw[n + k] * (1.0 - t).sqrt() } else { raw[k] }
+        })
+        .collect();
+    for i in 0..34 {
+        let h = crate::world::hash(i, 6, 7);
+        let (from, f) = (crate::world::unit(h) * n as f32, 900.0 + 1500.0 * crate::world::unit(h >> 8));
+        for k in 0..RATE as usize / 16 {
+            let s = k as f32 / RATE as f32;
+            out[(from as usize + k) % n] += (s * f * TAU).sin() * (-s * 90.0).exp() * 0.16 * (s * 900.0).min(1.0);
+        }
+    }
+    out
+}
+
 /// Leerlauf und volle Fahrt für Buggy und Boot.
 const MOTORS: [(f32, f32); 4] = [(28.0, 0.22), (76.0, 0.30), (22.0, 0.12), (54.0, 0.18)];
 
@@ -213,7 +308,7 @@ impl Music {
         }
     }
 
-    pub async fn load(time: f64, loud: f32, sound: f32) -> Self {
+    pub async fn load(loud: f32, sound: f32) -> Self {
         let mut tracks = Vec::new();
         let songs: [&[u8]; TITLES.len()] = [
             include_bytes!("../assets/rock1.ogg"),
@@ -244,9 +339,16 @@ impl Music {
                 Err(e) => eprintln!("Motor nicht ladbar: {e}"),
             }
         }
-        let m = Music { effects, motors, running: false, tracks, now: 0, started: time, on: true, loud, sound };
-        m.play();
-        m
+        let mut extra = [None, None];
+        for (slot, samples) in extra.iter_mut().zip([ballad(), drizzle()]) {
+            match load_sound_from_bytes(&wav(&samples)).await {
+                Ok(s) => *slot = Some(s),
+                Err(e) => eprintln!("Klavier oder Regen nicht ladbar: {e}"),
+            }
+        }
+        let [sad, rain] = extra;
+        // Was zuerst spielt, entscheidet der erste Aufruf von `update`
+        Music { effects, motors, running: false, tracks, now: 0, started: f64::MIN, sad, rain, gloomy: false, swell: 0.0, on: true, loud, sound }
     }
 
     fn play(&self) {
@@ -255,9 +357,34 @@ impl Music {
         }
     }
 
+    /// Trauriges Klavier und Regen, solange `gloomy` gilt; die Jukebox schweigt dann.
+    fn mope(&mut self, dt: f32, paused: bool) {
+        self.swell = (self.swell + dt * 0.6).min(1.0);
+        let quiet = if paused { 0.35 } else { 1.0 };
+        let music = if self.on { SAD * self.loud * self.swell * quiet } else { 0.0 };
+        for (s, volume) in [(&self.sad, music), (&self.rain, RAIN * self.sound * self.swell * quiet)] {
+            if let Some(s) = s {
+                if self.gloomy { set_sound_volume(s, volume) } else { play_sound(s, PlaySoundParams { looped: true, volume }) }
+            }
+        }
+        self.gloomy = true;
+    }
+
     /// Einmal pro Bild: Titel (`song` zählt an der Jukebox hoch) und Lautstärke (in der Pause leiser).
-    pub fn update(&mut self, time: f64, song: usize, toggle: bool, paused: bool) {
+    pub fn update(&mut self, time: f64, dt: f32, song: usize, toggle: bool, paused: bool, gloomy: bool) {
         self.on ^= toggle;
+        if gloomy {
+            if self.started != f64::MIN {
+                stop_sound(&self.tracks[self.now]);
+                self.started = f64::MIN;
+            }
+            self.mope(dt, paused);
+            return;
+        }
+        if std::mem::take(&mut self.gloomy) {
+            self.sad.iter().chain(&self.rain).for_each(stop_sound);
+            self.swell = 0.0;
+        }
         let want = song % self.tracks.len().max(1);
         if !self.tracks.is_empty() && (want != self.now || time - self.started >= LENGTH) {
             // Der gewählte Titel läuft, bis jemand eine Münze einwirft
@@ -285,6 +412,18 @@ mod tests {
             let jump = |a: f32, b: f32| (a - b).abs();
             let most = s.windows(2).map(|w| jump(w[0], w[1])).fold(0.0, f32::max);
             assert!(jump(s[s.len() - 1], s[0]) <= most + 0.01);
+        }
+    }
+
+    /// Klavier und Regen übersteuern nicht und laufen ohne Knacks von vorn los.
+    #[test]
+    fn piano_and_rain_loop() {
+        for (name, s, long) in [("Klavier", ballad(), 50.0), ("Regen", drizzle(), 5.0)] {
+            assert!(s.len() as f32 / RATE as f32 > long);
+            let peak = s.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+            assert!((0.25..1.3).contains(&peak), "{name}: Spitze {peak}");
+            let most = s.windows(2).map(|w| (w[0] - w[1]).abs()).fold(0.0, f32::max);
+            assert!((s[s.len() - 1] - s[0]).abs() <= most, "{name}: Knacks am Ende");
         }
     }
 

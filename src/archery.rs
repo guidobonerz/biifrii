@@ -76,6 +76,15 @@ pub fn sight(p: &Player, things: &Things, t: f32) -> Vec3 {
         Some(q) => (q.pos, q.pos.distance(p.pos), side(q.n)),
         None => (p.pos + vec3(p.face.x * 30.0, 1.5, p.face.y * 30.0), 30.0, side(p.face)),
     };
+    wobble(at, u, far, t)
+}
+
+/// Dasselbe Schwanken quer zur Blickrichtung `face`, für die Zwille.
+pub fn sway(at: Vec3, face: Vec2, far: f32, t: f32) -> Vec3 {
+    wobble(at, vec3(face.y, 0.0, -face.x), far, t)
+}
+
+fn wobble(at: Vec3, u: Vec3, far: f32, t: f32) -> Vec3 {
     let r = (0.95 * (-2.4 * t).exp() + 0.20) * (0.7 + far / 30.0);
     at + u * (t * 3.1).sin() * r + Vec3::Y * (t * 2.3 + 0.9).sin() * r * 0.8
 }
@@ -116,6 +125,9 @@ impl Things {
             let to = s.pos + s.vel * dt - Vec3::Y * G * dt * dt / 2.0;
             let d = to - s.pos;
             let disc = self.targets.iter().filter_map(|t| t.hit(s.pos, to).map(|h| (h, t.wall))).min_by(|a, b| a.0.0.total_cmp(&b.0.0));
+            if let Some(at) = self.stall.as_mut().and_then(|q| q.knock(s.pos, to, s.vel, 0.02, false)) {
+                self.hits.push((at, crate::things::Hit::Tin));
+            }
             let other = self.trace(w, s.pos, to, None);
             if let Some(((t, off), i)) = disc && other.as_ref().is_none_or(|c| c.at.distance(s.pos) >= t * d.length() - 1e-3) {
                 s.pos += d * t;

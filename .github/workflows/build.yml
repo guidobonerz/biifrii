@@ -1,0 +1,132 @@
+# Testet und baut bei jedem Push auf einen Branch für Windows, Linux und macOS, veröffentlicht aber nichts.
+# Releases entstehen nur bei einem neuen Versions-Tag: release.yml ruft diesen Bau mit der Version auf.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_call:
+    inputs:
+      version:
+        description: Version ohne v; leer lässt Cargo.toml, wie sie ist
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# Ein neuer Push auf denselben Branch ersetzt den noch laufenden Bau
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      # Ein Fehler auf einem System bricht die anderen nicht ab
+      fail-fast: false
+      matrix:
+        include:
+          # C-Laufzeit einbinden, damit die EXE ohne weitere Installation läuft
+          - { name: windows-x64, os: windows-latest, flags: "-C target-feature=+crt-static" }
+          # Ältere glibc, damit das Programm auch auf älteren Systemen startet
+          - { name: linux-x64, os: ubuntu-22.04, flags: "" }
+          - { name: macos-universal, os: macos-latest, flags: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      RUSTFLAGS: ${{ matrix.flags }}
+      NAME: ${{ matrix.name }}
+      VERSION: ${{ inputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version eintragen
+        if: inputs.version != ''
+        run: |
+          $toml = (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]*"', "version = `"$env:VERSION`""
+          $lock = (Get-Content Cargo.lock -Raw) -replace '(name = "biifrii"\r?\nversion = )"[^"]*"', "`$1`"$env:VERSION`""
+          Set-Content Cargo.toml $toml -NoNewline
+          Set-Content Cargo.lock $lock -NoNewline
+          $now = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          if ($now -ne $env:VERSION) {
+            Write-Output "::error::Version $env:VERSION ließ sich nicht eintragen, dort steht $now"
+            exit 1
+          }
+
+      - name: Pakete für Ton, Fenster und Controller
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libudev-dev libx11-dev libxi-dev libxkbcommon-dev libgl1-mesa-dev
+
+      - name: Rust aktualisieren
+        run: |
+          rustup update stable --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Tests
+        run: cargo test --release --locked
+
+      - name: Bauen
+        if: runner.os != 'macOS'
+        run: cargo build --release --locked
+
+      - name: Bauen für Apple-Chips und Intel
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+
+      - name: Verpacken (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path target/release/biifrii.exe, README.md -DestinationPath "dist/biifrii-$env:NAME.zip"
+
+      - name: Verpacken (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist pack/biifrii
+          cp target/release/biifrii README.md pack/biifrii/
+          tar -czf "dist/biifrii-$NAME.tar.gz" -C pack biifrii
+
+      - name: Verpacken (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=pack/biifrii.app/Contents
+          mkdir -p dist "$app/MacOS"
+          lipo -create -output "$app/MacOS/biifrii" target/{aarch64,x86_64}-apple-darwin/release/biifrii
+          cat > "$app/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>biifrii</string>
+            <key>CFBundleExecutable</key><string>biifrii</string>
+            <key>CFBundleIdentifier</key><string>io.github.guidobonerz.biifrii</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION:-0.0.0}</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint "$app/Info.plist"
+          # Ohne Apple-Zertifikat, nur eine örtliche Signatur
+          codesign --force --sign - pack/biifrii.app
+          cp README.md pack/
+          ditto -c -k pack "dist/biifrii-$NAME.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: biifrii-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

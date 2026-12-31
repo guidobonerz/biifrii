@@ -2,28 +2,43 @@
 
 mod arcade;
 mod archery;
+mod bird;
+mod canopy;
+mod cans;
 mod drive;
 mod fireworks;
 mod game;
 mod cow;
+mod den;
 mod goat;
 mod help;
+mod grotto;
 mod hero;
 mod fishing;
+mod fun;
+mod fungus;
 mod input;
+mod ice;
 mod inventory;
+mod lang;
+mod mess;
 mod models;
 mod mountain;
 mod music;
 mod paint;
+mod park;
+mod pick;
 mod player;
 mod relics;
+mod river;
 mod render;
 mod setup;
 mod shots;
+mod spell;
 mod sports;
 mod textures;
 mod things;
+mod title;
 mod world;
 
 use drive::Ride;
@@ -86,6 +101,34 @@ fn signs(c: &mut Canvas, g: &Game) {
     if s.angels == 0 && q.meadow.pos.distance(p) < 55.0 {
         list.push(("BLUMENWIESE", q.meadow.pos + Vec3::Y * 2.5, false));
     }
+    if let Some(q) = g.things.park.tramp.filter(|q| q.distance(p) < 60.0) {
+        list.push(("TRAMPOLIN", q + Vec3::Y * 2.4, false));
+    }
+    if let Some(q) = g.things.spire.as_ref().filter(|q| q.pos.distance(p) < 90.0 && !g.player.bird) {
+        list.push(("VOGELTURM", q.pos + Vec3::Y * if p.y - q.pos.y > 4.0 { bird::HIGH + 2.0 } else { 3.6 }, false));
+    }
+    let (deep, _) = grotto::mouth(&g.world);
+    if deep.distance(p) < 32.0 {
+        list.push(("TAUCHHÖHLE", vec3(deep.x, world::WATER + 0.9, deep.z), false));
+    }
+    if let Some(q) = river::berth(&g.world).filter(|q| q.distance(p) < 110.0 && g.player.tour.is_none()) {
+        list.push(("RAFTING", q + Vec3::Y * 2.2, false));
+    }
+    if let Some(b) = g.things.park.board.as_ref().filter(|b| b.pos.distance(p) < 60.0) {
+        list.push(("TORWAND", b.pos + Vec3::Y * 3.2, false));
+    }
+    // Ohne Zwille verrät sich auch der Dosenturm erst in der Nähe
+    if let Some(q) = g.things.stall.as_ref().filter(|q| s.sling || q.spot.distance(p) < 40.0) {
+        list.push(("DOSENTURM", q.spot + Vec3::Y * 2.6, false));
+    }
+    if let Some(f) = &g.things.forest {
+        let near = canopy::distance(&f.spot, vec2(p.x, p.z)) < 60.0;
+        for ((k, name), at) in ["BAUMHAUS", "BAUMWIPFELPFAD", "HOCHSEILGARTEN"].into_iter().enumerate().zip(f.feet()) {
+            if (k == 0 || near) && (p.y - at.y).abs() < 4.0 {
+                list.push((name, at + Vec3::Y * 3.0, false));
+            }
+        }
+    }
     if !s.drove_car {
         list.push(("GARAGE", q.garage.pos + Vec3::Y * 4.0, false));
     }
@@ -96,19 +139,125 @@ fn signs(c: &mut Canvas, g: &Game) {
             Ride::Boat => list.push(("BOOT", v.pos + Vec3::Y * 1.8, s.drove_boat)),
         }
     }
-    for (k, (name, at, known)) in list.into_iter().enumerate() {
+    // Schilder für Orte außerhalb des Bildes stehen links und rechts untereinander
+    let mut rows = [0; 2];
+    for (name, at, known) in list {
         let d = vec2(at.x - p.x, at.z - p.z).length();
         if d < 9.0 || (known && d > 90.0) {
             continue;
         }
         let (q, seen) = render::project(g, at, c.w as f32, c.h as f32);
-        let t = format!("{name} {}M", d as i32);
+        let t = format!("{} {}M", lang::tr(name), d as i32);
         let wide = t.chars().count() as i32 * 4 + 3;
         let x = (q.x as i32).clamp(wide / 2 + 4, c.w - wide / 2 - 4);
-        let y = q.y as i32 + if seen { 0 } else { 48 + k as i32 * 12 };
+        let y = if seen {
+            q.y as i32
+        } else {
+            let row = &mut rows[(x > c.w / 2) as usize];
+            *row += 1;
+            q.y as i32 + 36 + *row * 12
+        };
         c.rect(x - wide / 2 - 1, y - 2, wide, 9, [24, 26, 44]);
-        c.text(x - wide / 2 + 1, y, 1, &t, [134, 214, 236]);
+        c.raw(x - wide / 2 + 1, y, 1, &t, [134, 214, 236]);
     }
+}
+
+/// Farben der Sprühdose mit der gewählten und den Tasten dazu.
+fn palette(c: &mut Canvas, g: &Game, pad: bool) {
+    let n = textures::SPRAY.len() as i32;
+    let (x, y) = (c.w / 2 - n * 8, c.h - 52);
+    c.rect(x - 4, y - 4, n * 16 + 6, 22, [24, 26, 44]);
+    for (k, col) in textures::SPRAY.into_iter().enumerate() {
+        let (q, on) = (x + k as i32 * 16, k == g.sports.color);
+        if on {
+            c.rect(q - 2, y - 6, 18, 24, [255, 252, 240]);
+        }
+        c.rect(q, y - 2 * on as i32, 14, 14 + 4 * on as i32, col);
+    }
+    let lines = if pad {
+        ["L-STICK: ZIELEN   X HALTEN: SPRÜHEN   STEUERKREUZ: FARBE", "RT: FERTIGES MOTIV   A: FERTIG"]
+    } else {
+        ["WASD: ZIELEN   F HALTEN: SPRÜHEN   MAUSRAD: FARBE", "R: FERTIGES MOTIV   LEERTASTE: FERTIG"]
+    };
+    for (k, l) in lines.iter().enumerate() {
+        c.text_center(c.h - 26 + k as i32 * 9, 1, l, [255, 252, 240]);
+    }
+}
+
+/// Anzeigen im Kinderzimmer: Aktion, und der Zettel, wenn er gelesen wird.
+fn room(c: &mut Canvas, g: &Game, pad: bool) {
+    if let Some(q) = &g.grotto {
+        let t = q.offer();
+        if !t.is_empty() {
+            c.text_center(c.h - 30, 2, t, [255, 226, 96]);
+        }
+        if q.wet() {
+            c.text_center(c.h - 13, 1, if pad { "DEM GANG FOLGEN. A: HOCH   B: TIEFER" } else { "DEM GANG FOLGEN. LEERTASTE: HOCH   C: TIEFER" }, [255, 252, 240]);
+        }
+        return;
+    }
+    if g.den.writing() {
+        g.den.spell.draw(c, g.time, lang::now(), pad);
+        c.text_center(c.h - 26, 1, if pad { "STICK: BUCHSTABE   A: SCHREIBEN   X: LÖSCHEN" } else { "TIPP DIE ANTWORT EIN" }, [255, 252, 240]);
+        c.text_center(c.h - 14, 1, if pad { "START: FERTIG   B: WEGLEGEN" } else { "ENTER: FERTIG   ESC: WEGLEGEN" }, [255, 226, 96]);
+        return;
+    }
+    if g.den.reading {
+        const INK: [u8; 3] = [52, 58, 104];
+        let (w, h) = (190, 132);
+        let (x, y) = ((c.w - w) / 2, (c.h - h) / 2 - 12);
+        c.rect(x + 3, y + 3, w, h, [30, 28, 34]);
+        c.rect(x, y, w, h, [232, 228, 208]);
+        for k in 0..12 {
+            c.rect(x, y + 12 + k * 10, w, 1, [196, 206, 214]);
+        }
+        c.rect(x + 16, y, 1, h, [220, 150, 146]);
+        let lines = ["DER SCHRANK IST KEIN SCHRANK!", "GEH EINFACH HINDURCH.", "", "WILLST DU ZURÜCK, SPRÜH EIN", "GROSSES X AN EINE WAND.", "", if g.player.girl { "SO SEHE ICH AUS, MÄDCHEN:" } else { "SO SEHE ICH AUS, JUNGE:" }];
+        for (k, l) in lines.iter().enumerate() {
+            c.raw(x + 24, y + 6 + k as i32 * 10, 1, &lang::tr(l), INK);
+        }
+        // Selbstbildnis als Strichfigur
+        let (a, b) = (x + 95, y + 80);
+        for (dx, dy, w, h) in [(-7, 0, 14, 1), (-7, 13, 14, 1), (-8, 1, 1, 12), (7, 1, 1, 12), (-4, 4, 2, 2), (3, 4, 2, 2), (-3, 9, 6, 1), (3, 8, 1, 1), (0, 14, 1, 16), (-9, 19, 19, 1), (-5, 30, 5, 1), (1, 30, 5, 1), (-5, 31, 1, 10), (5, 31, 1, 10)] {
+            c.rect(a + dx, b + dy, w, h, INK);
+        }
+        if g.player.girl {
+            for s in [-1, 1] {
+                c.rect(a + s * 11 - 2, b + 2, 5, 3, [170, 78, 52]);
+                c.rect(a + s * 14 - 1, b + 4, 3, 6, [170, 78, 52]);
+            }
+            for k in 0..8 {
+                c.rect(a - 2 - k, b + 23 + k, 5 + 2 * k, 1, [104, 112, 190]);
+            }
+        } else {
+            for k in 0..5 {
+                c.rect(a - 7 + k * 3, b - 4 + k % 2, 2, 4, [220, 116, 50]);
+            }
+        }
+    }
+    let t = g.den.offer();
+    if !t.is_empty() {
+        c.text_center(c.h - 30, 2, t, [255, 226, 96]);
+        if g.den.more && !g.den.reading && !g.den.asleep {
+            c.text_center(c.h - 13, 1, if pad { "STEUERKREUZ: ETWAS ANDERES DANEBEN" } else { "MAUSRAD: ETWAS ANDERES DANEBEN" }, [255, 252, 240]);
+        }
+    }
+}
+
+/// Auswahl der Figur: Namen unter den beiden, die Wahl leuchtet.
+fn choice(c: &mut Canvas, g: &Game, pad: bool) {
+    const GREY: [u8; 3] = [168, 172, 182];
+    const GOLD: [u8; 3] = [255, 226, 96];
+    c.logo(12, 3);
+    c.text_center(47, 2, "WER BIST DU?", [232, 234, 240]);
+    for (k, name) in ["JUNGE", "MÄDCHEN"].into_iter().enumerate() {
+        let on = (k == 1) == g.player.girl;
+        let name = lang::tr(name);
+        let t = if on { format!("< {name} >") } else { name.to_string() };
+        let x = c.w / 2 + if k == 0 { -1 } else { 1 } * c.h * 27 / 100;
+        c.raw(x - t.chars().count() as i32 * 4, c.h - 46, 2, &t, if on { GOLD } else { GREY });
+    }
+    c.text_center(c.h - 18, 1, if pad { "STICK: WÄHLEN   A: FERTIG   B: ZURÜCK" } else { "A, D ODER MAUS: WÄHLEN   ENTER: FERTIG   ESC: ZURÜCK" }, [232, 234, 240]);
 }
 
 fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pad: bool) {
@@ -117,24 +266,46 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
     if paused {
         c.shade(130);
     }
-    c.text(8, 8, 2, &format!("{} M", g.distance() as i32), WHITE);
+    if g.fade > 0.0 {
+        c.flood((g.fade * 255.0) as u8);
+    }
+    if g.pick.is_some() && !paused {
+        choice(c, g, pad);
+        return;
+    }
+    if let Some(q) = &g.title {
+        title::draw(c, q.row, pad);
+        return;
+    }
+    if !g.home {
+        c.text(8, 8, 2, &format!("{} M", g.distance() as i32), WHITE);
+    }
     let t = format!("PUNKTE {}", g.sports.points);
-    c.text(c.w - 8 - t.chars().count() as i32 * 8, 8, 2, &t, WHITE);
+    let t = lang::tr(&t);
+    c.raw(c.w - 8 - t.chars().count() as i32 * 8, 8, 2, &t, WHITE);
     let [goals, putts, baskets] = g.sports.hits;
     let rows = [
         format!("TORE {goals}  PUTTS {putts}  KÖRBE {baskets}"),
         format!("HOLZ {}  BLUMEN {}  MÜNZEN {}  ENTEN {}  FISCHE {}", g.sports.wood, g.sports.flowers, g.sports.coins, g.sports.ducks, g.sports.fish),
     ];
     for (k, t) in rows.iter().enumerate() {
-        c.text(c.w - 8 - t.chars().count() as i32 * 4, 23 + k as i32 * 8, 1, t, WHITE);
+        let t = lang::tr(t);
+        c.raw(c.w - 8 - t.chars().count() as i32 * 4, 23 + k as i32 * 8, 1, &t, WHITE);
     }
-    if !paused {
+    if !paused && g.home {
+        room(c, g, pad);
+    } else if !paused {
         guides(c, g);
         if show_signs {
             signs(c, g);
         }
         if !g.sports.remote && g.world.places().garage.pos.distance(g.player.pos) < 9.0 {
             c.text_center(c.h - 90, 1, "VERSCHLOSSEN. WIRF EINE QUIETSCHEENTE GEGEN EINE MAUER!", WHITE);
+        }
+        if g.things.park.on_tramp(g.player.pos) {
+            let lines = if pad { ["A HALTEN: HÖHER   A TIPPEN: SALTO   X: RÜCKWÄRTSSALTO", "Y: SCHRAUBE   B HALTEN: GRÄTSCHE"] } else { ["LEERTASTE HALTEN: HÖHER, TIPPEN: SALTO   F: RÜCKWÄRTSSALTO", "G: SCHRAUBE   C HALTEN: GRÄTSCHE"] };
+            c.text_center(c.h - 28, 1, lines[0], [255, 226, 96]);
+            c.text_center(c.h - 18, 1, lines[1], [255, 226, 96]);
         }
         if g.sports.coins == 0 && g.things.jukes.iter().any(|(p, _)| p.distance(g.player.pos) < 1.9) {
             c.text_center(c.h - 90, 1, "DIE JUKEBOX NIMMT GOLDMÜNZEN. GRABE NACH EINER!", WHITE);
@@ -144,6 +315,23 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         }
         if !g.sports.machete && g.things.thicket.as_ref().is_some_and(|q| q.reach(g.player.pos, g.player.face)) {
             c.text_center(c.h - 90, 1, "ZU DICHT! HIER BRAUCHST DU EINE MACHETE.", WHITE);
+        }
+        let (p, face) = (g.player.pos, g.player.face);
+        if !g.sports.sling && g.things.stall.as_ref().is_some_and(|s| s.spot.distance(p) < 7.0) {
+            c.text_center(c.h - 90, 1, match (g.sports.fork, g.sports.band) {
+                (true, true) => "BAU DIR AUS ASTGABEL UND GUMMIBAND EINE ZWILLE!",
+                (true, false) => "FÜR EINE ZWILLE FEHLT DIR NOCH EIN GUMMIBAND.",
+                (false, true) => "FÜR EINE ZWILLE FEHLT DIR NOCH EINE ASTGABEL.",
+                _ => "HIER BRÄUCHTE MAN EINE ZWILLE.",
+            }, WHITE);
+        } else if !g.sports.picker && g.world.fruit_near(p, face).is_some() {
+            c.text_center(c.h - 90, 1, "DAS OBST HÄNGT ZU HOCH. DU BRAUCHST EINEN OBSTPFLÜCKER.", WHITE);
+        } else if g.sports.bangers > 0 && g.sports.matches == 0 && g.things.pat_near(p, face).is_some() {
+            c.text_center(c.h - 90, 1, "FÜR DEN BÖLLER FEHLEN DIR ZÜNDHÖLZER.", WHITE);
+        }
+        if let Some(f) = g.things.forest.as_ref().filter(|f| f.floor(p) == Some(0) && f.sill(p, face).is_none() && !matches!(g.sports.act, sports::Act::Bomb { .. })) {
+            let _ = f;
+            c.text_center(c.h - 90, 1, "STELL DICH ANS GELÄNDER, UM WASSERBOMBEN ZU WERFEN.", WHITE);
         }
         inventory::badge(c, &g.sports);
         let camp = sports::Sports::camp_near(&g.player, &g.things).map(|i| &g.things.camps[i]).filter(|q| q.stones == fishing::RING && !matches!(g.sports.act, sports::Act::Camp { .. }));
@@ -157,10 +345,18 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         }
         if g.player.flight > 0.0 {
             // Restliche Flugzeit
-            let (x, k) = (c.w / 2 - 50, g.player.flight / sports::FLIGHT);
+            let (x, k) = (c.w / 2 - 50, (g.player.flight / if g.player.bird { bird::TIME } else { sports::FLIGHT }).min(1.0));
             c.text_center(8, 1, "FLUGZEIT", WHITE);
             c.rect(x - 1, 16, 102, 6, [24, 26, 44]);
             c.rect(x, 17, (100.0 * k).ceil() as i32, 4, if g.player.flight < 8.0 { [230, 84, 64] } else { [110, 190, 250] });
+        }
+        if let Some(t) = g.player.trip {
+            // Restliche Wirkung des Pilzes
+            let (x, k) = (c.w / 2 - 50, t.left / fungus::TRIP);
+            let y = if g.player.flight > 0.0 { 26 } else { 8 };
+            c.text_center(y, 1, t.kind.name(), WHITE);
+            c.rect(x - 1, y + 8, 102, 6, [24, 26, 44]);
+            c.rect(x, y + 9, (100.0 * k).ceil() as i32, 4, [250, 120, 200]);
         }
         let offer = match g.sports.offer(&g.player, &g.things, &g.world) {
             Some(Offer::Putt(id)) => {
@@ -175,9 +371,15 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Fetch(_)) => "ENTE MITNEHMEN",
             Some(Offer::Smash(On::Wreck(_), Club::Hammer)) => "MIT DEM HAMMER",
             Some(Offer::Smash(On::Wreck(_), Club::Bat)) => "MIT DEM SCHLÄGER",
+            Some(Offer::Smash(On::Crate(_), _)) => "KISTE ZERSCHLAGEN",
             Some(Offer::Smash(..)) => "MAUER EINSCHLAGEN",
+            Some(Offer::Fun(f)) => f.label(),
             Some(Offer::Saw(_)) => "BRÜCKE ZERSÄGEN",
-            Some(Offer::Spray(..)) => "BESPRÜHEN",
+            Some(Offer::Spray(..)) => "TAG SPRÜHEN",
+            Some(Offer::Zip) => "SEILRUTSCHE FAHREN",
+            Some(Offer::Nibble(_)) => "PILZ ESSEN",
+            Some(Offer::Fire) => "FEUER SPEIEN",
+            Some(Offer::Bomb) => "WASSERBOMBE WERFEN",
             Some(Offer::Fling(_)) => "ENTE GEGEN DIE WAND WERFEN",
             Some(Offer::Door(true)) => "GARAGE ÖFFNEN",
             Some(Offer::Door(false)) => "GARAGE SCHLIESSEN",
@@ -193,6 +395,15 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Dismount) => "ABSTEIGEN",
             Some(Offer::Feed) => "DER ZIEGE SALZ GEBEN",
             Some(Offer::Use(inventory::Tool::Bow)) => "BOGEN SPANNEN",
+            Some(Offer::Use(inventory::Tool::Sling)) => "ZWILLE SPANNEN",
+            Some(Offer::Use(inventory::Tool::Mud)) => "SCHLAMM WERFEN",
+            Some(Offer::Use(inventory::Tool::Fruit)) => "OBST ESSEN",
+            Some(Offer::Scoop(_)) => "SCHLAMM AUFNEHMEN",
+            Some(Offer::Wallow(_)) => "IM SCHLAMM WÄLZEN",
+            Some(Offer::Harvest(..)) => "OBST PFLÜCKEN",
+            Some(Offer::Comb(_)) => "BAUM DURCHSUCHEN",
+            Some(Offer::Craft) => "ZWILLE BAUEN",
+            Some(Offer::Bang(_)) => "KUHFLADEN SPRENGEN",
             Some(Offer::Use(inventory::Tool::Flute)) => "FLÖTE SPIELEN",
             Some(Offer::Flop) => "IN DIE BLUMEN WERFEN",
             Some(Offer::Lift) if g.sports.queue => "GLEICH KOMMT EIN SESSEL",
@@ -220,6 +431,10 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Search(..)) => "BUSCH DURCHSUCHEN",
             None => "",
         };
+        if let Some(t) = g.sports.motif(&g.things) {
+            c.text_center(c.h - 30, 2, t, [255, 226, 96]);
+            c.text_center(c.h - 13, 1, if pad { "STEUERKREUZ: ANDERES MOTIV" } else { "MAUSRAD: ANDERES MOTIV" }, WHITE);
+        }
         if g.sports.putting() {
             let club = if g.sports.driving() { "LANGER SCHLÄGER" } else { "PUTTER" };
             c.text_center(c.h - 80, 1, club, [255, 226, 96]);
@@ -228,7 +443,8 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         if let Some(b) = g.sports.shot.and_then(|(id, _)| g.things.ball(id)) {
             let (q, _) = render::project(g, b.pos + vec3(0.0, 0.8, 0.0), c.w as f32, c.h as f32);
             let t = format!("BALL {}M", b.pos.distance(g.player.pos) as i32);
-            c.text(q.x as i32 - t.len() as i32 * 2, q.y as i32 - 8, 1, &t, [255, 226, 96]);
+            let t = lang::tr(&t);
+            c.raw(q.x as i32 - t.chars().count() as i32 * 2, q.y as i32 - 8, 1, &t, [255, 226, 96]);
         }
         if !offer.is_empty() {
             c.text_center(c.h - 30, 2, offer, [255, 226, 96]);
@@ -239,7 +455,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         c.text_center(c.h / 3 - up, 4, m, [255, 226, 96]);
     }
     if let Some(at) = g.sports.sight {
-        // Fadenkreuz des Bogens
+        // Fadenkreuz von Bogen und Zwille
         let (q, seen) = render::project(g, at, c.w as f32, c.h as f32);
         if seen {
             let (x, y) = (q.x as i32, q.y as i32);
@@ -248,7 +464,26 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
                 c.rect(x + dx, y + dy, w, h, [255, 226, 96]);
             }
         }
-        c.text_center(c.h - 30, 1, "LOSLASSEN, WENN DAS KREUZ AUF DER MITTE STEHT", WHITE);
+        match g.sports.act {
+            sports::Act::Spray { .. } => palette(c, g, pad),
+            sports::Act::Fun { .. } => c.text_center(c.h - 30, 1, "STICK ZIELT. LOSLASSEN, WENN DAS KREUZ IM LOCH STEHT", WHITE),
+            sports::Act::Sling { .. } => c.text_center(c.h - 30, 1, "LOSLASSEN, WENN DAS KREUZ AUF EINER DOSE STEHT", WHITE),
+            sports::Act::Bomb { .. } => c.text_center(c.h - 30, 1, "LÄNGER HALTEN WIRFT WEITER, LOSLASSEN WIRFT", WHITE),
+            _ => c.text_center(c.h - 30, 1, "LOSLASSEN, WENN DAS KREUZ AUF DER MITTE STEHT", WHITE),
+        }
+    }
+    if let Some(k) = g.things.forest.as_ref().and_then(|f| f.balance()) {
+        // Balance auf dem Drahtseil, aus Sicht der Kamera
+        let s = &g.things.forest.as_ref().unwrap().spans[4];
+        let d = vec2(s.b.x - s.a.x, s.b.z - s.a.z).normalize();
+        let k = k * vec2(-d.y, d.x).dot(g.cam.right()).signum();
+        let (x, y) = (c.w / 2, c.h - 60);
+        c.rect(x - 52, y - 2, 105, 9, [24, 26, 44]);
+        c.rect(x - 50, y, 101, 5, [230, 84, 64]);
+        c.rect(x - 30, y, 61, 5, [240, 190, 70]);
+        c.rect(x - 14, y, 29, 5, [110, 200, 90]);
+        c.rect(x + (k.clamp(-1.0, 1.0) * 50.0) as i32 - 1, y - 5, 3, 15, WHITE);
+        c.text_center(y + 14, 1, "HALTE DAS GLEICHGEWICHT! STEUERE SEITLICH DAGEGEN.", WHITE);
     }
     if let Some(k) = g.sports.charging() {
         // Druckanzeige; die gelbe Marke zeigt den idealen Druck
@@ -294,9 +529,13 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
     }
 }
 
+/// Fensterpunkte je Bildpunkt, ganzzahlig.
+fn pixel() -> f32 {
+    (screen_height() * screen_dpi_scale() / LINES).round().max(1.0)
+}
+
 #[macroquad::main(window)]
 async fn main() {
-    let mut controls = input::Controls::new();
     let mut renderer = {
         let gl = unsafe { get_internal_gl() };
         render::Renderer::new(gl.quad_context)
@@ -310,7 +549,13 @@ async fn main() {
     let mut overlay_tex: Option<Texture2D> = None;
     let (mut acc, mut paused, mut hint) = (0.0, false, 14.0f32);
     let mut set = setup::Settings::load();
+    let mut controls = input::Controls::new(set.faces);
     game.night = set.night();
+    lang::set(set.lang);
+    game.player.girl = set.girl;
+    if std::env::var("PIXEL_BENCH").is_err() {
+        game.open_title();
+    }
     if set.full {
         set_fullscreen(true);
     }
@@ -326,8 +571,11 @@ async fn main() {
     // Eingeschaltete Spielekonsole; die Welt ruht derweil
     let mut console: Option<arcade::Console> = None;
     game.stream(usize::MAX);
-    let mut music = music::Music::load(get_time(), set.music as f32 / 6.0, set.sound as f32 / 6.0).await;
+    let mut music = music::Music::load(set.music as f32 / 6.0, set.sound as f32 / 6.0).await;
 
+    // Bestätigung in der Auswahl, bis ein Spielschritt sie verarbeitet
+    let mut click = false;
+    let mut mouse = Vec2::ZERO;
     let mut work = 0.0;
     let mut bench = std::env::var("PIXEL_BENCH").is_ok().then(Vec::new);
     loop {
@@ -336,7 +584,9 @@ async fn main() {
         let speed = set.camera as f32 / 5.0 * vec2(1.0, if set.invert { -1.0 } else { 1.0 });
         pad.look *= speed;
         turn *= speed;
-        let was_open = page.is_some() || row.is_some() || bag.is_some() || console.is_some();
+        let typing = game.den.writing() && game.home && game.title.is_none() && game.grotto.is_none();
+        let typed: Vec<char> = std::iter::from_fn(get_char_pressed).collect();
+        let was_open = typing || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         let leave = controls.back || controls.pause || is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Left);
         if let Some(q) = &mut console {
             if controls.back || controls.pause || is_key_pressed(KeyCode::Escape) {
@@ -351,6 +601,24 @@ async fn main() {
                 }
                 q.noises.dedup();
                 q.noises.drain(..).for_each(|n| music.effect(n));
+            }
+        } else if typing {
+            // Auf den Zettel schreiben: Tastatur und Buchstabenfeld auseinanderhalten
+            let key = |all: &[KeyCode]| all.iter().any(|k| is_key_pressed(*k));
+            let letters = key(&[KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D]);
+            let enter = key(&[KeyCode::Enter, KeyCode::KpEnter]);
+            let q = spell::Quill {
+                typed,
+                holding: is_key_down(KeyCode::F),
+                delete: key(&[KeyCode::Backspace]) || controls.west,
+                enter: enter || (controls.pause && !key(&[KeyCode::P])),
+                leaf: if letters { 0 } else { controls.leaf },
+                line: if letters { 0 } else { controls.line },
+                tap: controls.confirm && !enter,
+            };
+            game.den.write(&q, set.lang, &mut game.sports);
+            if controls.back || key(&[KeyCode::Escape]) {
+                game.den.reading = false;
             }
         } else if let Some(k) = bag {
             let k = inventory::step(k, if controls.bag { 0 } else { controls.leaf }, controls.line);
@@ -371,10 +639,11 @@ async fn main() {
                     if sure {
                         let (song, night) = (game.sports.song, game.night);
                         game = Game::new(macroquad::miniquad::date::now() as u32);
-                        (game.sports.song, game.night) = (song, night);
+                        (game.sports.song, game.night, game.player.girl) = (song, night, set.girl);
                         game.stream(usize::MAX);
                         let hill = game.world.places().hill.is_some();
-                        game.sports.message = Some((if hill { "NEUE WELT, MIT SCHNEEBERG!" } else { "NEUE WELT!" }.to_string(), 4.0));
+                        game.hello = Some(if hill { "NEUE WELT, MIT SCHNEEBERG!" } else { "NEUE WELT!" }.to_string());
+                        game.enter_den(true);
                         (acc, paused, hint, bag) = (0.0, false, 14.0, None);
                     }
                     sure = !sure;
@@ -382,6 +651,9 @@ async fn main() {
             } else if step != 0 {
                 let was = set.full;
                 set.change(r, step);
+                lang::set(set.lang);
+                game.player.girl = set.girl;
+                controls.faces = set.faces;
                 if set.full != was {
                     set_fullscreen(set.full);
                 }
@@ -406,14 +678,61 @@ async fn main() {
             page = (!shut).then_some(n);
         } else if controls.help {
             page = Some(last_page);
-        } else if controls.bag && !paused {
+        } else if controls.bag && !paused && game.title.is_none() {
             bag = inventory::TOOLS.iter().position(|t| *t == game.sports.tool);
         }
-        let open = page.is_some() || row.is_some() || bag.is_some() || console.is_some();
+        let open = (typing && game.den.writing()) || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         if was_open && !open {
             controls.hush();
         }
-        if !was_open && is_key_pressed(KeyCode::Escape) {
+        let picking = game.pick.is_some();
+        let front = game.title.is_some() && !was_open && !open;
+        let escape = !was_open && is_key_pressed(KeyCode::Escape);
+        if front && game.pick.is_some() {
+            if escape || controls.back {
+                game.unpick();
+                controls.hush();
+            }
+        } else if front && let Some(q) = &mut game.title {
+            // Hauptseite: Zeile wählen und öffnen
+            let was = q.row;
+            q.row = (q.row as i32 + controls.line).rem_euclid(title::ROWS.len() as i32) as usize;
+            let now = Vec2::from(mouse_position());
+            let at = now * screen_dpi_scale() / pixel();
+            let over = title::hit(at.x as i32, at.y as i32);
+            if now != mouse && let Some(k) = over {
+                q.row = k;
+            }
+            mouse = now;
+            if escape {
+                q.row = title::QUIT;
+            }
+            let tap = is_mouse_button_pressed(MouseButton::Left) && over.is_some();
+            if tap {
+                q.row = over.unwrap_or(q.row);
+            }
+            let row_now = q.row;
+            if row_now != was {
+                game.sports.noises.push(sports::Noise::Pop);
+            }
+            controls.grab(false);
+            if tap || controls.confirm || controls.west || is_key_pressed(KeyCode::Space) {
+                match row_now {
+                    title::PLAY => {
+                        game.start();
+                        controls.grab(true);
+                    }
+                    title::CHOOSE => game.choose(),
+                    title::SETUP => row = Some(0),
+                    title::HELP => page = Some(last_page),
+                    _ => break,
+                }
+                // Derselbe Tastendruck soll dort nichts auslösen
+                controls.hush();
+                controls.consume_presses();
+                (pad.jump, pad.act, controls.confirm) = (false, false, false);
+            }
+        } else if escape {
             if paused {
                 break;
             }
@@ -424,16 +743,36 @@ async fn main() {
             set_fullscreen(set.full);
             set.save();
         }
-        paused ^= controls.pause && !was_open;
-        music.update(get_time(), game.sports.song, controls.music, paused || open);
+        paused ^= controls.pause && !was_open && game.title.is_none();
+        music.update(get_time(), get_frame_time(), game.sports.song, controls.music && !typing, paused || (open && !typing), game.gloomy());
+        let chosen = front && picking && game.pick.is_some();
         if !was_open && is_mouse_button_pressed(MouseButton::Left) {
-            paused = false;
-            controls.grab(true);
+            if game.title.is_none() {
+                paused = false;
+                controls.grab(true);
+            } else if chosen {
+                // Klick auf eine Figur wählt sie, ein zweiter Klick bestätigt
+                let girl = mouse_position().0 > screen_width() / 2.0;
+                click = game.player.girl == girl;
+                game.player.girl = girl;
+            }
+        }
+        if chosen {
+            controls.grab(false);
+            click |= controls.confirm;
         }
         // Tag und Nacht gehen weich ineinander über
         let gap = set.night() - game.night;
         game.night += gap.clamp(-get_frame_time() * 0.7, get_frame_time() * 0.7);
-        if was_open || open {
+        if typing {
+            // Regen und Lampe gehen beim Schreiben weiter
+            acc = (acc + get_frame_time()).min(0.1);
+            while acc >= DT {
+                game.step(&game::Pad::default());
+                acc -= DT;
+            }
+            controls.consume_presses();
+        } else if was_open || open {
             // Auch der Tastendruck zum Schließen wirkt nicht mehr im Spiel
             controls.consume_presses();
         } else if paused {
@@ -443,8 +782,12 @@ async fn main() {
             game.cam.yaw += turn.x;
             game.cam.pitch += turn.y;
             acc = (acc + get_frame_time()).min(0.1);
-            hint -= get_frame_time();
+            if game.title.is_none() {
+                hint -= get_frame_time();
+            }
             let mut step = pad;
+            step.jump |= click;
+            click &= acc < DT && game.pick.is_some();
             if bench.is_some() {
                 step.mv = vec2(0.0, -1.0);
             }
@@ -455,6 +798,11 @@ async fn main() {
                 controls.consume_presses();
                 acc -= DT;
             }
+        }
+        if set.girl != game.player.girl {
+            // Mit dem Stift neu gemalt
+            set.girl = game.player.girl;
+            set.save();
         }
         if std::mem::take(&mut game.sports.play) {
             console = Some(arcade::Console::new(game.sports.games, game.sports.records));
@@ -472,7 +820,7 @@ async fn main() {
 
         // Ganzzahlige Pixelgröße, das Bild füllt immer das ganze Fenster.
         let (sw, sh) = (screen_width() * screen_dpi_scale(), screen_height() * screen_dpi_scale());
-        let scale = (sh / LINES).round().max(1.0);
+        let scale = pixel();
         let (w, h) = ((sw / scale).ceil().max(160.0) as u32, (sh / scale).ceil().max(120.0) as u32);
         let target = {
             let mut gl = unsafe { get_internal_gl() };
@@ -490,7 +838,7 @@ async fn main() {
             _ if bag.is_some() => inventory::draw(&mut overlay, &game.sports, bag.unwrap_or(0), controls.has_pad()),
             _ if row.is_some() => setup::draw(&mut overlay, &set, (row.unwrap_or(0), sure), controls.has_pad(), setup::clock()),
             Some(n) => help::draw(&mut overlay, n, controls.has_pad()),
-            None => hud(&mut overlay, &game, set.signs, paused, hint > 9.5, controls.has_pad()),
+            None => hud(&mut overlay, &game, set.signs, paused, hint > 9.5 && !game.home, controls.has_pad()),
         }
         let img = Image { bytes: overlay.px.clone(), width: w as u16, height: h as u16 };
         let tex = overlay_tex.get_or_insert_with(|| {

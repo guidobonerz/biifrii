@@ -5,7 +5,7 @@ use crate::models::Item;
 use crate::player::{Player, State};
 use crate::relics::Solid;
 use crate::things::{HALF, SIZE, Things, flat};
-use crate::world::{WATER, World, hash, unit};
+use crate::world::{WATER, World, hash, smooth, unit};
 use macroquad::math::{Mat4, Vec2, Vec3, vec2, vec3};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,6 +35,22 @@ const PATIENCE: u32 = 3;
 const LIE: f32 = 7.0;
 /// Reittempo: Schritt und Galopp
 const PACE: (f32, f32) = (2.8, 8.6);
+/// Steiler geht eine Kuh nicht hinauf, auch nicht schräg.
+const CLIMB: f32 = 0.9;
+/// Hüfthöhe, Schrittweite am Boden und wie tief der Leib beim Gehen einsinkt
+const HIP: f32 = 0.80;
+const STEP: f32 = 0.56;
+const DIP: f32 = 0.07;
+
+/// Gelenk von der Hüfte aus: vorn das Knie, hinten das Sprunggelenk.
+pub fn knee(hind: bool) -> Vec3 {
+    if hind { vec3(0.0, -0.33, -0.09) } else { vec3(0.0, -0.37, 0.0) }
+}
+
+/// Weg je Schrittfolge: Je schneller, desto länger.
+fn stride(speed: f32) -> f32 {
+    0.75 + 0.26 * speed
+}
 
 pub struct Cow {
     pub pos: Vec3,
@@ -49,19 +65,22 @@ pub struct Cow {
     home: Vec2,
     seed: i32,
     time: f32,
-    walk: f32,
+    /// Schrittfolge, 2π sind einmal alle vier Beine
+    pub walk: f32,
     pub speed: f32,
     low: f32,
     moo: f32,
     /// So lange lässt sie niemanden mehr aufsitzen.
     wait: f32,
+    /// Bis zum nächsten Fladen
+    drop: f32,
 }
 
 impl Cow {
     pub fn new(pos: Vec3) -> Self {
         let seed = hash((pos.x * 8.0) as i32, (pos.z * 8.0) as i32, 311) as i32 & 0xffff;
         let face = Vec2::from_angle(unit(hash(seed, 1, 5)) * std::f32::consts::TAU);
-        Cow { pos, face, mood: Mood::Graze, tilt: 0.0, spin: 0.0, misses: 0, thud: false, home: flat(pos), seed, time: unit(hash(seed, 2, 5)) * 30.0, walk: 0.0, speed: 0.0, low: 1.0, moo: 3.0 + 14.0 * unit(hash(seed, 3, 5)), wait: 0.0 }
+        Cow { pos, face, mood: Mood::Graze, tilt: 0.0, spin: 0.0, misses: 0, thud: false, home: flat(pos), seed, time: unit(hash(seed, 2, 5)) * 30.0, walk: 0.0, speed: 0.0, low: 1.0, moo: 3.0 + 14.0 * unit(hash(seed, 3, 5)), wait: 0.0, drop: 6.0 + 50.0 * unit(hash(seed, 4, 5)) }
     }
 
     /// Richtung der lokalen x-Achse in der Welt
@@ -138,7 +157,13 @@ impl Cow {
     fn passable(&self, w: &World, dir: Vec2) -> bool {
         let q = flat(self.pos) + dir * 0.9;
         let (h, rim, _) = w.sample(q.x, q.y);
-        h > WATER + 0.02 && rim - h < 0.6 && (-1.3..0.85).contains(&(h - self.pos.y))
+        // Schräg zum Hang wirkt jede Wand flach; darum zählt dort das volle Gefälle
+        let wall = |l: f32| {
+            let p = flat(self.pos) + dir * l;
+            let g = w.slope(p.x, p.y, 0.3);
+            g.length() > CLIMB && g.dot(dir) > -0.1 * g.length()
+        };
+        h > WATER + 0.02 && rim - h < 0.6 && (-1.3..0.85).contains(&(h - self.pos.y)) && !wall(0.3) && !wall(0.6) && !wall(0.9)
     }
 
     fn go(&mut self, w: &World, t: &Things, dir: Vec2, want: f32, turn: f32, dt: f32) {
@@ -149,6 +174,7 @@ impl Cow {
             self.face = Vec2::from_angle(a.clamp(-turn * dt, turn * dt)).rotate(self.face).normalize_or(Vec2::Y);
         }
         if self.speed > 0.04 {
+            let was = self.pos;
             if self.passable(w, self.face) {
                 self.pos.x += self.face.x * self.speed * dt;
                 self.pos.z += self.face.y * self.speed * dt;
@@ -168,7 +194,12 @@ impl Cow {
                     self.pos += vec3(q.x, 0.0, q.y);
                 }
             }
-            self.walk += self.speed * dt * 3.4;
+            // Auch Bäume und Mauern schieben sie nicht die Wand hinauf
+            let g = w.slope(self.pos.x, self.pos.z, 0.3);
+            if g.length() > CLIMB && w.height(self.pos.x, self.pos.z) > w.height(was.x, was.z) {
+                (self.pos.x, self.pos.z) = (was.x, was.z);
+            }
+            self.walk += self.speed * dt * std::f32::consts::TAU / stride(self.speed);
         }
         let h = w.height(self.pos.x, self.pos.z);
         let floor = t.deck(self.pos, 0.2).filter(|y| *y < self.pos.y + 0.6).map_or(h, |y| y.max(h));
@@ -252,32 +283,86 @@ impl Cow {
         self.pos + Vec3::Y * (BACK - 0.62 + self.bob())
     }
 
+    /// Wie sehr sie geht: 0 steht, 1 in vollem Schritt
+    fn gait(&self) -> f32 {
+        smooth(0.05, 0.40, self.speed)
+    }
+
+    /// Anteil der Schrittfolge, in dem ein Huf am Boden steht
+    fn duty(&self) -> f32 {
+        (STEP / stride(self.speed)).min(0.62)
+    }
+
+    /// Der Leib sinkt in den Schritt ein und schwingt zwischen den Tritten hoch.
     fn bob(&self) -> f32 {
-        (self.walk * 2.0).sin().abs() * 0.10 * (self.speed / PACE.1).min(1.0)
+        let up = (self.walk - std::f32::consts::PI * self.duty()).sin();
+        up * up * 0.05 * (self.speed / PACE.1).min(1.0) - DIP * self.gait()
+    }
+
+    /// Huf vor (+) oder hinter der Hüfte und Höhe über dem Boden; Beine: vorn links, rechts, hinten links, rechts.
+    fn hoof(&self, k: usize) -> (f32, f32) {
+        if matches!(self.mood, Mood::Down(t) if t < LIE) {
+            // Strampelt auf der Seite
+            let t = self.time * 7.0 + k as f32 * 2.2;
+            return (0.24 * t.sin(), 0.16 + 0.10 * t.cos());
+        }
+        // Schritt: ein Huf nach dem andern; Trab: über Kreuz; Galopp: hinten, dann vorn
+        let (trot, run) = (smooth(1.2, 2.8, self.speed), smooth(4.5, 7.5, self.speed));
+        let (a, b, c) = [(0.25, 0.50, 0.55), (0.75, 1.0, 0.45), (0.0, 0.0, 0.0), (0.50, 0.50, 0.12)][k];
+        let late = a + (b - a) * trot + (c - b) * run;
+        let u = (self.walk / std::f32::consts::TAU + late).rem_euclid(1.0);
+        let (duty, g) = (self.duty(), self.gait());
+        let wide = duty * stride(self.speed) * g;
+        if u < duty {
+            // Steht fest, während der Leib darüber hinwegzieht
+            (wide * (0.5 - u / duty), 0.0)
+        } else {
+            let v = (u - duty) / (1.0 - duty);
+            (wide * (smooth(0.0, 1.0, v) - 0.5), (v * std::f32::consts::PI).sin() * g * (0.13 + 0.12 * (self.speed / PACE.1).min(1.0)))
+        }
+    }
+
+    /// Ober- und Unterschenkel, sodass der Huf dort steht, wo `hoof` ihn haben will.
+    fn leg(&self, base: Mat4, k: usize) -> [(Item, Mat4); 2] {
+        let hind = k > 1;
+        let side = if k.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let hip = if hind { vec3(0.23 * side, HIP, -0.66) } else { vec3(0.21 * side, HIP, 0.56) };
+        let (ahead, up) = self.hoof(k);
+        let (joint, sole) = (knee(hind), vec3(0.0, -HIP, if hind { 0.01 } else { 0.0 }));
+        let (l1, l2) = (joint.length(), (sole - joint).length());
+        let to = sole + vec3(0.0, up - self.bob(), ahead);
+        let d = to.length().clamp(0.2, l1 + l2 - 0.0005);
+        // Winkel zur Senkrechten, nach hinten positiv wie bei der Drehung um x
+        let lean = |v: Vec3| (-v.z).atan2(-v.y);
+        let bend = ((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)).clamp(-1.0, 1.0).acos();
+        // Vorn knickt das Bein nach vorn, hinten nach hinten
+        let a = lean(to) + if hind { bend } else { -bend };
+        let at = vec3(0.0, -a.cos(), -a.sin()) * l1;
+        let b = lean(to.normalize() * d - at);
+        let top = base * Mat4::from_translation(hip);
+        let items = if hind { (Item::CowHind, Item::CowHindShin) } else { (Item::CowLeg, Item::CowShin) };
+        [
+            (items.0, top * Mat4::from_rotation_x(a - lean(joint))),
+            (items.1, top * Mat4::from_translation(at) * Mat4::from_rotation_x(b - lean(sole - joint))),
+        ]
     }
 
     /// Körperteile mit ihrer Lage.
-    pub fn parts(&self) -> [(Item, Mat4); 6] {
-        let swing = (self.speed / 4.0).min(1.0) * 0.55;
+    pub fn parts(&self) -> [(Item, Mat4); 10] {
         // Gekippt wird über die Hufe der Seite, zu der sie sich neigt
         let edge = vec3(0.30 * self.tilt.signum(), 0.0, 0.0);
         let lift = 0.10 * (self.tilt.abs() / SWAY.4);
         let lean = Mat4::from_translation(edge + Vec3::Y * lift) * Mat4::from_rotation_z(-self.tilt) * Mat4::from_translation(-edge);
         let base = Mat4::from_translation(self.pos + Vec3::Y * self.bob()) * Mat4::from_rotation_y(yaw_of(self.face)) * lean;
-        let kick = if matches!(self.mood, Mood::Down(k) if k < LIE) { 0.35 * (self.time * 7.0).sin() } else { 0.0 };
         let chew = 0.03 * (self.time * 6.0).sin() * self.low;
-        let nod = 0.95 * self.low + chew + 0.05 * (self.walk * 2.0).sin() * swing;
-        let leg = |x: f32, z: f32, phase: f32| (Item::CowLeg, base * Mat4::from_translation(vec3(x, 0.80, z)) * Mat4::from_rotation_x((self.walk + phase).sin() * swing + kick * (phase - 1.0).signum()));
-        let half = std::f32::consts::PI;
+        let nod = 1.18 * self.low + chew + 0.035 * (self.walk * 2.0).sin() * self.gait();
+        let [[a, b], [c, d], [e, f], [g, h]] = [0, 1, 2, 3].map(|k| self.leg(base, k));
         let coat = if self.seed % 2 == 0 { Item::Cow } else { Item::CowBrown };
         let head = if self.seed % 2 == 0 { Item::CowHead } else { Item::CowHeadBrown };
         [
             (coat, base),
-            (head, base * Mat4::from_translation(vec3(0.0, 1.34, 0.80)) * Mat4::from_rotation_x(nod)),
-            leg(0.24, 0.58, 0.0),
-            leg(-0.24, 0.58, half),
-            leg(0.24, -0.62, half),
-            leg(-0.24, -0.62, 0.0),
+            (head, base * Mat4::from_translation(vec3(0.0, 1.24 - 0.10 * self.low, 0.76 + 0.05 * self.low)) * Mat4::from_rotation_x(nod)),
+            a, b, c, d, e, f, g, h,
         ]
     }
 }
@@ -342,6 +427,13 @@ pub fn update(t: &mut Things, p: &mut Player, w: &World, dir: Vec2, fast: bool, 
         }
         let (moo, fell) = c.update(w, t, p.pos, ridden.then_some((dir, fast)), dt);
         news.moo |= moo;
+        if !ridden && c.mood == Mood::Graze && c.tilt == 0.0 {
+            c.drop -= dt;
+            if c.drop <= 0.0 {
+                c.drop = 45.0 + 70.0 * unit(hash(c.time as i32, c.seed, 13));
+                t.drop_pat(w, flat(c.pos) - c.face * 1.15);
+            }
+        }
         if fell {
             news.fell = Some(c.pos + vec3(c.side().x, 0.0, c.side().y) * 0.9 * c.tilt.signum());
         }
@@ -532,6 +624,32 @@ mod tests {
         }
     }
 
+    /// Quer durch die Welt geritten, auch schräg an Wänden entlang: nie eine Wand hinauf.
+    #[test]
+    fn cows_do_not_climb_walls() {
+        let mut met = 0;
+        for seed in 0..12 {
+            let (mut g, _) = pasture(seed);
+            mount(&mut g.player, &mut g.things, 0);
+            let main = Vec2::from_angle(seed as f32 * 1.3);
+            for i in 0..120 * 40 {
+                if i % 20 == 0 {
+                    g.stream(usize::MAX);
+                }
+                let was = g.things.cows[0].pos;
+                let zigzag = if i / 200 % 2 == 0 { 0.9 } else { -0.9 };
+                g.step_world(&Input { dir: Vec2::from_angle(zigzag).rotate(main), run: true, ..Default::default() });
+                let c = g.things.cows[0].pos;
+                let s = g.world.slope(c.x, c.z, 0.3).length();
+                let up = g.world.height(c.x, c.z) - g.world.height(was.x, was.z);
+                assert!(s <= CLIMB || up <= 1e-4, "seed {seed}: klettert bei {c}, Steigung {s}");
+                let q = flat(c) + main * 1.2;
+                met += (g.world.slope(q.x, q.y, 0.3).length() > crate::world::STEEP) as u32;
+            }
+        }
+        assert!(met > 100, "nur {met} Schritte vor einer Wand");
+    }
+
     /// Herden gibt es manchmal, auf trockenem, ebenem Gras ohne Schnee.
     #[test]
     fn herds_graze_on_dry_meadows() {
@@ -550,5 +668,40 @@ mod tests {
         }
         println!("Kühe je Welt: {found:?}");
         assert!(found.iter().filter(|n| **n > 0).count() >= 7);
+    }
+
+    /// Alle vier Beine gehen mit, und ein Huf am Boden rutscht nicht.
+    #[test]
+    fn legs_walk_without_sliding() {
+        let sole = |c: &Cow, k: usize| {
+            let l2 = vec3(0.0, -HIP, if k > 1 { 0.01 } else { 0.0 }) - knee(k > 1);
+            c.parts()[2 + 2 * k + 1].1.transform_point3(l2)
+        };
+        for speed in [0.7, 2.8, 4.2, 8.6] {
+            let mut c = Cow::new(Vec3::ZERO);
+            (c.face, c.speed) = (Vec2::Y, speed);
+            let dt = 1.0 / 240.0;
+            let (mut reach, mut high) = ([(9.0f32, -9.0f32); 4], [0.0f32; 4]);
+            for _ in 0..1200 {
+                let was = [0, 1, 2, 3].map(|k| (sole(&c, k), c.hoof(k).1));
+                c.pos.z += speed * dt;
+                c.walk += speed * dt * std::f32::consts::TAU / stride(speed);
+                for k in 0..4 {
+                    let q = sole(&c, k);
+                    if was[k].1 == 0.0 && c.hoof(k).1 == 0.0 {
+                        assert!((q.z - was[k].0.z).abs() < 0.12 * speed * dt + 0.001, "Tempo {speed}, Bein {k} rutscht {}", q.z - was[k].0.z);
+                        assert!(q.y.abs() < 0.03, "Tempo {speed}, Bein {k} steht auf {}", q.y);
+                    }
+                    let z = q.z - c.pos.z;
+                    reach[k] = (reach[k].0.min(z), reach[k].1.max(z));
+                    high[k] = high[k].max(q.y);
+                }
+            }
+            assert!(reach.iter().all(|r| r.1 - r.0 > 0.45) && high.iter().all(|h| *h > 0.08), "{speed}: {reach:?} {high:?}");
+        }
+        // Im Stand stehen alle vier Hufe unter der Hüfte
+        let mut c = Cow::new(Vec3::ZERO);
+        c.face = Vec2::Y;
+        assert!((0..4).all(|k| sole(&c, k).y.abs() < 0.002));
     }
 }

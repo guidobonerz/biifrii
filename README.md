@@ -3,7 +3,18 @@
 Endlose 3D-Landschaft im Pixelstil, geschrieben in Rust (macroquad/miniquad, gilrs).
 Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball spielen.
 
+[![Blick vom Baumwipfelpfad über Schlucht und See](docs/biifrii.png)](https://youtu.be/-aC4Dtr3Th4)
+
+**[Trailer auf YouTube ansehen](https://youtu.be/-aC4Dtr3Th4)**
+
+Fertige Versionen für Windows, Linux und macOS gibt es unter [Releases](https://github.com/guidobonerz/biifrii/releases).
+Die macOS-Version ist nicht bei Apple beglaubigt und muss beim ersten Start in den Systemeinstellungen unter „Datenschutz & Sicherheit“ erlaubt werden.
+
+Selbst bauen (unter Linux vorher `libasound2-dev` und `libudev-dev` installieren):
+
     cargo run --release
+
+Die Tasten gelten nach ihrer Beschriftung. Bei 8BitDo- und Nintendo-Controllern liegen A/B und X/Y andersherum als bei Xbox; das wird automatisch erkannt und lässt sich im Setup umstellen.
 
 | Aktion | Controller | Tastatur / Maus |
 |---|---|---|
@@ -45,7 +56,7 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 - Ruinen: Rötliche, rissige Mauern stürzen nach vier Hammerschlägen ein (10 Punkte), graue halten.
 - Autowracks lassen sich mit Hammer oder Baseballschläger verbeulen, nach zehn Treffern gibt es 15 Punkte.
 - In jeder Ruine liegt eine Paintball-Pistole. Farbkugeln hinterlassen Kleckse auf allem, was sie treffen.
-- Beim Graben kommt manchmal eine Sprühdose zum Vorschein. Damit lassen sich Mauern und Felsen besprühen, eine Dose reicht für zehn Bilder.
+- Beim Graben kommt manchmal eine Sprühdose zum Vorschein. Damit lassen sich Mauern, Felsen, Wracks und Kisten besprühen.
 - Tauchen: Tauchen halten sinkt, Springen halten taucht auf. Unter Wasser fängt die Harpune Fische; vom Motorboot aus geht es mit der Angel (10 Punkte je Fisch).
 - Lagerfeuer: Baum fällen, drei Holzscheite sammeln, mit der Feuerstelle einen Steinkreis legen, Holz auflegen, Feuer machen, Fisch grillen und essen (20 Punkte). Gegrillt wird auf einem Rost, den man beim Graben findet und behält, oder an einem Stock aus dem Gebüsch oder von einem gefällten Baum, der dabei verbrennt.
 - In Büschen steckt manchmal ein Energydrink. Im Inventar auswählen und austrinken: Danach kann die Figur 45 Sekunden fliegen. Springen halten steigt, Tauchen halten sinkt und landet, zweimal springen hebt wieder ab. Die Zeit läuft nur in der Luft. In der Luft trägt sie Lederjacke, Fliegerkappe und Brille; nach der Landung rennt sie einfach weiter. Die Aktionstaste springt ab, dann hängt sie am Fallschirm. Der öffnet sich auch, wenn die Flugzeit weit oben endet.
@@ -60,14 +71,39 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 - Pfeil und Bogen sind versteckt, Zielscheiben hängen an manchen Mauern der Ruinen. Aktion halten und im richtigen Moment loslassen (5, 10 oder 15 Punkte).
 - Mit dem Messer schnitzt man am Ufer aus Schilf eine Flöte. Wer sie spielt, wird von einer Ziege verfolgt, bis sie Salz bekommt (15 Punkte).
 - Manchmal grasen Kühe auf der Weide. Mit Aktion an der Flanke schubst man sie; im richtigen Takt schaukelt sie sich auf und kippt um (15 Punkte). Schiebt man eine Kiste an die Kuh, kommt man darüber auf ihren Rücken und kann reiten (20 Punkte beim ersten Mal).
-- Goldmünzen, Sprühdose, Grillrost, Spielmodule, Messer, Machete, Pfeil und Bogen, Salz, Ski und Schlitten stecken mal im Boden, mal im Gebüsch.
+- Kühe lassen manchmal einen Kuhfladen fallen. Mit einem gefundenen Böller und Zündhölzern lässt er sich sprengen (10 Punkte).
+- Schlammlöcher: Am Rand nimmt Aktion Schlamm zum Werfen auf, in der Mitte wälzt sich die Figur darin. Wasser wäscht sie wieder sauber.
+- Zwille: Eine Astgabel findet sich manchmal in gefällten Bäumen (Aktion durchsucht sie), ein Gummiband im Boden oder Gebüsch. Aus beidem baut Aktion eine Zwille, damit lässt sich der Dosenturm umschießen.
+- Obstbäume tragen Äpfel, Birnen oder Pflaumen. Pflücken geht nur mit dem Obstpflücker, den man erst finden muss.
+- Die Sprühdose zeichnet freihändig: Aktion setzt an, die Bewegung führt das Fadenkreuz, gehaltene Aktion sprüht. Steuerkreuz oder Mausrad wählen die Farbe.
+- Kletterwald: Eine Leiter führt zum Baumhaus, am Geländer wirft Aktion Wasserbomben. Rechts geht es über den Baumwipfelpfad zum Ausguck, links durch den Hochseilgarten zur Seilrutsche (50 Punkte).
+- Pilze wirken 15 Sekunden. Gelbgrün: Drache, Aktion halten speit Feuer. Braungrün: lange Nase. Fliegenpilz: große Augen, die Figur sitzt im Schneidersitz auf der Wiese.
+- Sprachen: Deutsch, Englisch, Französisch und Spanisch, einstellbar im Setup.
+- Goldmünzen, Sprühdose, Grillrost, Obstpflücker, Gummiband, Böller, Spielmodule, Messer, Machete, Pfeil und Bogen, Salz, Ski und Schlitten stecken mal im Boden, mal im Gebüsch.
 - In der Garage steht der Beachbuggy. Er lässt sich überall abstellen, nur ins Wasser fährt er nicht. Brüchige Mauern rammt er um, Bälle und Kisten schiebt er weg.
 - Auf einem See liegt ein Motorboot, an einem anderen steht ein Sprungturm mit zwei Brettern. Leitern: einfach dagegenlaufen. Punkte nach Höhe, 5 je Salto.
 - Am Sprungturm und im Wasser trägt die Figur Badesachen. Blaue Schilder zeigen den Weg zu Garage, Boot und Turm.
 - „Neue Welt“ im Setup erschafft eine andere, zufällige Welt; Punkte und Funde beginnen von vorn, die Einstellungen bleiben.
 - Nacht: Im Setup einstellbar, fest oder automatisch nach der Uhr des Rechners (Dämmerung 6 bis 8 und 20 bis 22 Uhr). Nachts kommen beim Graben Feuerwerk und Zündhölzer zum Vorschein, zusammen angezündet geben sie ein Feuerwerk (10 Punkte).
 - Bäume fallen nach vier Axthieben (Aktion halten).
+- Vor einem Abgrund bleibt die Figur stehen, hinüber oder hinunter geht es nur mit einem Sprung.
+- Kühe gehen keine Wände hinauf, auch nicht mit Reiter.
 - Abstürzen geht nicht: In Schluchten hält sich die Figur an der Wand fest und klettert heraus.
+
+- Hauptseite vor dem grauen Kinderzimmer: Spielen, Spielfigur, Setup (auch für die Sprache), Hilfe und Beenden, mit Stick, Pfeiltasten oder Maus.
+- Das Spiel beginnt in einem tristen, grauen Kinderzimmer. Draußen regnet es, dazu spielt ein trauriges Klavier. Licht, Lampe, Schubladen, Zettel, Stift, Fenster und Bett lassen sich benutzen. Durch den Kleiderschrank geht es in die Welt, aber erst, wenn die Antwort auf das Rätsel auf dem Zettel steht. Geschrieben wird mit der Tastatur oder am Controller mit einem Buchstabenfeld, die Lösung gilt in der gewählten Sprache. Ein großes X, an eine Wand gesprüht, führt zurück.
+- Spielfigur: Junge oder Mädchen, wählbar auf der Hauptseite, später mit dem Stift im Kinderzimmer oder im Setup.
+- Holzkisten lassen sich zerschlagen; darin stecken Funde wie beim Graben und Suchen.
+- Nüsse an einem Baum ausgelegt locken Eichhörnchen und Vögel an.
+- Mit Hammer und Meißel wird aus einem Felsen eine Skulptur.
+- Trampolin: Springen halten bringt immer höher, kurzes Tippen in der Luft macht einen Salto. Dazu gibt es Rückwärtssalto (X/F), Schraube (Y/G) und Grätsche (B/C halten); Kombinationen und Serien bringen mehr Punkte.
+- Torwand mit drei Löchern in verschiedenen Höhen (10, 15 und 20 Punkte).
+- Vom Sprungturm führt eine Wasserrutsche in den See.
+- Bungee: Mit dem gefundenen Gummiseil geht es mitten auf einer Brücke in die Tiefe (25 Punkte).
+- Ein Eiszapfen, in den See geworfen, lässt ihn zufrieren: Schlittschuhlaufen, mit dem Hammer ein Loch schlagen und darin angeln.
+- Vogelturm: Wer die Wendeltreppe hinaufläuft, wird zum Vogel. Zwölf Ringe geben steigende Punkte, Aktion springt mit dem Fallschirm ab.
+- Rafting: Am Anfang des Flusses liegt ein Schlauchboot. Felsen ausweichen, Münzen sammeln, ohne Kratzer gibt es 60 statt 30 Punkte.
+- Tauchhöhle: Der Eingang liegt am Grund des Sees mit dem Sprungturm, Luftblasen verraten ihn. Am Ende des Gangs warten eine Schatztruhe und die Minenachterbahn.
 
 ## Release
 
@@ -85,6 +121,11 @@ Die Version übernimmt der Workflow aus dem Tag, `Cargo.toml` muss dafür nicht 
 - `drive.rs` Beachbuggy, Motorboot, Garage, Sprungturm
 - `arcade.rs` Spielekonsole mit ihren beiden Spielen
 - `archery.rs` Bogenschießen
+- `cans.rs` Zwille und Dosenturm · `mess.rs` Schlamm, Kuhfladen, Böller · `fungus.rs` Pilze und Drache
+- `canopy.rs` Baumhaus, Baumwipfelpfad, Hochseilgarten
+- `title.rs` Hauptseite · `spell.rs` Rätsel auf dem Zettel · `pick.rs` Figurenauswahl · `den.rs` Kinderzimmer · `fun.rs` Kisten, Nüsse, Skulpturen · `park.rs` Trampolin, Torwand, Wasserrutsche, Bungee
+- `ice.rs` Eis · `bird.rs` Vogelturm, Ringe, Flügelschlag · `river.rs` Fluss und Rafting · `grotto.rs` Tauchhöhle und Minenachterbahn
+- `lang.rs` Übersetzung beim Zeichnen; die Tabellen liegen in `assets/lang/`. Neue Texte dort ergänzen, ein Test meldet fehlende.
 - `goat.rs` Ziege · `cow.rs` Kühe
 - `mountain.rs` Skiberg, Sessellift, Gänseblümchenwiese
 - `fishing.rs` Fische und Feuerstellen

@@ -3,6 +3,7 @@
 //!
 //! Koordinaten der Figur: x nach links, y nach oben, z nach vorn, Meter.
 
+use crate::fungus::Magic;
 use crate::models::Item;
 use crate::player::{Board, CLIMB_CYCLE, Gesture, MANTLE, Player, RUN, State};
 use crate::world::{WATER, smooth};
@@ -11,6 +12,9 @@ use std::f32::consts::TAU;
 
 // Gelenknummern im Modell
 const HEAD: usize = 5;
+/// Ansatz der langen Nase und Mitte zwischen den Augen, vom Kopfgelenk aus
+const NOSE: Vec3 = vec3(0.0, 0.115, 0.225);
+const EYES: Vec3 = vec3(0.0, 0.175, 0.200);
 const L_ARM: usize = 9;
 const R_ARM: usize = 14;
 const L_LEG: usize = 18;
@@ -20,6 +24,9 @@ const CHEST: Vec3 = vec3(0.0, 1.10, 0.06);
 /// Der Körper steht im Modell etwas vor dem Ursprung.
 const MIDDLE: f32 = 0.09;
 const ANKLE: f32 = 0.147;
+/// Kleiner als ein Erwachsener, dafür mit großem Kopf
+const SMALL: f32 = 0.90;
+const SKULL: f32 = 1.13;
 
 struct Joint {
     parent: Option<usize>,
@@ -60,6 +67,8 @@ pub struct Pose {
     /// Stiel und Schneide des Werkzeugs, relativ zur Brust
     pub shaft: Vec3,
     pub edge: Vec3,
+    /// Knie nach außen (0..1)
+    pub knee: f32,
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -67,7 +76,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
 }
 
 /// Weicher Übergang 0..1.
-fn ease(a: f32, b: f32, t: f32) -> f32 {
+pub fn ease(a: f32, b: f32, t: f32) -> f32 {
     smooth(a, b, t)
 }
 
@@ -83,6 +92,7 @@ impl Pose {
         yaw: 0.0,
         shaft: vec3(0.0, -1.0, 0.3),
         edge: Vec3::Z,
+        knee: 0.0,
     };
 
     pub fn lerp(&self, o: &Pose, t: f32) -> Pose {
@@ -98,6 +108,7 @@ impl Pose {
             yaw: mix(self.yaw, o.yaw, t),
             shaft: self.shaft.lerp(o.shaft, t),
             edge: self.edge.lerp(o.edge, t),
+            knee: mix(self.knee, o.knee, t),
         }
     }
 
@@ -253,6 +264,9 @@ fn swimming(p: &Player) -> Pose {
 }
 
 /// Fliegen: im Stand schweben, im Tempo gestreckt mit den Fäusten voraus.
+/// Flügelschläge je Sekunde.
+const BEATS: f32 = 2.6;
+
 fn flying(p: &Player) -> Pose {
     let a = p.anim * 2.4;
     let mut hover = Pose::STAND;
@@ -269,7 +283,10 @@ fn flying(p: &Player) -> Pose {
     fast.hand = [vec3(0.13, 0.41, 0.08), vec3(-0.13, 0.41, 0.08)];
     fast.foot = [vec3(0.07, 0.70 + 0.03 * (a * 2.0).sin(), -0.78), vec3(-0.07, 0.70 - 0.03 * (a * 2.0).sin(), -0.78)];
     fast.toe = [1.5; 2];
-    hover.lerp(&fast, ease(1.5, 8.0, p.speed()))
+    let mut q = hover.lerp(&fast, ease(1.5, 8.0, p.speed()));
+    // Jeder Abschlag hebt den Körper
+    q.hip.y -= 0.05 * crate::bird::effort(p) * (p.anim * BEATS * TAU - 0.6).cos();
+    q
 }
 
 /// Am Fallschirm: Hände an den Gurten, Beine baumeln.
@@ -328,7 +345,41 @@ fn drawing(t: f32) -> Pose {
     p
 }
 
+/// Die Stange in die Krone strecken und ruckeln, bis das Obst fällt.
+fn reaching(t: f32) -> Pose {
+    let mut p = Pose::STAND;
+    let k = ease(0.0, 0.18, t) * (1.0 - ease(0.88, 1.0, t));
+    let tug = (t * 7.0 * TAU).sin() * ease(0.25, 0.35, t) * (1.0 - ease(0.62, 0.70, t));
+    p.chest.x = -0.12 * k;
+    p.head.x = -0.50 * k;
+    p.foot = [vec3(0.13, 0.0, 0.12), vec3(-0.14, 0.0, -0.08)];
+    p.hand[1] = vec3(-0.06, 0.16 + 0.03 * tug, 0.30);
+    p.shaft = vec3(0.04, 0.92, 0.34 + 0.05 * tug);
+    p.edge = Vec3::Z;
+    p.grip(-0.26);
+    Pose::STAND.lerp(&p, k)
+}
+
 /// Schilf abschneiden, dann vor der Brust schnitzen.
+/// Links der Meißel am Stein, rechts schlägt der Hammer darauf.
+fn chiselling(t: f32) -> Pose {
+    let mut up = Pose::STAND;
+    up.hip = vec3(0.0, -0.05, 0.02);
+    up.foot = [vec3(0.14, 0.0, 0.14), vec3(-0.15, 0.0, -0.12)];
+    up.chest = vec3(0.10, -0.25, 0.0);
+    up.head.x = 0.12;
+    up.hand[0] = vec3(0.08, 0.02, 0.40);
+    up.hand[1] = vec3(-0.30, 0.20, 0.10);
+    up.shaft = vec3(0.0, 0.90, -0.30);
+    up.edge = vec3(0.35, 0.30, 0.90);
+    let mut down = up;
+    down.chest = vec3(0.16, 0.10, 0.0);
+    down.hand[1] = vec3(-0.06, 0.03, 0.26);
+    down.shaft = vec3(0.10, 0.75, 0.40);
+    down.edge = vec3(0.20, -0.45, 0.85);
+    keys(&[(0.0, up.lerp(&down, 0.4)), (0.35, up), (0.55, down), (0.68, down), (1.0, up.lerp(&down, 0.4))], t)
+}
+
 fn carving(t: f32) -> Pose {
     let mut p = Pose::STAND;
     let k = ease(0.05, 0.18, t) * (1.0 - ease(0.94, 1.0, t));
@@ -380,7 +431,44 @@ fn angel(k: f32) -> Pose {
     p
 }
 
+/// Schneidersitz, Hände auf den Knien; wiegt sich leicht und staunt.
+fn lotus(t: f32) -> Pose {
+    let mut p = Pose::STAND;
+    p.hip = vec3(0.0, -0.66, -0.10);
+    p.knee = 1.0;
+    p.chest = vec3(0.04, 0.0, 0.07 * (t * 1.3).sin());
+    p.head = vec3(-0.12, 0.30 * (t * 0.8).sin(), 0.14 * (t * 1.1).sin());
+    p.hand = [vec3(0.27, -0.34, 0.24), vec3(-0.27, -0.34, 0.24)];
+    p.foot = [vec3(-0.12, 0.03, 0.22), vec3(0.12, 0.03, 0.30)];
+    p.toe = [0.5; 2];
+    p
+}
+
 /// Auf Ski: in der Hocke, je schneller, desto tiefer; Stöcke nach hinten.
+/// Lange Schritte zur Seite, ein Bein stößt ab, das andere gleitet.
+fn skating(p: &Player) -> Pose {
+    let k = ease(1.0, 9.0, p.speed());
+    let mut q = Pose::STAND;
+    let c = (p.anim * 0.55).sin();
+    q.hip = vec3(0.10 * c * k, mix(-0.05, -0.15, k), -0.04);
+    q.pelvis = vec3(mix(0.06, 0.34, k), 0.18 * c * k, 0.10 * c * k);
+    q.chest = vec3(0.16 * k, -0.35 * c * k, 0.0);
+    q.head = vec3(-0.35 * k, 0.15 * c * k, 0.0);
+    for (i, s) in [(0, 1.0), (1, -1.0)] {
+        // Auf dieser Seite wird gerade abgestoßen
+        let push = (-c * s).max(0.0) * k;
+        q.foot[i] = vec3(s * (0.09 + 0.26 * push), 0.04 + 0.12 * (push - 0.55).max(0.0), 0.10 - 0.34 * push);
+        q.toe[i] = 0.35 * push;
+        q.hand[i] = vec3(s * (0.26 + 0.16 * push), -0.28 + 0.10 * push, mix(0.05, -0.22, 0.5 + 0.5 * c * s) * k + 0.05);
+    }
+    if p.skid {
+        q.hip.y = -0.20;
+        q.chest.x = -0.05;
+        q.foot = [vec3(0.18, 0.04, 0.16), vec3(-0.14, 0.04, -0.06)];
+        q.hand = [vec3(0.44, -0.14, 0.10), vec3(-0.44, -0.14, 0.10)];
+    }
+    q
+}
 fn skiing(p: &Player) -> Pose {
     let k = ease(3.0, 16.0, p.speed());
     let mut q = Pose::STAND;
@@ -418,6 +506,33 @@ fn diving(tuck: bool) -> Pose {
         p.toe = [1.4; 2];
     }
     p
+}
+
+/// Kunststücke auf dem Trampolin: gehockt, gestreckt mit gekreuzten Armen oder gegrätscht.
+fn stunting(p: &Player) -> Pose {
+    let (back, twist) = p.stunt.rest();
+    if twist > 0.4 {
+        // Lang gestreckt dreht es sich schöner
+        let mut q = diving(false);
+        q.chest.x = -0.05;
+        q.hand = [vec3(-0.10, -0.12, 0.20), vec3(0.10, -0.06, 0.23)];
+        return q;
+    }
+    if back > 0.4 || p.tucked() {
+        return diving(true);
+    }
+    if p.stunt.split {
+        // Beine weit auseinander nach vorn oben, Hände an den Zehen
+        let mut q = Pose::STAND;
+        q.pelvis.x = 0.30;
+        q.chest.x = 0.45;
+        q.head.x = -0.25;
+        q.hand = [vec3(0.50, 0.02, 0.30), vec3(-0.50, 0.02, 0.30)];
+        q.foot = [vec3(0.66, 0.66, 0.34), vec3(-0.66, 0.66, 0.34)];
+        q.toe = [1.0; 2];
+        return q;
+    }
+    airborne(p)
 }
 
 /// Aufrechter Schwung mit dem Golfschläger; `a` ist der Winkel des Schlägers zur Seite.
@@ -735,6 +850,16 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
             return q;
         }
         State::Slide => return skiing(p),
+        State::Ground if matches!(p.gesture, Gesture::Angle(_)) => {
+            // Hockt am Eisloch
+            let mut q = driving(0.0);
+            q.hip = vec3(0.0, -0.40, -0.12);
+            q.hand = [vec3(0.12, -0.14, 0.32), vec3(-0.10, -0.06, 0.34)];
+            q.shaft = vec3(0.0, 0.75, 0.66).normalize();
+            q.edge = Vec3::X;
+            return q;
+        }
+        State::Ground if p.skates && p.gesture == Gesture::None && p.kick_t <= 0.0 && speed > 0.5 => return skating(p),
         State::Lift => {
             let mut q = driving(0.0);
             q.hand = [vec3(0.13, -0.33, 0.22), vec3(-0.13, -0.33, 0.22)];
@@ -750,8 +875,34 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
             q.foot = [vec3(0.46, 0.02 + sway, -0.02), vec3(-0.46, 0.02 + sway, -0.02)];
             return q;
         }
-        State::Chute => return dangling(p),
+        State::Chute | State::Zip => return dangling(p),
+        State::Tour if matches!(p.tour, Some(crate::park::Tour::Bungee(_))) => {
+            // Kopfüber, die Arme weit ausgebreitet
+            let mut q = diving(false);
+            let k = 0.05 * (time * 3.0).sin();
+            q.hand = [vec3(0.42, 0.16 + k, 0.10), vec3(-0.42, 0.16 - k, 0.10)];
+            return q;
+        }
+        State::Tour if let Some(crate::park::Tour::Raft(_)) = p.tour => {
+            // Paddelt im Sitzen, Hände am Paddel
+            let mut q = driving(0.0);
+            let a = p.anim * 4.2;
+            let k = a.sin();
+            q.pelvis.x = 0.10;
+            q.chest.y = -0.25 * k;
+            q.hand = [vec3(0.27, -0.10 - 0.16 * k, 0.33), vec3(-0.27, -0.10 + 0.16 * k, 0.33)];
+            return q;
+        }
+        State::Tour => {
+            // Sitzt zurückgelehnt, Arme hoch
+            let mut q = driving(0.0);
+            q.pelvis.x = -0.45;
+            q.foot = [vec3(0.10, 0.10, 0.42), vec3(-0.10, 0.10, 0.42)];
+            q.hand = [vec3(0.30, 0.30 + 0.05 * (time * 9.0).sin(), 0.12), vec3(-0.30, 0.30 - 0.05 * (time * 8.0).sin(), 0.12)];
+            return q;
+        }
         State::Fly if p.gesture == Gesture::None => return flying(p),
+        State::Air if p.bounce && (p.stunt.split || p.stunt.rb > 0.3 || p.stunt.rt > 0.0) => return stunting(p),
         State::Air if p.roll > 0.3 => return diving(p.tucked()),
         _ => {}
     }
@@ -769,12 +920,19 @@ pub fn target(p: &Player, carry: bool, time: f32) -> Pose {
         Gesture::Spray(t) => return spraying(t),
         Gesture::Search(t) => return rummaging(t),
         Gesture::Shoot(t) => return shooting(t, legs()),
-        Gesture::Fling(t) => return stone(t, legs()),
+        Gesture::Fling(t) | Gesture::Muck(t) | Gesture::Toss(t) => return stone(t, legs()),
+        Gesture::Sling(t) => return drawing(t),
+        Gesture::Bomb(t) => return stone(0.42 * t, legs()),
+        Gesture::Nibble(t) => return if t < 0.45 { picking((t / 0.45).min(1.0)) } else { drinking((t - 0.45) / 0.55) },
+        Gesture::Lotus(t) => return lotus(t),
+        Gesture::Craft(t) => return carving(0.42 + 0.58 * t),
+        Gesture::Harvest(t) => return reaching(t),
         Gesture::Click(t) | Gesture::Coin(t) => return shooting(t, legs()),
-        Gesture::Drink(t) | Gesture::Eat(t) => return drinking(t),
+        Gesture::Drink(t) | Gesture::Eat(t) | Gesture::Snack(t) => return drinking(t),
         Gesture::Work(t) => return picking(t),
         Gesture::Angel(k) => return angel(k),
         Gesture::Carve(t) => return carving(t),
+        Gesture::Chisel(t) => return chiselling(t),
         Gesture::Bow(t) => return drawing(t),
         Gesture::Hack(t) => return chopping(t),
         Gesture::Flute(t) => return fluting(t),
@@ -927,7 +1085,7 @@ impl Hero {
             let f = p.foot[s];
             let sole = Quat::from_rotation_x(p.toe[s]);
             let to = vec3(f.x, f.y + ANKLE + 0.10 * p.toe[s].max(0.0).sin(), f.z + MIDDLE + 0.02);
-            self.limb(&mut out, [L_LEG, R_LEG][s], to, pelvis * vec3(x * 0.22, 0.12, 1.0), Vec3::Z, Some(sole));
+            self.limb(&mut out, [L_LEG, R_LEG][s], to, pelvis * vec3(x * mix(0.22, 1.0, p.knee), 0.12, mix(1.0, 0.30, p.knee)), Vec3::Z, Some(sole));
         }
         out
     }
@@ -970,15 +1128,15 @@ impl Hero {
         let tilt = if matches!(p.state, State::Ground | State::Slide) { axis.clamp_length_max(0.24) } else { Vec3::ZERO };
         let axes = Mat3::from_quat(Quat::from_scaled_axis(tilt)) * axes;
         let wide = 1.0 - p.squash * 0.5;
-        let axes = axes * Mat3::from_diagonal(vec3(wide, 1.0 + p.squash, wide));
+        let axes = axes * Mat3::from_diagonal(vec3(wide, 1.0 + p.squash, wide) * SMALL);
         let mut base = p.pos - eye;
         if p.state == State::Swim {
             // Sanft auf den Wellen
             base.y += 0.03 * (self.last * 1.7).sin() * (p.pos.y > WATER - 1.4) as i32 as f32;
         }
-        let axes = if matches!(p.state, State::Drive | State::Slide) { Mat3::from_quat(p.tilt) * axes } else { axes };
+        let axes = if matches!(p.state, State::Drive | State::Slide) || matches!(p.tour, Some(crate::park::Tour::Raft(_) | crate::park::Tour::Cart)) { Mat3::from_quat(p.tilt) * axes } else { axes };
         // Salto und Kopfsprung drehen um die Körpermitte
-        let flip = Mat3::from_rotation_x(p.roll - p.lie * TAU / 4.0);
+        let flip = Mat3::from_rotation_x(p.roll - p.stunt.rb - p.lie * TAU / 4.0) * Mat3::from_rotation_y(p.spin + p.stunt.rt);
         base.y -= 0.68 * p.lie;
         let sled = p.state == State::Slide && p.board == Some(Board::Sled);
         if sled {
@@ -995,7 +1153,8 @@ impl Hero {
                 for (j, w) in v.joints.into_iter().zip(v.weights) {
                     if w > 0.0 {
                         let (pos, rot) = bones[j];
-                        at += (pos + rot * (here - self.joints[j].rest)) * w;
+                        let grow = if j == HEAD { SKULL } else { 1.0 };
+                        at += (pos + rot * (here - self.joints[j].rest) * grow) * w;
                         n += rot * normal * w;
                     }
                 }
@@ -1025,12 +1184,28 @@ impl Hero {
             Gesture::Spray(_) => hold(Item::Can, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Shoot(_) => hold(Item::Gun, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Fling(t) if t < 0.52 => hold(Item::Duck, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
+            Gesture::Toss(t) if t < 0.46 => hold(Item::Icicle, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Light(_) => hold(Item::Match, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Drink(t) if t < 0.92 => hold(Item::Drink, n.shaft, n.edge),
             // Der Bogen zeigt genau in Blickrichtung
             Gesture::Bow(t) => hold(if t > 0.6 { Item::BowDrawn } else { Item::Bow }, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Hack(_) => hold(Item::Machete, n.shaft, n.edge),
+            Gesture::Sling(t) => hold(if t > 0.5 { Item::SlingDrawn } else { Item::Sling }, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
+            Gesture::Craft(t) => hold(if t > 0.7 { Item::Sling } else { Item::Fork }, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
+            Gesture::Harvest(_) => hold(Item::Picker, n.shaft, n.edge),
+            Gesture::Muck(t) if t < 0.52 => hold(Item::Mudball, Vec3::Y, Vec3::Z),
+            Gesture::Bomb(_) => hold(Item::Balloon, Vec3::Y, Vec3::Z),
+            Gesture::Nibble(t) if (0.25..0.88).contains(&t) => hold(Item::ShroomBit, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
+            Gesture::Snack(t) if t < 0.80 => hold(Item::Apple, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Carve(_) => hold(Item::Knife, n.shaft, n.edge),
+            Gesture::Chisel(_) => {
+                hold(Item::Mallet, n.shaft, n.edge);
+                // Der Meißel in der linken Hand zeigt schräg nach vorn auf den Stein
+                let y = (axes * (chest * vec3(-0.10, 0.45, -0.85))).normalize_or(Vec3::Y);
+                let x = y.any_orthonormal_vector();
+                let left = bones[L_ARM + 2].0 + bones[L_ARM + 2].1 * vec3(0.085, -0.01, 0.01);
+                held.push(Held { item: Item::Chisel, at: Mat4::from_cols(x.extend(0.0), y.extend(0.0), x.cross(y).extend(0.0), place(left).extend(1.0)) });
+            }
             Gesture::Flute(_) => hold(Item::Flute, n.shaft, n.edge),
             Gesture::Feed(t) if t < 0.8 => hold(Item::Salt, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::Z),
             Gesture::Eat(t) if t < 0.80 => hold(Item::Roast, chest.inverse() * Vec3::Y, chest.inverse() * Vec3::X),
@@ -1058,16 +1233,52 @@ impl Hero {
                 }
             }
         }
+        if p.skates {
+            for leg in [L_LEG, R_LEG] {
+                let (at, rot) = bones[leg + 2];
+                let m = axes * flip * Mat3::from_quat(rot);
+                held.push(Held { item: Item::Skate, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at + rot * vec3(0.0, -ANKLE + 0.01, 0.02)).extend(1.0)) });
+            }
+        }
+        let head = Mat3::from_diagonal(Vec3::splat(SKULL));
+        if p.girl && !p.pilot && !p.coat {
+            let (at, rot) = bones[HEAD];
+            for s in [0.0, TAU / 2.0] {
+                let x = if s == 0.0 { 1.0 } else { -1.0 };
+                // Beim Rennen hüpfen die Zöpfe
+                let hop = 0.10 * (self.last * 2.3).sin() + 0.30 * (p.anim * 1.6).sin() * (p.speed() / RUN).min(1.0) - 0.10 * p.vel.y.clamp(-4.0, 4.0) * (p.state == State::Air) as i32 as f32;
+                let m = axes * flip * Mat3::from_quat(rot) * head * Mat3::from_rotation_y(s) * Mat3::from_rotation_z(0.25 + hop);
+                held.push(Held { item: Item::Pigtail, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at + rot * vec3(x * 0.165, 0.27, -0.03) * SKULL).extend(1.0)) });
+            }
+            if !p.suit {
+                let (at, rot) = bones[0];
+                let m = axes * flip * Mat3::from_quat(rot);
+                held.push(Held { item: Item::Skirt, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at + rot * vec3(0.0, 0.02, 0.0)).extend(1.0)) });
+            }
+        }
         if p.coat {
             // Bommel auf der Mütze
             let (at, rot) = bones[HEAD];
-            let m = axes * flip * Mat3::from_quat(rot);
-            held.push(Held { item: Item::Bobble, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at + rot * (vec3(0.0, 1.72, 0.04) - self.joints[HEAD].rest)).extend(1.0)) });
+            let m = axes * flip * Mat3::from_quat(rot) * head;
+            held.push(Held { item: Item::Bobble, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at + rot * (vec3(0.0, 1.72, 0.04) - self.joints[HEAD].rest) * SKULL).extend(1.0)) });
+        }
+        if let Some(t) = p.trip.filter(|t| t.kind != Magic::Dragon) {
+            // Lange Nase oder Riesenaugen, am Kopf festgewachsen
+            let (at, rot) = bones[HEAD];
+            let k = t.size().max(0.02);
+            let wag = Quat::from_rotation_x(0.05 * (self.last * 3.1).sin()) * Quat::from_rotation_y(0.05 * (self.last * 2.3).cos());
+            let (item, spot, size, own) = if t.kind == Magic::Nose {
+                (Item::Nose, NOSE, vec3(mix(0.7, 1.25, k), mix(0.7, 1.25, k), 1.35 * k), wag)
+            } else {
+                (Item::Eyes, EYES, Vec3::splat(k * (1.0 + 0.04 * (self.last * 5.0).sin())), Quat::IDENTITY)
+            };
+            let m = axes * flip * Mat3::from_quat(rot * own) * head * Mat3::from_diagonal(size);
+            held.push(Held { item, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at + rot * spot * SKULL).extend(1.0)) });
         }
         if p.pilot {
             // Fliegerbrille, sitzt am Kopf
             let (at, rot) = bones[HEAD];
-            let m = axes * flip * Mat3::from_quat(rot);
+            let m = axes * flip * Mat3::from_quat(rot) * head;
             held.push(Held { item: Item::Goggles, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(at).extend(1.0)) });
         }
         if p.canopy > 0.0 {
@@ -1083,15 +1294,23 @@ impl Hero {
             held.push(Held { item: Item::Chute, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), at.extend(1.0)) });
         }
         if p.state == State::Fly {
-            // Zwei kleine Flügel, schnell in Fahrt und beim Steigen, kurz vor Schluss flattern sie hektisch
-            let beat = if p.flight < 5.0 { 34.0 } else { 15.0 };
-            let flap = 0.25 + 0.55 * (p.anim * beat).sin();
+            // Gestreckt nach unten, eingeklappt nach oben; in Fahrt zwischendurch gleiten
+            let k = crate::bird::effort(p);
+            let mut b = crate::bird::beat(p.anim * BEATS, k);
+            if p.flight < 5.0 {
+                // Kurz vor Schluss zittern sie
+                b.hand += 0.22 * (p.anim * 41.0).sin();
+            }
+            // Im Schweben stehen sie schräg nach oben
+            let raise = 0.55 * (1.0 - ease(1.5, 8.0, p.speed()));
             let (mid, rot) = bones[3];
-            for s in [0.0, TAU / 2.0] {
-                let turn = Mat3::from_rotation_y(s) * Mat3::from_rotation_z(flap);
-                let root = mid + rot * vec3(if s == 0.0 { 0.10 } else { -0.10 }, 0.20, -0.30);
-                let m = axes * flip * Mat3::from_quat(rot) * turn;
-                held.push(Held { item: Item::Wing, at: Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), place(root).extend(1.0)) });
+            for s in [1.0, -1.0] {
+                let root = place(mid + rot * vec3(s * 0.07, 0.20, -0.17));
+                let m = axes * flip * Mat3::from_quat(rot) * Mat3::from_diagonal(vec3(s, 1.0, 1.0)) * Mat3::from_rotation_z(raise);
+                let base = Mat4::from_cols(m.x_axis.extend(0.0), m.y_axis.extend(0.0), m.z_axis.extend(0.0), root.extend(1.0));
+                let [arm, hand] = crate::bird::wing(&b, crate::bird::ARM);
+                held.push(Held { item: Item::WingArm, at: base * arm });
+                held.push(Held { item: Item::WingHand, at: base * hand });
             }
         }
         (skin, held)
@@ -1114,7 +1333,7 @@ mod tests {
                 ("gehen", stride(t, 0.0)), ("rennen", stride(t, 1.0)), ("hochziehen", mantling(t)), ("hacken", chopping(t)),
                 ("graben", digging(t)), ("pflücken", picking(t)), ("werfen", throwing(t)), ("golf", golf(-2.5 + 5.0 * t, 1.0)), ("putten", golf(t - 0.5, 0.0)),
                 ("hämmern", hammering(t)), ("schlagen", batting(t)), ("sägen", sawing(t)), ("sprühen", spraying(t)), ("wühlen", rummaging(t)), ("schießen", shooting(t, stride(t, 1.0))),
-                ("stein", stone(t, stride(t, 1.0))), ("fahren", driving(t * 2.0 - 1.0)), ("springen", diving(t > 0.5)), ("trinken", drinking(t)), ("engel", angel(t)), ("schnitzen", carving(t)), ("flöten", fluting(t)), ("füttern", feeding(t)), ("bogen", drawing(t)),
+                ("stein", stone(t, stride(t, 1.0))), ("fahren", driving(t * 2.0 - 1.0)), ("springen", diving(t > 0.5)), ("trinken", drinking(t)), ("engel", angel(t)), ("schnitzen", carving(t)), ("meißeln", chiselling(t)), ("flöten", fluting(t)), ("füttern", feeding(t)), ("bogen", drawing(t)), ("obst", reaching(t)), ("schneidersitz", lotus(t * 9.0)),
             ] {
                 poses.push((format!("{n} {t:.2}"), q));
             }

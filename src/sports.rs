@@ -4,7 +4,8 @@ use crate::drive::Ride;
 use crate::fishing::{BURN, Camp, Job, LOGS, RING, Rack};
 use crate::inventory::Tool;
 use crate::music::TITLES;
-use crate::paint::{COLORS, Contact, On, SPLATS, TAGS};
+use crate::fungus::Magic;
+use crate::paint::{COLORS, Contact, On, SPLATS, TAGS, TINTS};
 use crate::player::{Board, Gesture, Input, Player, State};
 use crate::relics::WRECK_HITS;
 use crate::things::{Ball, Coin, Duck, G, Kind, Things, bounce, flat};
@@ -49,8 +50,12 @@ pub enum Act {
     Smash { on: On, club: Club, t: f32 },
     /// Sägezug an einer Brücke.
     Saw { bridge: usize, t: f32 },
-    /// Sprüht ein Graffiti.
-    Spray { at: Vec3, on: On, t: f32 },
+    /// Sprüht freihändig: Fläche, Mitte und Normale, Fadenkreuz (seitlich, hoch), Taste schon losgelassen.
+    Spray { on: On, mid: Vec3, n: Vec2, aim: Vec2, free: bool, t: f32 },
+    /// Holt mit einer Wasserbombe aus.
+    Bomb { t: f32 },
+    /// Isst einen Pilz.
+    Nibble { at: Vec3, t: f32 },
     /// Wühlt in einem Busch.
     Search { bush: PropId, at: Vec3, t: f32 },
     /// Wirft eine Ente gegen eine Wand.
@@ -75,6 +80,24 @@ pub enum Act {
     Flute { t: f32 },
     /// Hält der Ziege Salz hin.
     Feed { t: f32 },
+    /// Nimmt am Rand des Schlammlochs eine Handvoll.
+    Scoop { at: Vec3, t: f32 },
+    /// Wälzt sich im Schlamm.
+    Wallow { mid: Vec3, t: f32 },
+    /// Wirft einen Schlammball.
+    Muck { t: f32 },
+    /// Holt mit der Stange Obst vom Baum.
+    Harvest { tree: PropId, at: Vec3, t: f32 },
+    /// Isst Obst.
+    Snack { t: f32 },
+    /// Durchsucht einen gefällten Baum.
+    Comb { at: Vec3, t: f32 },
+    /// Baut aus Astgabel und Gummiband eine Zwille.
+    Craft { t: f32 },
+    /// Spannt die Zwille und zielt.
+    Sling { t: f32 },
+    /// Steckt einen Böller in den Kuhfladen und zündet ihn an.
+    Fuse { at: Vec3, t: f32 },
     /// Macht einen Engel in die Gänseblümchen.
     Angel { t: f32 },
     /// Harpunenschuss auf einen Fisch oder ins Leere.
@@ -84,6 +107,8 @@ pub enum Act {
     Reel { t: f32, at: Vec3 },
     /// Arbeitet an einer Feuerstelle.
     Camp { job: Job, camp: usize, t: f32 },
+    /// Alles aus `fun`.
+    Fun { fun: crate::fun::Fun, t: f32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -117,7 +142,7 @@ pub enum Noise {
 }
 
 /// Was die Aktionstaste gerade bewirken würde.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Offer {
     Putt(u32),
     Grab(u32),
@@ -175,6 +200,26 @@ pub enum Offer {
     Lift,
     /// Ski abschnallen, vom Schlitten steigen.
     Unstrap,
+    /// Schlamm aus diesem Loch aufnehmen, sich darin wälzen.
+    Scoop(Vec3),
+    Wallow(Vec3),
+    /// Diesen Obstbaum abernten.
+    Harvest(PropId, Vec3),
+    /// Den gefällten Baum durchsuchen.
+    Comb(Vec3),
+    /// Zwille bauen.
+    Craft,
+    /// Diesen Kuhfladen sprengen.
+    Bang(usize),
+    /// Mit der Seilrutsche hinunter.
+    Zip,
+    /// Wasserbombe über das Geländer.
+    Bomb,
+    /// Diesen Pilz essen.
+    Nibble(usize),
+    /// Als Drache Feuer speien.
+    Fire,
+    Fun(crate::fun::Fun),
 }
 
 /// Steinwurf: Dauer, Loslassen (Restzeit), Tempo, Winkel.
@@ -203,6 +248,31 @@ const FEED: f32 = 1.6;
 /// Blümchenengel: hinfallen, liegen bleiben, aufstehen
 const ANGEL: (f32, f32, f32) = (0.5, 3.2, 4.0);
 
+const NO_PICKER: u32 = 5;
+const NO_BAND: u32 = 6;
+const NO_BANGER: u32 = 7;
+const NO_NUTS: u32 = 6;
+const NO_ICICLE: u32 = 8;
+const NO_CHISEL: u32 = 9;
+const NO_CORD: u32 = 10;
+/// Zündhölzer im Gebüsch, sobald ein Böller da ist
+const NO_MATCH: u32 = 3;
+/// Spätestens so viele durchsuchte Bäume liefern eine Astgabel.
+const NO_FORK: u32 = 4;
+/// Dauer und entscheidender Augenblick: Schlamm aufnehmen, werfen, Obst holen, essen, Baum durchsuchen, Böller zünden
+const SCOOP: (f32, f32) = (1.0, 0.45);
+const MUCK: (f32, f32) = (0.46, 0.25);
+const HARVEST: (f32, f32) = (1.9, 1.15);
+const SNACK: (f32, f32) = (1.5, 1.15);
+const COMB: (f32, f32) = (1.6, 1.15);
+const FUSE: (f32, f32) = (0.95, 0.50);
+const NIBBLE: (f32, f32) = (1.8, 1.55);
+const CRAFT: f32 = 2.2;
+/// Wälzen: hinlegen, rollen bis, aufstehen
+const WALLOW: (f32, f32, f32) = (0.5, 3.7, 4.4);
+/// So viel hängt an einem Obstbaum.
+const CROP: u32 = 3;
+
 /// Fundstücke, die im Boden und im Gebüsch stecken können.
 enum Loot {
     Gold,
@@ -215,7 +285,8 @@ pub const FILL: u32 = 10;
 /// Schlag: Dauer, Treffer. Sägezug: Dauer. Sprühen: Dauer, Bild erscheint. Büsche durchsuchen.
 const SMASH: (f32, f32) = (0.55, 0.30);
 const SAW: f32 = 0.75;
-const SPRAY: (f32, f32) = (0.90, 0.55);
+/// Sprühen: Tempo des Fadenkreuzes, Dicke der Striche, Meter je Füllung
+const SPRAY: (f32, f32, f32) = (1.15, 0.050, 5.0);
 const SEARCH: (f32, f32) = (1.10, 0.75);
 /// Abstand zwischen zwei Farbkugeln.
 /// Entenwurf: Dauer, Loslassen. Fernbedienung: Dauer, Reichweite.
@@ -304,6 +375,47 @@ pub struct Sports {
     pub salt: u32,
     no_knife: u32,
     no_salt: u32,
+    /// Schlammbälle, Obst und Böller im Rucksack
+    pub mud: u32,
+    pub fruit: u32,
+    pub bangers: u32,
+    pub picker: bool,
+    pub fork: bool,
+    pub band: bool,
+    pub sling: bool,
+    /// Durchsuchte Bäume ohne Astgabel und so weiter
+    no_fork: u32,
+    no_picker: u32,
+    no_band: u32,
+    no_banger: u32,
+    /// Nüsse, Eiszapfen, Meißel und Gummiseil
+    pub nuts: u32,
+    pub icicles: u32,
+    pub chisel: bool,
+    pub cord: bool,
+    no_nuts: u32,
+    no_icicle: u32,
+    no_chisel: u32,
+    no_cord: u32,
+    /// Zerschlagene Kisten, Tierbesuche, fertige Skulpturen
+    pub smashed: u32,
+    pub guests: u32,
+    pub statues: u32,
+    /// Trampolinsalti, Treffer an der Torwand, Rutschpartien, Bungeesprünge
+    pub flips: u32,
+    pub holed: u32,
+    pub slides: u32,
+    pub leaps: u32,
+    /// Meter auf dem Eis
+    pub skated: f32,
+    pub rafted: u32,
+    /// Taucht gleich in die Höhle; war schon dort; Fahrten mit der Lore
+    pub sink: bool,
+    pub caved: bool,
+    pub coasted: u32,
+    pub looted: bool,
+    no_match: u32,
+    sling_t: f32,
     /// Die Welt hat einen Schneeberg; die Ziege läuft hinterher
     pub snowy: bool,
     pub haunted: bool,
@@ -329,6 +441,18 @@ pub struct Sports {
     /// Vorrat an Graffiti und wie viele schon gesprüht sind.
     pub spray: u32,
     pub tags: u32,
+    /// Der Drache speit gerade Feuer.
+    pub flaming: bool,
+    /// Gewählte Farbe der Sprühdose
+    pub color: usize,
+    /// Gesprühte Meter seit der letzten Füllung und an diesem Tag, letzter Punkt des Strichs
+    drip: f32,
+    drawn: f32,
+    stroke: Option<Vec3>,
+    /// Striche des laufenden Tags in der Ebene der Wand
+    marks: Vec<Vec<Vec2>>,
+    /// Ein X an der Wand öffnet den Weg ins Kinderzimmer.
+    pub portal: bool,
     pub searched: u32,
     no_can: u32,
     gun_t: f32,
@@ -507,6 +631,9 @@ impl Sports {
 
     /// Was die Aktionstaste gerade bewirkt.
     pub fn offer(&self, p: &Player, things: &Things, w: &World) -> Option<Offer> {
+        if p.breathes() {
+            return Some(Offer::Fire);
+        }
         if p.state == State::Fly {
             return Some(Offer::Bail);
         }
@@ -521,7 +648,7 @@ impl Sports {
         }
         let all = self.choices(p, things, w);
         // Einsteigen geht immer vor, dann der gewählte Gegenstand, dann was sonst passt
-        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
+        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_) | Offer::Zip | Offer::Nibble(_) | Offer::Fun(crate::fun::Fun::Raft | crate::fun::Fun::Cave))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
             return Some(*o);
         }
         if self.tool == Tool::Harpoon && p.state == State::Swim && matches!(self.act, Act::None) {
@@ -671,6 +798,45 @@ impl Sports {
                 }
             }
         }
+        if p.state == State::Ground && let Some(f) = things.forest.as_ref().filter(|f| f.aloft(p.pos)) {
+            // Oben in den Bäumen gibt es nur, was dort hingehört
+            out.clear();
+            if f.launch(p.pos) {
+                out.push(Offer::Zip);
+            } else if matches!(self.act, Act::None) && f.sill(p.pos, p.face).is_some() {
+                out.push(Offer::Bomb);
+            }
+        } else if p.state == State::Ground {
+            if let Some((id, at)) = w.fruit_near(p.pos, p.face).filter(|_| self.picker) {
+                out.insert(0, Offer::Harvest(id, at));
+            }
+            if let Some(at) = things.falling.iter().find_map(|f| f.reach(w, p.pos)) {
+                out.insert(0, Offer::Comb(at));
+            }
+            if let Some(at) = crate::mess::wallow(things, p.pos) {
+                out.insert(0, Offer::Wallow(at));
+            } else if let Some(at) = crate::mess::rim(things, p.pos).filter(|_| self.mud < crate::mess::BALLS.0) {
+                out.insert(0, Offer::Scoop(at));
+            }
+            if self.bangers > 0 && self.matches > 0 && let Some(i) = things.pat_near(p.pos, p.face) {
+                out.insert(0, Offer::Bang(i));
+            }
+            if p.trip.is_none() && matches!(self.act, Act::None) && let Some(i) = things.fungus_near(p.pos) {
+                out.insert(0, Offer::Nibble(i));
+            }
+            if self.fork && self.band {
+                out.push(Offer::Craft);
+            }
+            if matches!(self.act, Act::None) {
+                crate::fun::offers(self, p, things, w, &mut out);
+                crate::park::offers(self, p, things, w, &mut out);
+                crate::ice::offers(self, p, things, w, &mut out);
+            }
+        }
+        if matches!(self.act, Act::None) {
+            crate::river::offers(p, things, w, &mut out);
+            crate::grotto::offers(p, w, &mut out);
+        }
         if let Some(i) = ride {
             out.insert(0, Offer::Board(i));
         }
@@ -741,6 +907,13 @@ impl Sports {
         self.no_machete += !self.machete as u32;
         self.no_bow += !self.bow as u32;
         self.no_salt += (self.haunted && self.salt == 0) as u32;
+        self.no_picker += !self.picker as u32;
+        self.no_band += !(self.band || self.sling) as u32;
+        self.no_banger += (self.bangers == 0) as u32;
+        self.no_nuts += (self.nuts == 0) as u32;
+        self.no_icicle += (self.icicles == 0) as u32;
+        self.no_chisel += !self.chisel as u32;
+        self.no_cord += !self.cord as u32;
         let text = if !self.knife && ((luck >> 19).is_multiple_of(5) || self.no_knife >= NO_KNIFE) {
             self.knife = true;
             "MESSER GEFUNDEN!"
@@ -754,6 +927,30 @@ impl Sports {
             self.salt += 1;
             self.no_salt = 0;
             "SALZ GEFUNDEN!"
+        } else if !self.picker && ((luck >> 8).is_multiple_of(5) || self.no_picker >= NO_PICKER) {
+            self.picker = true;
+            "OBSTPFLÜCKER GEFUNDEN!"
+        } else if !self.band && !self.sling && ((luck >> 4).is_multiple_of(6) || self.no_band >= NO_BAND) {
+            self.band = true;
+            if self.fork { "GUMMIBAND! JETZT BAU DIE ZWILLE." } else { "GUMMIBAND GEFUNDEN!" }
+        } else if self.bangers < 3 && ((luck >> 16).is_multiple_of(7) || self.no_banger >= NO_BANGER) {
+            self.bangers += 1;
+            self.no_banger = 0;
+            "BÖLLER GEFUNDEN!"
+        } else if self.nuts < 4 && ((luck >> 7).is_multiple_of(6) || self.no_nuts >= NO_NUTS) {
+            self.nuts += 1;
+            self.no_nuts = 0;
+            "NÜSSE! LEG SIE AN EINEN BAUM."
+        } else if self.icicles < 3 && ((luck >> 11).is_multiple_of(7) || self.no_icicle >= NO_ICICLE) {
+            self.icicles += 1;
+            self.no_icicle = 0;
+            "EIN EISZAPFEN! WIRF IHN IN EINEN SEE."
+        } else if !self.chisel && ((luck >> 5).is_multiple_of(7) || self.no_chisel >= NO_CHISEL) {
+            self.chisel = true;
+            "MEISSEL GEFUNDEN! SUCH EINEN FELSEN."
+        } else if !self.cord && ((luck >> 3).is_multiple_of(7) || self.no_cord >= NO_CORD) {
+            self.cord = true;
+            "GUMMISEIL GEFUNDEN! AUF ZUR BRÜCKE!"
         } else {
             return self.gear(luck, at);
         };
@@ -761,6 +958,24 @@ impl Sports {
         self.petals = Some(at);
         self.message = Some((text.to_string(), 2.8));
         true
+    }
+
+    /// In einer Kiste steckt immer etwas.
+    pub fn crate_loot(&mut self, luck: u32, at: Vec3) {
+        match luck % 7 {
+            0 => return self.loot(Loot::Gold, luck, at),
+            1 => return self.loot(Loot::Can, luck, at),
+            _ if self.extra(luck, at) => return,
+            _ => {}
+        }
+        self.noises.push(Noise::Found);
+        self.petals = Some(at);
+        let text = match luck >> 27 {
+            0..12 => { self.matches += 3; "ZÜNDHÖLZER GEFUNDEN!" }
+            12..22 => { self.drinks += 1; "ENERGYDRINK GEFUNDEN!" }
+            _ => return self.loot(Loot::Gold, luck, at),
+        };
+        self.message = Some((text.to_string(), 2.6));
     }
 
     /// Auch in Büschen steckt manchmal, was sonst vergraben ist.
@@ -808,7 +1023,7 @@ impl Sports {
                     _ => &[],
                 };
                 let mut out: Vec<Offer> = clubs.iter().map(|k| Offer::Smash(c.on, *k)).collect();
-                let spray = matches!(c.on, On::Wall(_) | On::Plant(PropKind::Rock) | On::Ground);
+                let spray = matches!(c.on, On::Wall(_) | On::Plant(PropKind::Rock) | On::Ground) || self.tool == Tool::Can;
                 // Eine Blume direkt vor den Füßen geht dem Felsen vor
                 let flower = w.flower_near(p.pos).is_some_and(|(_, at)| flat(at).distance(flat(p.pos)) < flat(c.at).distance(flat(p.pos)));
                 if spray && self.spray > 0 && (!flower || self.tool == Tool::Can || matches!(c.on, On::Wall(_))) {
@@ -829,6 +1044,8 @@ impl Sports {
             let a = p.pos + Vec3::Y * y;
             things.trace(w, a, a + d * 1.5, None).filter(|c| match c.on {
                 On::Wall(_) | On::Wreck(_) | On::Plant(PropKind::Rock) => true,
+                // Mit der Dose in der Hand geht mehr
+                On::Build | On::Crate(_) | On::Vehicle(_) => self.tool == Tool::Can && c.n.y.abs() < 0.5,
                 // Steile Felswand
                 On::Ground => c.n.y < 0.55,
                 _ => false,
@@ -907,6 +1124,9 @@ impl Sports {
 
     /// Ein Treffer mit Hammer oder Schläger.
     fn strike(&mut self, on: On, club: Club, p: &Player, things: &mut Things, w: &World) {
+        if let On::Crate(i) = on {
+            return self.crack(i, p, things);
+        }
         let d = vec3(p.face.x, 0.0, p.face.y);
         let s = vec3(-p.face.y, 0.0, p.face.x);
         self.hammered += 1;
@@ -963,6 +1183,59 @@ impl Sports {
             "ZÜNDHÖLZER GEFUNDEN!"
         };
         self.message = Some((text.to_string(), 2.6));
+    }
+
+    /// Beim Sprühen: Punkt an der Wand und Blickrichtung dorthin.
+    pub fn canvas(&self) -> Option<(Vec3, Vec2)> {
+        match self.act {
+            Act::Spray { mid, n, aim, .. } => Some((mid + vec3(n.y, 0.0, -n.x) * aim.x + Vec3::Y * aim.y, -n)),
+            _ => None,
+        }
+    }
+
+    /// Ein Kuhfladen fliegt in die Luft. Wer zu nah steht, bekommt etwas ab.
+    pub fn burst(&mut self, at: Vec3, p: &mut Player) {
+        self.points += 10;
+        self.noises.push(Noise::Bang);
+        let near = p.pos.distance(at) < crate::mess::SPRAY && p.ride.is_none();
+        p.muddy |= near;
+        self.message = Some((if near { "VOLLE LADUNG ABBEKOMMEN! +10" } else { "KUHFLADEN GESPRENGT! +10" }.to_string(), 2.8));
+    }
+
+    /// Im Gebüsch liegen Zündhölzer, sobald nur sie noch zum Böller fehlen.
+    fn tinder(&mut self, luck: u32, at: Vec3) -> bool {
+        if self.bangers == 0 || self.matches > 0 {
+            return false;
+        }
+        self.no_match += 1;
+        if !(luck >> 18).is_multiple_of(3) && self.no_match < NO_MATCH {
+            return false;
+        }
+        self.no_match = 0;
+        self.matches += 3;
+        self.noises.push(Noise::Found);
+        self.petals = Some(at);
+        self.message = Some(("ZÜNDHÖLZER GEFUNDEN!".to_string(), 2.6));
+        true
+    }
+
+    /// Was in der Krone eines gefällten Baums steckt.
+    fn comb(&mut self, at: Vec3) {
+        let luck = hash((at.x * 10.0) as i32, (at.z * 10.0) as i32, 95);
+        let want = !self.fork && !self.sling;
+        self.no_fork += want as u32;
+        let (text, long) = if want && (luck.is_multiple_of(3) || self.no_fork >= NO_FORK) {
+            self.fork = true;
+            self.petals = Some(at + Vec3::Y * 0.6);
+            self.noises.push(Noise::Found);
+            (if self.band { "ASTGABEL! JETZT BAU DIE ZWILLE." } else { "ASTGABEL GEFUNDEN!" }, 2.8)
+        } else if (luck >> 5).is_multiple_of(2) {
+            self.sticks += 1;
+            ("NUR EIN STOCK", 1.6)
+        } else {
+            ("NICHTS BRAUCHBARES", 1.4)
+        };
+        self.message = Some((text.to_string(), long));
     }
 
     fn wall_down(&mut self) {
@@ -1053,6 +1326,14 @@ impl Sports {
 
     /// Vor der Figur aufrufen; darf die Eingabe verändern (beim Zielen bleibt sie stehen).
     pub fn control(&mut self, p: &mut Player, things: &mut Things, w: &mut World, input: &mut Input, dt: f32) {
+        self.flaming = input.act && p.breathes();
+        if p.magic(Magic::Dragon) {
+            // Drachen haben keine Hände
+            (input.act, input.toss, input.dig, input.shoot) = (input.act && !p.breathes(), false, false, false);
+        }
+        if p.magic(Magic::Eyes) && p.state == State::Ground && matches!(self.act, Act::None) {
+            *input = Input::default();
+        }
         // Gegenstände ohne festes Ziel wirken wie ihre eigene Taste
         if !self.owns(self.tool) {
             self.tool = Tool::Hands;
@@ -1088,7 +1369,11 @@ impl Sports {
             things.toss(from, vec3(h.x, STONE.2 * STONE.3.sin(), h.y));
         }
         self.fire(p, things, w, input, dt);
-        if input.cycle != 0 {
+        if matches!(self.act, Act::Fun { .. }) {
+            // Das Steuerkreuz wechselt hier das Motiv
+        } else if matches!(self.act, Act::Spray { .. }) {
+            self.color = (self.color as i32 + input.cycle).rem_euclid(TINTS as i32) as usize;
+        } else if input.cycle != 0 {
             self.cycle(input.cycle);
         }
         if !self.gun && things.guns.iter().any(|g| g.distance(p.pos) < 1.1) {
@@ -1105,6 +1390,9 @@ impl Sports {
         }
         self.snowy = w.places().hill.is_some();
         self.haunted = things.goat.as_ref().is_some_and(|q| q.follows());
+        if pressed && let Some(crate::park::Tour::Bungee(d)) = &mut p.tour {
+            d.reel = true;
+        }
         if pressed && p.state == State::Lift {
             p.chair = None;
             p.enter(State::Air);
@@ -1129,6 +1417,20 @@ impl Sports {
             self.bulls += (n == 15) as u32;
             self.noises.push(if n == 15 { Noise::Found } else { Noise::Splat });
             self.message = Some((format!("{} AUS {} M! +{n}", if n == 15 { "INS SCHWARZE" } else { "TREFFER" }, far.round() as i32), 2.4));
+        }
+        if let Some(s) = &mut things.stall {
+            let n = std::mem::take(&mut s.fresh);
+            if n > 0 {
+                let all = s.standing() == 0;
+                self.points += n * 2 + 20 * all as u32;
+                self.noises.extend(all.then_some(Noise::Found));
+                self.message = Some((if all { format!("ALLES ABGERÄUMT! +{}", n * 2 + 20) } else if n == 1 { "EINE DOSE! +2".to_string() } else { format!("{n} DOSEN! +{}", n * 2) }, 2.4));
+            }
+        }
+        // Wasser wäscht den Schlamm ab
+        if p.muddy && p.ride.is_none() && (p.state == State::Swim || p.pos.y < WATER - 0.35) {
+            p.muddy = false;
+            self.message = Some(("WIEDER SAUBER!".to_string(), 1.8));
         }
         if let Some((drop, top)) = p.done.take() {
             self.runs += 1;
@@ -1352,6 +1654,29 @@ impl Sports {
                         crate::cow::mount(p, things, i);
                         self.noises.push(Noise::Moo);
                     }
+                    Some(Offer::Scoop(at)) => self.act = Act::Scoop { at, t: 0.0 },
+                    Some(Offer::Wallow(mid)) => {
+                        self.act = Act::Wallow { mid, t: 0.0 };
+                        self.noises.push(Noise::Splat);
+                    }
+                    Some(Offer::Harvest(tree, at)) => {
+                        self.act = Act::Harvest { tree, at, t: 0.0 };
+                        self.noises.push(Noise::Rustle);
+                    }
+                    Some(Offer::Comb(at)) => {
+                        self.act = Act::Comb { at, t: 0.0 };
+                        self.noises.push(Noise::Rustle);
+                    }
+                    Some(Offer::Craft) => self.act = Act::Craft { t: 0.0 },
+                    Some(Offer::Bang(i)) => self.act = Act::Fuse { at: things.pats[i].pos, t: 0.0 },
+                    Some(Offer::Use(Tool::Mud)) => self.act = Act::Muck { t: 0.0 },
+                    Some(Offer::Use(Tool::Fruit)) => self.act = Act::Snack { t: 0.0 },
+                    Some(Offer::Use(Tool::Sling)) => {
+                        if let Some(q) = crate::cans::target(p, things) {
+                            p.face = flat(q - p.pos).normalize_or(p.face);
+                        }
+                        self.act = Act::Sling { t: 0.0 };
+                    }
                     Some(Offer::Feed) => self.act = Act::Feed { t: 0.0 },
                     Some(Offer::Use(Tool::Bow)) => {
                         if let Some(q) = crate::archery::target(p, things) {
@@ -1391,12 +1716,38 @@ impl Sports {
                         }
                         self.act = Act::Saw { bridge, t: 0.0 };
                     }
-                    Some(Offer::Spray(at, on)) => self.act = Act::Spray { at, on, t: 0.0 },
+                    Some(Offer::Spray(at, on)) => {
+                        let d = vec3(p.face.x, 0.0, p.face.y);
+                        let hit = things.trace(w, at - d * 0.6, at + d * 0.4, Some(on));
+                        // An Mauern steht man gerade davor
+                        let n = match on {
+                            On::Wall(i) => { let q = vec2(things.walls[i].yaw.sin(), things.walls[i].yaw.cos()); if q.dot(p.face) > 0.0 { -q } else { q } }
+                            On::Plant(_) => -p.face,
+                            _ => hit.map_or(-p.face, |c| flat(c.n).normalize_or(-p.face)),
+                        };
+                        (self.drawn, self.stroke) = (0.0, None);
+                        self.marks.clear();
+                        self.tool = Tool::Can;
+                        self.act = Act::Spray { on, mid: at, n, aim: vec2(0.0, 0.0), free: false, t: 0.0 };
+                    }
+                    Some(Offer::Zip) => {
+                        if let Some(f) = &things.forest {
+                            p.enter(State::Zip);
+                            p.line = Some(f.ride());
+                            self.noises.push(Noise::Hiss);
+                        }
+                    }
+                    Some(Offer::Nibble(i)) => {
+                        self.act = Act::Nibble { at: things.fungi[i].pos, t: 0.0 };
+                        self.noises.push(Noise::Rustle);
+                    }
+                    Some(Offer::Bomb) => self.act = Act::Bomb { t: 0.0 },
                     Some(Offer::Search(bush, at)) => {
                         self.noises.push(Noise::Rustle);
                         self.act = Act::Search { bush, at, t: 0.0 };
                     }
                     Some(Offer::Chop(tree)) => self.act = Act::Chop { tree, t: 0.0 },
+                    Some(Offer::Fun(fun)) => self.act = Act::Fun { fun, t: 0.0 },
                     _ => {}
                 }
             }
@@ -1437,7 +1788,7 @@ impl Sports {
             }
             Act::Angle { t, mut bite, at } => {
                 let next = t + dt;
-                let away = p.ride.is_none() || flat(at - p.pos).length() > 9.0;
+                let away = (p.ride.is_none() && things.ice_hole(p.pos).is_none()) || flat(at - p.pos).length() > 9.0;
                 if t < 0.65 && next >= 0.65 {
                     self.plop = Some(at);
                     self.noises.push(Noise::Pop);
@@ -1553,6 +1904,140 @@ impl Sports {
                 } else {
                     self.act = Act::Aim { t: t + dt };
                     turn(p, input.dir, dt);
+                }
+            }
+            Act::Sling { t } => {
+                let at = crate::cans::sight(p, things, t);
+                if p.state != State::Ground {
+                    self.act = Act::None;
+                } else if !input.act && t > crate::cans::DRAW {
+                    things.sling(p.pos + vec3(p.face.x * 0.55, 1.30, p.face.y * 0.55), at);
+                    self.noises.push(Noise::Pop);
+                    self.sling_t = 0.3;
+                    self.act = Act::None;
+                } else {
+                    self.act = Act::Sling { t: t + dt };
+                    turn(p, input.dir, dt);
+                }
+            }
+            Act::Scoop { at, t } => {
+                let next = t + dt;
+                self.act = if next < SCOOP.0 { Act::Scoop { at, t: next } } else { Act::None };
+                p.face = flat(at - p.pos).normalize_or(p.face);
+                if t < SCOOP.1 && next >= SCOOP.1 {
+                    self.mud = (self.mud + crate::mess::BALLS.1).min(crate::mess::BALLS.0);
+                    self.tool = Tool::Mud;
+                    self.noises.push(Noise::Splat);
+                    self.dirt = Some((p.pos + vec3(p.face.x, 0.1, p.face.y) * 0.6, false));
+                    self.message = Some(("SCHLAMM! WIRF IHN MIT AKTION.".to_string(), 2.0));
+                }
+            }
+            Act::Muck { t } => {
+                let next = t + dt;
+                self.act = if next < MUCK.0 { Act::Muck { t: next } } else { Act::None };
+                if t < MUCK.1 && next >= MUCK.1 && self.mud > 0 {
+                    self.mud -= 1;
+                    let d = p.face;
+                    things.fling_mud(p.pos + vec3(d.x * 0.45, 1.5, d.y * 0.45), vec3(d.x * 15.0, 3.6, d.y * 15.0));
+                }
+            }
+            Act::Wallow { mid, t } => {
+                let next = t + dt;
+                self.act = if next < WALLOW.2 { Act::Wallow { mid, t: next } } else { Act::None };
+                p.vel = Vec3::ZERO;
+                if next < WALLOW.0 {
+                    let d = (mid - p.pos) * (6.0 * dt);
+                    p.pos += vec3(d.x, 0.0, d.z);
+                } else if next < WALLOW.1 {
+                    // Eine halbe Drehung zur einen, eine ganze zurück, wieder in die Mitte
+                    let long = WALLOW.1 - WALLOW.0;
+                    let was = p.spin;
+                    p.spin = std::f32::consts::PI * ((next - WALLOW.0) / long * std::f32::consts::TAU).sin();
+                    let roll = (p.spin - was) * 0.25;
+                    p.pos += vec3(p.face.y, 0.0, -p.face.x) * roll;
+                } else {
+                    p.spin = 0.0;
+                    p.pos += vec3(p.face.x, 0.0, p.face.y) * 1.3 * dt;
+                }
+                p.pos.y = w.height(p.pos.x, p.pos.z);
+                if (t / 0.45) as i32 != (next / 0.45) as i32 && next < WALLOW.1 {
+                    self.noises.push(Noise::Splat);
+                    self.dirt = Some((p.pos + Vec3::Y * 0.1, true));
+                }
+                if t < 1.1 && next >= 1.1 && !p.muddy {
+                    p.muddy = true;
+                    self.points += 10;
+                    self.message = Some(("HERRLICH, SCHLAMM! +10".to_string(), 2.4));
+                }
+            }
+            Act::Harvest { tree, at, t } => {
+                let next = t + dt;
+                self.act = if next < HARVEST.0 { Act::Harvest { tree, at, t: next } } else { Act::None };
+                p.face = flat(at - p.pos).normalize_or(p.face);
+                if (t / 0.3) as i32 != (next / 0.3) as i32 && next < HARVEST.1 {
+                    self.leaves = Some(at + Vec3::Y * 2.3);
+                }
+                if t < HARVEST.1 && next >= HARVEST.1 && let Some(q) = w.harvest(tree) {
+                    self.fruit += CROP;
+                    self.points += 5;
+                    self.noises.push(Noise::Found);
+                    self.petals = Some(at + Vec3::Y * 2.2);
+                    let name = ["ÄPFEL", "BIRNEN", "PFLAUMEN"][q.seed as usize % 3];
+                    self.message = Some((format!("{CROP} {name} GEPFLÜCKT! +5"), 2.4));
+                }
+            }
+            Act::Snack { t } => {
+                let next = t + dt;
+                self.act = if next < SNACK.0 { Act::Snack { t: next } } else { Act::None };
+                if t < 0.5 && next >= 0.5 {
+                    self.noises.push(Noise::Crack);
+                }
+                if t < SNACK.1 && next >= SNACK.1 && self.fruit > 0 {
+                    self.fruit -= 1;
+                    self.points += 2;
+                    self.message = Some(("SAFTIG! +2".to_string(), 1.6));
+                }
+            }
+            Act::Comb { at, t } => {
+                let next = t + dt;
+                self.act = if next < COMB.0 { Act::Comb { at, t: next } } else { Act::None };
+                p.face = flat(at - p.pos).normalize_or(p.face);
+                if (t / 0.25) as i32 != (next / 0.25) as i32 && next < COMB.1 {
+                    self.leaves = Some(at + Vec3::Y * 0.6);
+                }
+                if let Some(f) = things.falling.iter_mut().find(|f| f.reach(w, p.pos).is_some()) {
+                    // Solange jemand darin wühlt, verschwindet er nicht
+                    f.rest = f.rest.max(2.5);
+                    if t < COMB.1 && next >= COMB.1 {
+                        f.searched = true;
+                        self.comb(at);
+                    }
+                }
+            }
+            Act::Craft { t } => {
+                let next = t + dt;
+                self.act = if next < CRAFT { Act::Craft { t: next } } else { Act::None };
+                if t < 0.4 && next >= 0.4 {
+                    self.noises.push(Noise::Saw);
+                }
+                if next >= CRAFT {
+                    (self.fork, self.band, self.sling) = (false, false, true);
+                    self.tool = Tool::Sling;
+                    self.points += 10;
+                    self.noises.push(Noise::Found);
+                    self.message = Some(("ZWILLE GEBAUT! AUF ZU DEN DOSEN! +10".to_string(), 3.2));
+                }
+            }
+            Act::Fuse { at, t } => {
+                let next = t + dt;
+                self.act = if next < FUSE.0 { Act::Fuse { at, t: next } } else { Act::None };
+                p.face = flat(at - p.pos).normalize_or(p.face);
+                if t < FUSE.1 && next >= FUSE.1 && let Some(q) = things.pats.iter_mut().find(|q| q.pos == at) {
+                    q.fuse = Some(crate::mess::FUSE);
+                    self.bangers -= 1;
+                    self.matches -= 1;
+                    self.noises.push(Noise::Fizz);
+                    self.message = Some(("SCHNELL WEG HIER!".to_string(), 1.6));
                 }
             }
             Act::Take { at, t } => {
@@ -1692,6 +2177,12 @@ impl Sports {
                     self.petals = Some(at + Vec3::Y * 0.4);
                 }
             }
+            Act::Fun { fun, t } => {
+                self.act = match self.have_fun(fun, t, p, things, w, input) {
+                    Some(fun) => Act::Fun { fun, t: t + dt },
+                    None => Act::None,
+                };
+            }
             Act::Smash { on, club, t } => {
                 let next = t + dt;
                 self.act = Act::Smash { on, club, t: next };
@@ -1699,7 +2190,12 @@ impl Sports {
                     self.strike(on, club, p, things, w);
                 }
                 if next >= SMASH.0 {
-                    let up = !matches!(on, On::Wall(i) if things.walls[i].down());
+                    let up = match on {
+                        On::Wall(i) => !things.walls[i].down(),
+                        // Die nächste Kiste bekommt einen eigenen Tastendruck
+                        On::Crate(i) => things.crates.get(i).is_some_and(|c| c.hits > 0),
+                        _ => true,
+                    };
                     self.act = if input.act && up { Act::Smash { on, club, t: 0.0 } } else { Act::None };
                 }
             }
@@ -1735,37 +2231,120 @@ impl Sports {
                     self.act = if input.act && !broken { Act::Saw { bridge, t: 0.0 } } else { Act::None };
                 }
             }
-            Act::Spray { at, on, t } => {
-                let next = t + dt;
-                self.act = if next < SPRAY.0 { Act::Spray { at, on, t: next } } else { Act::None };
-                p.face = flat(at - p.pos).normalize_or(p.face);
-                if t == 0.0 {
-                    self.noises.push(Noise::Hiss);
-                }
-                if t < SPRAY.1 && next >= SPRAY.1 {
-                    let d = vec3(p.face.x, 0.0, p.face.y);
-                    // Größe und Mitte so wählen, dass das Bild ganz auf die Fläche passt
-                    let (at, high) = match on {
-                        On::Wall(i) => {
-                            let q = &things.walls[i];
-                            // Die Mauerkrone ist ausgefranst
-                            let top = (q.high - 0.45).max(0.75);
-                            (vec3(q.pos.x, q.pos.y + top * 0.5 + 0.04, q.pos.z), (top * 0.5).min(0.62))
+            Act::Spray { on, mid, n, mut aim, mut free, t } => {
+                let d = -n;
+                let right = vec2(-d.y, d.x);
+                aim += vec2(input.dir.dot(right), input.dir.dot(d)) * SPRAY.0 * dt;
+                // Die Figur steht links neben dem Fadenkreuz und geht mit
+                let here = flat(p.pos - mid);
+                let along = here.dot(right);
+                aim.x = aim.x.clamp(along - 0.5, along + 1.7);
+                aim.y = aim.y.clamp(p.pos.y + 0.12 - mid.y, p.pos.y + 2.35 - mid.y);
+                let off = vec2(aim.x - 0.62 - along, 0.95 - here.dot(n));
+                let go = right * off.x + n * off.y;
+                input.dir = if go.length() > 0.16 { go.clamp_length_max(0.45) } else { Vec2::ZERO };
+                p.face = (d + right * 0.35).normalize();
+                free |= !input.act;
+                let side = |v: Vec2| vec3(v.x, 0.0, v.y);
+                let q = mid + side(right) * aim.x + Vec3::Y * aim.y;
+                let hit = things.trace(w, q + side(n) * 0.8, q - side(n) * 0.8, Some(on)).filter(|c| flat(c.n).dot(n) > if matches!(on, On::Plant(_)) { 0.0 } else { 0.25 });
+                self.sight = Some(hit.map_or(q, |c| c.at));
+                let mut over = false;
+                match hit.filter(|_| input.act && free) {
+                    Some(c) => {
+                        let far = self.stroke.map(|q| q.distance(c.at));
+                        if far.is_none_or(|l| l > 0.045) {
+                            // Über Kanten hinweg beginnt ein neuer Strich
+                            let last = self.stroke.filter(|_| far.is_some_and(|l| l < 0.22));
+                            things.spray(&c, last, self.color, SPRAY.1);
+                            let l = last.map_or(0.06, |q| q.distance(c.at));
+                            self.stroke = Some(c.at);
+                            let dot = vec2(flat(c.at - mid).dot(right), c.at.y - mid.y);
+                            match self.marks.last_mut().filter(|_| last.is_some()) {
+                                Some(m) => m.push(dot),
+                                None => self.marks.push(vec![dot]),
+                            }
+                            self.drawn += l;
+                            self.drip += l;
+                            if self.drip > SPRAY.2 {
+                                self.drip = 0.0;
+                                self.spray -= 1;
+                                if self.spray == 0 {
+                                    over = true;
+                                    self.message = Some(("DIE DOSE IST LEER.".to_string(), 2.0));
+                                }
+                            }
                         }
-                        On::Plant(_) => (vec3(at.x, p.pos.y + 0.36, at.z), 0.32),
-                        _ => (at, 0.60),
-                    };
-                    let half = vec2(high * 1.5, high);
-                    // An Mauern gerade ausgerichtet, an Felsen aus Sicht der Figur
-                    let hit = things.trace(w, at - d * 1.2, at + d * 0.8, Some(on));
-                    let n = hit.map_or(-d, |c| c.n);
-                    let dir = if matches!(on, On::Wall(_)) { -n } else { d };
-                    let c = Contact { at: hit.map_or(at, |c| c.at), n, on };
-                    let art = SPLATS + (self.tags as usize + self.spray as usize * 3) % TAGS;
-                    if things.stamp(w, &c, dir, half, art, 14) {
-                        self.spray -= 1;
-                        self.tags += 1;
+                        if (t / 0.3) as i32 != ((t + dt) / 0.3) as i32 {
+                            self.noises.push(Noise::Hiss);
+                        }
                     }
+                    None => self.stroke = None,
+                }
+                if input.toss && free && self.stroke.is_none() && !over && t > 0.4 && let Some(c) = hit.or_else(|| things.trace(w, mid + side(n) * 0.8, mid - side(n) * 0.8, Some(on))) {
+                    // Fertiges Motiv, das auf die Fläche passt
+                    let art = SPLATS + (self.tags as usize + self.spray as usize * 3) % TAGS;
+                    let high = if matches!(on, On::Plant(_) | On::Crate(_)) { 0.32 } else { 0.55 };
+                    // Auf flachen Felsen liegt es schräg oder ganz auf
+                    let half = vec2(high * 1.5, high);
+                    if [-side(n), -(side(n) + c.n).normalize_or(c.n), -c.n].into_iter().any(|d| things.stamp(w, &c, d, half, art, 14)) {
+                        self.noises.push(Noise::Hiss);
+                        self.drawn += 1.5;
+                        self.spray -= 1;
+                        over = true;
+                    }
+                }
+                self.act = Act::Spray { on, mid, n, aim, free, t: t + dt };
+                if self.stroke.is_none() && self.marks.len() < 9 && matches!(on, On::Wall(_) | On::Ground | On::Build) && crate::den::is_cross(&self.marks) {
+                    // Erst wenn der Strich fertig ist
+                    self.portal = true;
+                    self.petals = Some(q);
+                    self.noises.push(Noise::Whistle);
+                    self.message = Some(("DAS X LEUCHTET!".to_string(), 2.0));
+                    over = true;
+                }
+                if over || input.jump || p.state != State::Ground {
+                    input.jump = false;
+                    if self.drawn > 1.0 {
+                        self.tags += 1;
+                        self.points += 5;
+                        if self.message.is_none() {
+                            self.message = Some(("DEIN TAG! +5".to_string(), 2.0));
+                        }
+                    }
+                    self.stroke = None;
+                    self.marks.clear();
+                    self.act = Act::None;
+                }
+                (input.toss, input.run) = (false, false);
+            }
+            Act::Nibble { at, t } => {
+                let next = t + dt;
+                self.act = if next < NIBBLE.0 { Act::Nibble { at, t: next } } else { Act::None };
+                p.face = flat(at - p.pos).normalize_or(p.face);
+                if t < 1.0 && next >= 1.0 {
+                    self.noises.push(Noise::Crack);
+                }
+                if t < NIBBLE.1 && next >= NIBBLE.1 && let Some(kind) = things.eat_fungus(at) {
+                    p.trip = Some(crate::fungus::Trip { kind, left: crate::fungus::TRIP });
+                    self.points += 5;
+                    self.message = Some((kind.news().to_string(), 2.8));
+                    self.act = Act::None;
+                }
+            }
+            Act::Bomb { t } => {
+                let sill = things.forest.as_ref().and_then(|f| f.sill(p.pos, p.face));
+                turn(p, input.dir, dt);
+                match sill {
+                    _ if p.state != State::Ground => self.act = Act::None,
+                    Some(from) if !input.act && t > 0.12 => {
+                        things.drop_bomb(from, p.face, t);
+                        self.noises.push(Noise::Rustle);
+                        self.sling_t = 0.0;
+                        self.act = Act::None;
+                    }
+                    None if !input.act => self.act = Act::None,
+                    _ => self.act = Act::Bomb { t: t + dt },
                 }
             }
             Act::Search { bush, at, t } => {
@@ -1785,6 +2364,8 @@ impl Sports {
                         self.noises.push(Noise::Found);
                         self.petals = Some(at + Vec3::Y * 0.7);
                         self.message = Some(("SÄGE GEFUNDEN!".to_string(), 2.6));
+                    } else if self.tinder(luck, at + Vec3::Y * 0.7) {
+                        // Schon gemeldet
                     } else if self.no_drink < NO_DRINK && self.bush_loot(luck, at + Vec3::Y * 0.7) {
                         // Was sonst vergraben ist, steckt auch mal im Gebüsch
                     } else if (luck >> 8).is_multiple_of(4) || self.no_drink >= NO_DRINK {
@@ -1883,9 +2464,20 @@ impl Sports {
             _ => {}
         }
         self.bow_t = (self.bow_t - dt).max(0.0);
-        self.sight = if let Act::Aim { t } = self.act { Some(crate::archery::sight(p, things, t)) } else { None };
+        self.sling_t = (self.sling_t - dt).max(0.0);
+        self.sight = match self.act {
+            Act::Aim { t } => Some(crate::archery::sight(p, things, t)),
+            Act::Sling { t } => Some(crate::cans::sight(p, things, t)),
+            Act::Bomb { t } => things.forest.as_ref().and_then(|f| f.sill(p.pos, p.face)).map(|q| crate::canopy::falls(w, q, p.face, t)),
+            Act::Spray { .. } | Act::Fun { .. } => self.sight,
+            _ => None,
+        };
+        if !matches!(self.act, Act::Wallow { .. }) {
+            p.spin = 0.0;
+        }
         p.lie = match self.act {
             Act::Angel { t } => crate::world::smooth(0.05, ANGEL.0, t) * (1.0 - crate::world::smooth(ANGEL.1, ANGEL.2 - 0.05, t)),
+            Act::Wallow { t, .. } => crate::world::smooth(0.05, WALLOW.0, t) * (1.0 - crate::world::smooth(WALLOW.1, WALLOW.2 - 0.05, t)),
             _ => 0.0,
         };
         p.gesture = match self.act {
@@ -1896,6 +2488,16 @@ impl Sports {
             Act::Carve { t, .. } => Gesture::Carve(t / CARVE),
             Act::Flute { t } => Gesture::Flute(t / TUNE),
             Act::Feed { t } => Gesture::Feed(t / FEED),
+            Act::Sling { t } => Gesture::Sling((t / crate::cans::DRAW).min(1.0)),
+            _ if self.sling_t > 0.0 => Gesture::Sling(-self.sling_t),
+            Act::Scoop { t, .. } => Gesture::Work(t / SCOOP.0),
+            Act::Muck { t } => Gesture::Muck(t / MUCK.0),
+            Act::Wallow { t, .. } if t < WALLOW.1 + 0.2 => Gesture::Angel(0.35 + 0.3 * (t * 7.0).sin()),
+            Act::Harvest { t, .. } => Gesture::Harvest(t / HARVEST.0),
+            Act::Snack { t } => Gesture::Snack(t / SNACK.0),
+            Act::Comb { t, .. } => Gesture::Search(t / COMB.0),
+            Act::Craft { t } => Gesture::Craft(t / CRAFT),
+            Act::Fuse { t, .. } => Gesture::Light(t / FUSE.0),
             // Dreimal mit Armen und Beinen wedeln
             Act::Angel { t } if t < ANGEL.1 + 0.2 => Gesture::Angel(0.5 - 0.5 * ((t - ANGEL.0).clamp(0.0, 2.7) / 0.9 * std::f32::consts::TAU).cos()),
             Act::Putt { drive: true, .. } => Gesture::Drive(self.charging().unwrap_or(0.0) * 0.49),
@@ -1904,10 +2506,14 @@ impl Sports {
             Act::Chop { t, .. } => Gesture::Chop(t / SWING),
             Act::Pick { t, .. } => Gesture::Pick(t / PICK),
             Act::Dig { t, .. } => Gesture::Dig(t / DIG.0),
+            Act::Fun { fun, t } => fun.gesture(t),
             Act::Smash { club: Club::Hammer, t, .. } => Gesture::Hammer(t / SMASH.0),
             Act::Smash { t, .. } => Gesture::Bat(t / SMASH.0),
             Act::Saw { t, .. } => Gesture::Saw(t / SAW),
-            Act::Spray { t, .. } => Gesture::Spray(t / SPRAY.0),
+            Act::Spray { t, .. } => Gesture::Spray(if self.stroke.is_some() { 0.2 + 0.6 * (t * 0.5).fract() } else { 0.2 }),
+            Act::Bomb { t } => Gesture::Bomb((t / 0.4).min(1.0)),
+            Act::Nibble { t, .. } => Gesture::Nibble(t / NIBBLE.0),
+            Act::None if p.magic(Magic::Eyes) && p.state == State::Ground && p.trip.is_some_and(|t| t.left > 0.5) => Gesture::Lotus(p.trip.map_or(0.0, |t| t.left)),
             Act::Search { t, .. } => Gesture::Search(t / SEARCH.0),
             Act::Fling { t, .. } => Gesture::Fling(t / FLING.0),
             Act::Spear { t, .. } => Gesture::Spear(t),
@@ -1927,7 +2533,8 @@ impl Sports {
             _ if self.swing_throw > 0.0 => Gesture::Throw(1.0 - self.swing_throw / 0.9),
             _ => Gesture::None,
         };
-        let busy = matches!(self.act, Act::Chop { .. } | Act::Pick { .. } | Act::Dig { .. } | Act::Smash { .. } | Act::Saw { .. } | Act::Spray { .. } | Act::Search { .. } | Act::Fling { .. } | Act::Light { .. } | Act::Coin { .. } | Act::Drink { .. } | Act::Camp { .. } | Act::Angel { .. } | Act::Carve { .. } | Act::Flute { .. } | Act::Feed { .. } | Act::Hack { .. } | Act::Take { .. } | Act::Aim { .. });
+        let busy = matches!(self.act, Act::Chop { .. } | Act::Pick { .. } | Act::Dig { .. } | Act::Smash { .. } | Act::Saw { .. } | Act::Search { .. } | Act::Fling { .. } | Act::Light { .. } | Act::Coin { .. } | Act::Drink { .. } | Act::Camp { .. } | Act::Angel { .. } | Act::Carve { .. } | Act::Flute { .. } | Act::Feed { .. } | Act::Hack { .. } | Act::Take { .. } | Act::Aim { .. })
+            || matches!(self.act, Act::Nibble { .. } | Act::Bomb { .. } | Act::Sling { .. } | Act::Scoop { .. } | Act::Muck { .. } | Act::Wallow { .. } | Act::Harvest { .. } | Act::Snack { .. } | Act::Comb { .. } | Act::Craft { .. } | Act::Fuse { .. } | Act::Fun { .. });
         if busy || self.charging().is_some() || self.swing_putt > 0.1 || self.swing_throw > 0.1 {
             input.dir = Vec2::ZERO;
             input.jump = false;

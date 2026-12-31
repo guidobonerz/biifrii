@@ -1,6 +1,6 @@
 //! Von Hand programmierte Pixelgrafik: Bodenkacheln, Bälle, Kisten, Schrift.
 
-use crate::paint::{COLORS, SPLATS, TAGS};
+use crate::paint::{COLORS, MUD, SPLATS, TAGS, TINT, TINTS};
 use crate::things::Kind;
 use crate::world::hash;
 
@@ -38,6 +38,10 @@ impl Canvas {
                 self.set(xx, yy, c);
             }
         }
+    }
+    /// Füllt alles mit hellem Licht der Deckkraft `a`.
+    pub fn flood(&mut self, a: u8) {
+        self.px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| *p = [255, 250, 226, a]);
     }
     pub fn shade(&mut self, a: u8) {
         for y in 0..self.h {
@@ -77,20 +81,41 @@ impl Canvas {
     }
 
     /// Text in 3x5-Pixelschrift mit Schatten; `s` ist der Vergrößerungsfaktor.
+    /// Übersetzt vorher in die eingestellte Sprache.
     pub fn text(&mut self, x: i32, y: i32, s: i32, t: &str, c: Rgb) {
-        for (o, col) in [(1, [24, 26, 44]), (0, c)] {
-            for (i, ch) in t.chars().enumerate() {
-                let g = glyph(ch);
-                for b in 0..15 {
-                    if g >> (14 - b) & 1 == 1 {
-                        self.rect(x + i as i32 * 4 * s + b % 3 * s + o, y + b / 3 * s + o, s, s, col);
-                    }
+        self.raw(x, y, s, &crate::lang::tr(t), c);
+    }
+
+    /// Wie `text`, für bereits übersetzten Text.
+    pub fn raw(&mut self, x: i32, y: i32, s: i32, t: &str, c: Rgb) {
+        self.ink(x + 1, y + 1, s, t, [24, 26, 44]);
+        self.ink(x, y, s, t, c);
+    }
+
+    /// Wie `raw`, ohne Schatten.
+    pub fn ink(&mut self, x: i32, y: i32, s: i32, t: &str, c: Rgb) {
+        for (i, ch) in t.chars().enumerate() {
+            let g = glyph(ch);
+            let x = x + i as i32 * 4 * s;
+            if let Some((_, row, bits)) = accent(ch) {
+                for b in (0..3).filter(|b| bits >> (2 - b) & 1 == 1) {
+                    self.rect(x + b * s, y + row * s, s, s, c);
+                }
+            }
+            for b in 0..15 {
+                if g >> (14 - b) & 1 == 1 {
+                    self.rect(x + b % 3 * s, y + b / 3 * s, s, s, c);
                 }
             }
         }
     }
+
+    /// Mittig; was nicht ins Bild passt, wird kleiner geschrieben.
     pub fn text_center(&mut self, y: i32, s: i32, t: &str, c: Rgb) {
-        self.text((self.w - t.chars().count() as i32 * 4 * s) / 2, y, s, t, c);
+        let t = &*crate::lang::tr(t);
+        let wide = t.chars().count() as i32 * 4;
+        let s = s.min((self.w - 4) / wide.max(1)).max(1);
+        self.raw((self.w - wide * s) / 2, y, s, t, c);
     }
 
     /// Kleines Ballsymbol (Radius 5) für die Wegweiser.
@@ -149,14 +174,18 @@ pub const HOLE: Area = [112.0, 256.0, 16.0, 16.0];
 
 /// Farbklecks oder Graffiti, Nummer wie in `paint`.
 pub fn art_area(k: usize) -> Area {
-    if k < SPLATS { [k as f32 * 20.0, 300.0, 18.0, 18.0] } else { [(k - SPLATS) as f32 * 50.0, 330.0, 48.0, 32.0] }
+    if k >= MUD { [(SPLATS + k - MUD) as f32 * 20.0, 300.0, 18.0, 18.0] } else if k < SPLATS { [k as f32 * 20.0, 300.0, 18.0, 18.0] } else { [(k - SPLATS) as f32 * 50.0, 330.0, 48.0, 32.0] }
 }
 
 const PAINT: [Rgb; COLORS] = [[238, 62, 74], [255, 196, 44], [56, 148, 240], [250, 104, 188], [70, 206, 120], [255, 128, 40]];
 
-fn splat(c: &mut Canvas, k: usize) {
+/// Palette der Sprühdose
+pub const SPRAY: [Rgb; TINTS] = [
+    [236, 52, 62], [255, 134, 36], [255, 212, 52], [84, 200, 84], [44, 196, 204], [48, 112, 232], [146, 74, 214], [250, 104, 188], [250, 250, 246], [30, 28, 40],
+];
+
+fn splat(c: &mut Canvas, k: usize, col: Rgb) {
     let a = art_area(k);
-    let col = PAINT[k % COLORS];
     let deep = col.map(|v| (v as f32 * 0.72) as u8);
     for y in 0..18i32 {
         for x in 0..18i32 {
@@ -167,7 +196,7 @@ fn splat(c: &mut Canvas, k: usize) {
             let drop = hash(x / 2, y / 2, 70 + k as u32).is_multiple_of(9) && r < 8.6;
             if r < rim || drop {
                 let shine = r < rim && (p.0 + 2.0).abs() < 1.2 && (p.1 + 2.5).abs() < 0.8;
-                c.set(a[0] as i32 + x, a[1] as i32 + y, if shine { [255, 250, 240] } else if r > rim - 1.2 { deep } else { col });
+                c.set(a[0] as i32 + x, a[1] as i32 + y, if shine && k >= MUD { [146, 104, 70] } else if shine { [255, 250, 240] } else if r > rim - 1.2 { deep } else { col });
             }
         }
     }
@@ -333,7 +362,20 @@ pub fn atlas() -> Canvas {
         }
     }
     for k in 0..SPLATS {
-        splat(&mut c, k);
+        splat(&mut c, k, PAINT[k % COLORS]);
+    }
+    for k in 0..2 {
+        splat(&mut c, MUD + k, [96, 62, 38]);
+    }
+    for (k, col) in SPRAY.into_iter().enumerate() {
+        let a = art_area(TINT + k);
+        for (x, y) in (0..18i32).flat_map(|y| (0..18i32).map(move |x| (x, y))) {
+            let d = (x as f32 - 8.5).hypot(y as f32 - 8.5);
+            // Am Rand sprenkelt die Farbe; die mittlere Spalte bleibt für die Striche heil
+            if d < 7.6 || (d < 9.0 && (hash(x, y, 60 + k as u32) % 5 < 2 || (8..10).contains(&x))) {
+                c.set(a[0] as i32 + x, a[1] as i32 + y, col);
+            }
+        }
     }
     for k in 0..TAGS {
         graffiti(&mut c, k);
@@ -341,6 +383,50 @@ pub fn atlas() -> Canvas {
     c.rect(DUST[0] as i32, DUST[1] as i32, 2, 2, [222, 206, 170]);
     c.rect(DROP[0] as i32, DROP[1] as i32, 2, 2, [214, 244, 250]);
     c
+}
+
+/// Dieselbe Figurentextur für das Mädchen: rotbraunes Haar, violette Jacke, gelbes Tuch.
+pub fn girl(px: &[u8]) -> Vec<u8> {
+    px.as_chunks::<4>().0.iter().flat_map(|p| {
+        let [r, g, b] = [0, 1, 2].map(|k| p[k] as f32 / 255.0);
+        let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+        let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
+        let hue = if hi == lo { 0.0 } else if hi == r { (g - b) / (hi - lo) } else if hi == g { 2.0 + (b - r) / (hi - lo) } else { 4.0 + (r - g) / (hi - lo) };
+        let c = if (2.4..4.2).contains(&hue) && sat > 0.25 {
+            [hi * 1.12, lo + (hi - lo) * 0.30, hi * 1.28]
+        } else if hue < 0.22 && sat > 0.62 && hi > 0.45 {
+            [hi * 1.12, hi * 0.86, lo + 0.12]
+        } else if (0.22..0.85).contains(&hue) && sat > 0.55 && hi > 0.62 {
+            [r * 0.70, g * 0.56, b * 0.72]
+        } else {
+            [r, g, b]
+        };
+        let c = c.map(|v| (v.min(1.0) * 255.0) as u8);
+        [c[0], c[1], c[2], p[3]]
+    }).collect()
+}
+
+/// Dieselbe Figurentextur, mit Schlamm beschmiert.
+pub fn muddy(px: &[u8], w: usize) -> Vec<u8> {
+    // Weiche Flecken in zwei Größen, hart abgeschnitten
+    let spot = |x: f32, y: f32, s: u32| {
+        let (i, j) = (x.floor(), y.floor());
+        let v = |a: i32, b: i32| (hash(i as i32 + a, j as i32 + b, s) & 0xff) as f32 / 255.0;
+        let (f, g) = (x - i, y - j);
+        let (f, g) = (f * f * (3.0 - 2.0 * f), g * g * (3.0 - 2.0 * g));
+        (v(0, 0) * (1.0 - f) + v(1, 0) * f) * (1.0 - g) + (v(0, 1) * (1.0 - f) + v(1, 1) * f) * g
+    };
+    let cell = w as f32 / 26.0;
+    px.as_chunks::<4>().0.iter().enumerate().flat_map(|(i, p)| {
+        let (x, y) = ((i % w) as f32 / cell, (i / w) as f32 / cell);
+        let n = spot(x, y, 81) * 0.65 + spot(x * 2.7, y * 2.7, 82) * 0.35;
+        if n < 0.44 {
+            return *p;
+        }
+        let k = if n < 0.48 { 0.72 } else if n > 0.62 { 1.22 } else { 1.0 };
+        let light = 0.75 + 0.25 * (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0;
+        [(104.0 * k * light) as u8, (68.0 * k * light) as u8, (42.0 * k * light) as u8, p[3]]
+    }).collect()
 }
 
 /// Bodenkacheln nebeneinander: Gras, Erde, Fels, Sand (je 32x32); Alpha = Zufallswert.
@@ -386,7 +472,26 @@ pub fn tiles() -> Canvas {
     c
 }
 
+/// Grundbuchstabe und Zeichen darüber (-2) oder darunter (5) als drei Pixel.
+fn accent(c: char) -> Option<(char, i32, u16)> {
+    Some(match c {
+        'Á' => ('A', -2, 0b011),
+        'À' => ('A', -2, 0b110),
+        'É' => ('E', -2, 0b011),
+        'È' => ('E', -2, 0b110),
+        'Í' => ('I', -2, 0b011),
+        'Ó' => ('O', -2, 0b011),
+        'Ú' => ('U', -2, 0b011),
+        'Ñ' => ('N', -2, 0b111),
+        'Ç' => ('C', 5, 0b010),
+        _ => return None,
+    })
+}
+
 pub fn glyph(c: char) -> u16 {
+    if let Some((base, ..)) = accent(c) {
+        return glyph(base);
+    }
     match c {
         '0' => 0b111_101_101_101_111,
         '1' => 0b010_110_010_010_111,
@@ -402,6 +507,9 @@ pub fn glyph(c: char) -> u16 {
         'Ä' => 0b101_010_101_111_101,
         'Ö' => 0b101_010_101_101_010,
         'Ü' => 0b101_000_101_101_111,
+        '¡' => 0b010_000_010_010_010,
+        '¿' => 0b010_000_010_100_011,
+        '\'' => 0b010_010_000_000_000,
         '+' => 0b000_010_111_010_000,
         '!' => 0b010_010_010_000_010,
         '?' => 0b110_001_010_000_010,
@@ -449,7 +557,7 @@ mod tests {
     #[test]
     fn paint_is_drawn() {
         let c = atlas();
-        for k in 0..SPLATS + TAGS {
+        for k in 0..TINT + TINTS {
             let a = art_area(k);
             let n = (0..a[3] as i32).flat_map(|y| (0..a[2] as i32).map(move |x| (x, y))).filter(|(x, y)| c.px[(((a[1] as i32 + y) * c.w + a[0] as i32 + x) * 4 + 3) as usize] > 0).count() as f32;
             let part = n / (a[2] * a[3]);

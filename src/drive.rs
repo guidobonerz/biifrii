@@ -636,11 +636,11 @@ mod tests {
                     g.things.caches.remove(0);
                     continue;
                 }
-                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled);
+                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled, g.sports.picker, g.sports.band, g.sports.bangers, (g.sports.nuts, g.sports.icicles, g.sports.chisel, g.sports.cord));
                 press(&mut g);
                 hold(&mut g, Input::default(), 240, |_| false);
                 let s = &g.sports;
-                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled), "seed {seed}: Loch war leer");
+                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled, s.picker, s.band, s.bangers, (s.nuts, s.icicles, s.chisel, s.cord)), "seed {seed}: Loch war leer");
                 found += 1;
             }
         }
