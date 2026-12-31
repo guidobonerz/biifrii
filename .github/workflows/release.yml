@@ -1,5 +1,6 @@
 # Baut ein Release für Windows, aber nur wenn ein neues Versions-Tag gepusht wird:
-#   git tag v0.1.0 && git push origin v0.1.0
+#   git tag v0.1.2 && git push origin v0.1.2
+# Die Version kommt aus dem Tag, Cargo.toml muss dafür nicht angepasst werden.
 name: Release
 
 on:
@@ -23,11 +24,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Tag mit Version in Cargo.toml vergleichen
+      - name: Version aus dem Tag übernehmen
         run: |
-          $version = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
-          if ($env:TAG -ne "v$version") {
-            Write-Output "::error::Tag $env:TAG passt nicht zur Version $version in Cargo.toml"
+          $version = $env:TAG.Substring(1)
+          $toml = (Get-Content Cargo.toml -Raw) -replace '(?m)^version = "[^"]*"', "version = `"$version`""
+          $lock = (Get-Content Cargo.lock -Raw) -replace '(name = "biifrii"\r?\nversion = )"[^"]*"', "`$1`"$version`""
+          Set-Content Cargo.toml $toml -NoNewline
+          Set-Content Cargo.lock $lock -NoNewline
+          $now = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          if ($now -ne $version) {
+            Write-Output "::error::Version $version aus dem Tag $env:TAG ließ sich nicht eintragen, dort steht $now"
             exit 1
           }
 

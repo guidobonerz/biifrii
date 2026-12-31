@@ -72,10 +72,10 @@ Frei herumlaufen, klettern, schwimmen, Kisten schieben, Bäume fällen und Ball 
 ## Release
 
 GitHub Actions baut nur dann ein Release (Windows, ZIP mit EXE), wenn ein neues Versions-Tag gepusht wird.
-Vorher `version` in `Cargo.toml` anpassen, einmal bauen (aktualisiert `Cargo.lock`) und beides committen; Tag und Version müssen zusammenpassen.
+Die Version übernimmt der Workflow aus dem Tag, `Cargo.toml` muss dafür nicht angepasst werden. Das Tag braucht drei Zahlen.
 
-    git tag v0.1.0
-    git push origin v0.1.0
+    git tag v0.1.2
+    git push origin v0.1.2
 
 ## Aufbau
 
