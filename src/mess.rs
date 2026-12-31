@@ -191,7 +191,10 @@ mod tests {
                 let c = Vec2::from_angle(k as f32 * 0.9) * (40.0 + 12.0 * k as f32);
                 g.player.pos = vec3(c.x, g.world.height(c.x, c.y), c.y);
                 g.stream(usize::MAX);
-                let bushes: Vec<Vec3> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == crate::world::PropKind::Bush).map(|p| p.pos).take(25).collect();
+                // Die nächsten Büsche, damit nicht dieselben mehrmals an die Reihe kommen
+                let mut bushes: Vec<Vec3> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == crate::world::PropKind::Bush).map(|p| p.pos).collect();
+                bushes.sort_by(|a, b| flat(*a).distance(c).total_cmp(&flat(*b).distance(c)));
+                bushes.truncate(25);
                 for b in bushes {
                     put(&mut g, b.x, b.z + 1.1, vec2(0.0, -1.0));
                     g.sports.tool = Tool::Hands;

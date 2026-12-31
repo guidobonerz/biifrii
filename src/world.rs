@@ -5,7 +5,7 @@ use macroquad::math::{Vec2, Vec3, vec2, vec3};
 use crate::mountain;
 use crate::things::Kind;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const CHUNK: i32 = 32;
 const N: usize = CHUNK as usize + 1;
@@ -220,7 +220,8 @@ pub struct World {
     searched: HashSet<PropId>,
     sites: RefCell<HashMap<(i32, i32), Option<Site>>>,
     start_sites: Vec<Site>,
-    pub chunks: HashMap<(i32, i32), Chunk>,
+    /// Feste Reihenfolge, damit jeder Lauf gleich ausgeht
+    pub chunks: BTreeMap<(i32, i32), Chunk>,
     /// Axthiebe je Baum (Chunk, Nummer); ab `CHOPS` steht nur noch ein Stumpf.
     chops: HashMap<PropId, u32>,
     picked: HashSet<PropId>,
@@ -264,7 +265,7 @@ impl World {
             searched: HashSet::new(),
             sites: RefCell::default(),
             start_sites: Vec::new(),
-            chunks: HashMap::new(),
+            chunks: BTreeMap::new(),
             chops: HashMap::new(),
             picked: HashSet::new(),
             harvested: HashSet::new(),
