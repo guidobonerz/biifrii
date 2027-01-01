@@ -1,6 +1,8 @@
 //! Prüfbilder: PIXEL_SHOTS=<ordner> spielt feste Szenen ab und speichert sie als Rohbilder.
 //! Film: PIXEL_FILM=szene:von:bis,... nimmt dazu Schritte fortlaufend auf (60 Bilder je Sekunde), siehe tools/trailer.py.
 
+use crate::things::flat;
+use crate::player::Input;
 use crate::game::{Game, Pad};
 use crate::inventory::Tool;
 use crate::render::Renderer;
@@ -96,6 +98,12 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("side", start, side, -1, &[60]),
         ("front", start, Pad { run: true, ..back }, -1, &[60]),
         ("run", start, run, -1, &[60, 68, 76, 84]),
+        ("flip", start, Pad { run: true, jump_held: true, ..side }, 90, &[100, 118, 130, 142, 154, 166, 190, 215]),
+        ("backflip", start, Pad { run: true, jump_held: true, ..side }, 90, &[118, 130, 142, 154]),
+        ("sideflip", start, Pad { run: true, jump_held: true, ..side }, 90, &[118, 130, 142, 154]),
+        ("straddle", start, Pad { run: true, jump_held: true, ..back }, 90, &[100, 125, 145, 190]),
+        ("vault", start, Pad { run: true, jump_held: true, ..side }, 90, &[176, 184, 192, 200]),
+        ("rollout", start, Pad { run: true, jump_held: true, ..side }, 90, &[250, 258, 266, 274, 282, 290, 298, 306]),
         ("runside", start, Pad { run: true, ..side }, 90, &[70, 80, 97, 110, 125, 140, 150, 175]),
         ("stone", start, Pad { toss: true, ..Default::default() }, -1, &[12, 24, 34, 48]),
         ("stonerun", start, Pad { run: true, toss: true, ..side }, -1, &[66, 80, 92]),
@@ -147,11 +155,75 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("wallow", start, act, -1, &[120, 240, 600]),
         ("fruit", start, act, -1, &[10, 100]),
         ("pat", start, act, -1, &[5, 90, 285]),
+        ("cherry", start, Pad::default(), -1, &[2, 30, 60]),
+        ("spit", start, Pad::default(), -1, &[100, 400, 470, 500]),
+        ("hens", start, Pad::default(), -1, &[2, 60, 150, 200, 290]),
+        ("castle0", start, Pad::default(), -1, &[2, 200, 420, 830]),
+        ("castle1", start, Pad::default(), -1, &[420, 830]),
+        ("castle2", start, Pad::default(), -1, &[420, 830, 960]),
+        ("rabbits", start, Pad::default(), -1, &[2, 40, 160, 190, 215]),
+        ("deer", start, Pad::default(), -1, &[2, 40, 160, 190, 215]),
+        ("croc", start, Pad::default(), -1, &[100, 260, 330]),
+        ("shark", start, Pad::default(), -1, &[100, 260, 330]),
+        ("crocswim", start, Pad::default(), -1, &[330, 370, 410, 450]),
+        ("sharkswim", start, Pad::default(), -1, &[330, 360, 390, 420]),
+        ("abyss", start, Pad { dive: true, ..Pad::default() }, -1, &[60, 420, 1000, 1500]),
+        ("crabs", start, Pad::default(), -1, &[40, 90]),
+        ("toad", start, Pad::default(), -1, &[60]),
+        ("snails", start, Pad::default(), -1, &[60]),
+        ("anthill", start, Pad::default(), -1, &[30]),
+        ("trail", start, Pad::default(), -1, &[30]),
+        ("tinyhill", start, Pad::default(), -1, &[60]),
+        ("nest", start, Pad::default(), -1, &[60]),
+        ("store", start, Pad::default(), -1, &[60]),
+        ("nursery", start, Pad::default(), -1, &[60]),
+        ("queen", start, Pad::default(), -1, &[60]),
+        ("bees", start, Pad::default(), -1, &[150]),
+        ("dragonfly", start, Pad::default(), -1, &[600]),
+        ("krakenzoom", start, Pad::default(), -1, &[20, 60]),
+        ("tinydig", start, Pad::default(), -1, &[30, 60, 330]),
+        ("tinygun", start, Pad::default(), -1, &[8]),
+        ("crabzoom", start, Pad::default(), -1, &[2]),
+        ("frogzoom", start, Pad::default(), -1, &[2]),
+        ("snailzoom", start, Pad::default(), -1, &[2]),
+        ("beezoom", start, Pad::default(), -1, &[2, 40]),
+        ("dragonzoom", start, Pad::default(), -1, &[2, 300]),
+        ("glowlake", start, Pad::default(), -1, &[60]),
+        ("glowin", start, Pad::default(), -1, &[30]),
+        ("glowa", start, Pad::default(), -1, &[90, 300]),
+        ("glowb", start, Pad::default(), -1, &[90, 300]),
+        ("glowc", start, Pad::default(), -1, &[90, 300]),
+        ("kraken", start, Pad::default(), -1, &[60, 200, 330]),
+        ("deepdive", start, Pad { jump_held: false, ..fwd }, -1, &[60, 240, 420, 600]),
+        ("stones", start, Pad::default(), -1, &[20, 60]),
+        ("net", start, Pad::default(), -1, &[90, 560, 660, 700, 720, 740]),
+        ("hatch", start, Pad::default(), -1, &[30]),
+        ("office", start, Pad::default(), -1, &[30]),
+        ("prank", start, Pad::default(), -1, &[30, 110, 190, 270, 330, 420]),
+        ("cubicle", start, Pad::default(), -1, &[30]),
+        ("boil", start, Pad::default(), -1, &[2, 200, 1180, 1290]),
+        ("plug", start, Pad::default(), -1, &[2, 230, 2400, 9800]),
+        ("abseil", start, Pad::default(), -1, &[16, 24, 32, 45, 60, 100, 200, 345, 700]),
+        ("booth", start, Pad::default(), -1, &[20, 190, 250, 420, 480, 560]),
+        ("clay", start, Pad::default(), -1, &[20, 330, 420, 760]),
+        ("tins", start, Pad::default(), -1, &[20, 480, 700, 900]),
+        ("chest", start, Pad::default(), -1, &[20, 120, 420]),
+        ("musk", start, Pad::default(), -1, &[28, 75, 90, 196, 250, 310, 330, 345]),
+        ("zuck", start, Pad::default(), -1, &[28, 75, 90, 196, 250, 310, 330, 345]),
+        ("bezos", start, Pad::default(), -1, &[28, 75, 90, 196, 250, 310, 330, 345]),
+        ("dock", start, Pad::default(), -1, &[30, 110, 300]),
+        ("moor", start, Pad::default(), -1, &[20, 260]),
+        ("dive", start, Pad::default(), -1, &[30, 200, 420, 800]),
+        ("geode", start, Pad::default(), -1, &[60, 130]),
+        ("bats", start, Pad::default(), -1, &[40, 200, 300, 340, 380, 430]),
+        ("mummy", start, Pad::default(), -1, &[30, 190, 300, 560, 640, 760, 860, 1000, 1160]),
         ("milk", start, Pad::default(), -1, &[2, 60, 300, 330, 600]),
         ("cowfront", start, Pad::default(), -1, &[30]),
         ("cowside", start, Pad::default(), -1, &[30]),
         ("cowwalk", start, Pad::default(), -1, &[30, 38, 46, 54]),
         ("cowtrot", start, Pad::default(), -1, &[30, 38, 46, 54]),
+        ("cowedge", start, Pad::default(), -1, &[30, 150]),
+        ("cowslope", start, Pad::default(), -1, &[30, 150]),
         ("cowgraze", start, Pad::default(), -1, &[400]),
         ("shrooms", start, Pad::default(), -1, &[5]),
         ("dragon", start, act, -1, &[60, 100]),
@@ -165,6 +237,8 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("vinetop", start, Pad::default(), -1, &[20]),
         ("carpet", start, Pad { mv: vec2(0.0, -1.0), run: true, ..Pad::default() }, -1, &[40, 180, 260]),
         ("falls", start, Pad::default(), -1, &[60]),
+        ("tarn", start, Pad::default(), -1, &[60]),
+        ("tarnside", start, Pad::default(), -1, &[60]),
         ("behind", start, Pad::default(), -1, &[60]),
         ("minegate", start, Pad::default(), -1, &[30]),
         ("maze", start, Pad::default(), -1, &[20, 300, 560]),
@@ -174,7 +248,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("mazechest", start, Pad::default(), -1, &[60]),
         ("shaft", start, Pad::default(), -1, &[60, 300, 420, 520, 640, 760, 900, 1050, 1200, 1400, 1600, 1800, 4500, 4650, 4720, 4800, 4850, 4900]),
         ("berth", start, Pad::default(), -1, &[5]),
-        ("raft", start, Pad::default(), -1, &[520, 700, 760, 1000]),
+        ("raft", start, Pad::default(), -1, &[330, 370, 410, 450, 520, 700, 760, 1000]),
         ("spire", start, Pad::default(), -1, &[5]),
         ("bird", start, Pad { jump_held: true, ..Pad::default() }, -1, &[60, 72, 84, 96, 160, 260]),
         ("wings", start, Pad { mv: vec2(0.0, -1.0), run: true, ..Pad::default() }, -1, &[150, 160, 170, 180, 190, 330]),
@@ -214,6 +288,11 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("buggy", off(&q.garage, 0.0, 2.0, -q.garage.dir), run, -23, &[60, 130, 200, 280]),
         ("curve", off(&q.garage, 0.0, 2.0, -q.garage.dir), left, -23, &[200, 330]),
         ("boat", (vec2(q.boat.pos.x, q.boat.pos.z), q.boat.dir), rest, -24, &[20]),
+        ("gates", (vec2(q.boat.pos.x, q.boat.pos.z), q.boat.dir), Pad::default(), -25, &[2, 200]),
+        ("tunnel", start, Pad::default(), -1, &[2, 150, 330, 480]),
+        ("hilltop", start, Pad::default(), -1, &[2]),
+        ("surf", start, Pad::default(), -1, &[2, 120, 250, 330, 420, 560]),
+        ("bull", start, Pad::default(), -1, &[2, 60, 200, 330]),
         ("sail", (vec2(q.boat.pos.x, q.boat.pos.z), q.boat.dir), left, -25, &[90, 200, 320]),
         ("tower", off(&q.tower, -3.0, -13.0, (q.tower.dir + vec2(q.tower.dir.y, -q.tower.dir.x) * 0.2).normalize()), rest, -26, &[20]),
         ("ladder", off(&q.tower, -1.1, -3.6, q.tower.dir), run, -27, &[60, 100, 150, 175, 200]),
@@ -328,6 +407,15 @@ pub fn run(r: &mut Renderer, dir: &str) {
         }
         crate::lang::set(crate::lang::Lang::German);
     }
+    if only.split(',').any(|o| o == "note") {
+        for n in 0..crate::spell::QUIZ.len() {
+            let mut c = crate::textures::Canvas::new(W as i32, H as i32);
+            let q = crate::spell::Spell { quiz: Some(n), text: "QUARK".into(), wrong: n > 1, tries: n, ..Default::default() };
+            q.draw(&mut c, 0.1, crate::lang::Lang::ALL[n % 4], n % 2 == 1);
+            let px: Vec<u8> = c.px.chunks(W as usize * 4).rev().flatten().copied().collect();
+            std::fs::write(format!("{dir}/note_{n}.rgba"), &px).expect("Bild schreiben");
+        }
+    }
     if only.split(',').any(|o| o == "bag") {
         let mut some = Game::new(1).sports;
         (some.gun, some.coins, some.ducks, some.spray, some.rockets, some.tool) = (true, 3, 2, 7, 1, Tool::Walkman);
@@ -393,7 +481,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
                 let at = g.player.pos + vec3(0.0, 0.0, -1.4);
                 let at = vec3(at.x, g.world.height(at.x, at.z), at.z);
                 let rack = if *jump == -42 { Rack::Stick } else { Rack::Grate };
-                g.things.camps.push(Camp { pos: at, stones: 8, wood: true, burn: 100.0, fish: Some(if *jump == -41 { 20.0 } else { 1.0 }), rack });
+                g.things.camps.push(Camp { pos: at, stones: 8, wood: true, burn: 100.0, fish: Some(if *jump == -41 { 20.0 } else { 1.0 }), rack, pot: None });
                 g.things.logs.push(at + vec3(1.8, 0.0, -0.4));
                 g.things.sticks.push(at + vec3(1.9, 0.0, 0.9));
                 g.cam.yaw = 0.8;
@@ -617,6 +705,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
                 p.act = i < 138;
             }
             g.step(&p);
+            close(name, &mut g);
             if i % 20 == 0 {
                 g.stream(usize::MAX);
             }
@@ -730,9 +819,9 @@ fn stage(name: &str, g: &mut Game) {
             }
             look(g, 0.0, 0.5);
         }
-        "dragon" | "nose" | "eyes" => {
-            let kind = crate::fungus::Magic::ALL[["dragon", "nose", "eyes"].iter().position(|n| *n == name).unwrap()];
-            g.player.trip = Some(crate::fungus::Trip { kind, left: crate::fungus::TRIP });
+        "dragon" | "nose" | "eyes" | "tiny" => {
+            let kind = crate::fungus::Magic::ALL[["dragon", "nose", "eyes", "tiny"].iter().position(|n| *n == name).unwrap()];
+            g.player.trip = Some(crate::fungus::Trip { kind, left: kind.time() });
             look(g, if kind == crate::fungus::Magic::Dragon { 1.1 } else { 2.4 }, 0.15);
         }
         "mouth" => {
@@ -812,6 +901,14 @@ fn stage(name: &str, g: &mut Game) {
                 g.player.pos = home - vec3(1.3, 0.05, 0.0);
                 look(g, 0.5, 0.35);
             }
+        }
+        "tarn" | "tarnside" => {
+            let s = g.world.places().falls;
+            let q = if name == "tarn" { s.place(1.5, 24.5) } else { s.place(8.5, 12.0) };
+            (g.player.pos, g.player.face) = (vec3(q.x, g.world.height(q.x, q.y), q.y), if name == "tarn" { -s.dir } else { vec2(s.dir.y, -s.dir.x) * -1.0 });
+            g.stream(usize::MAX);
+            g.things.cows.clear();
+            look(g, 0.0, 0.42);
         }
         "falls" | "minegate" | "behind" => {
             let q = *g.world.places();
@@ -980,6 +1077,336 @@ fn stage(name: &str, g: &mut Game) {
                 }
             }
         }
+        "tunnel" => {
+            // Welt 4 hat vielleicht keinen; dann eine suchen, die einen hat
+            let c = g.world.canal.clone().unwrap_or_else(|| {
+                *g = (5..30).map(Game::new).find(|g| g.world.canal.is_some()).expect("Flusstunnel");
+                g.world.canal.clone().unwrap()
+            });
+            let (q, d) = c.at(c.tunnel.0 - 14.0);
+            g.things.board(&mut g.player, 1);
+            let v = &mut g.things.vehicles[1];
+            (v.pos, v.yaw) = (vec3(q.x, crate::world::WATER, q.y), crate::drive::yaw_of(d));
+            (g.player.pos, g.player.face) = (v.pos, d);
+            g.stream(usize::MAX);
+            look(g, 0.0, 0.2);
+        }
+        "hilltop" => {
+            stage("tunnel", g);
+            let c = g.world.canal.clone().unwrap();
+            g.things.leave(&g.world, &mut g.player);
+            let q = c.spot(c.tunnel.0 + 5.0, 1.0);
+            g.player.enter(crate::player::State::Ground);
+            g.player.pos = vec3(q.x, c.cover(q).unwrap().0, q.y);
+            g.player.face = c.at(c.tunnel.0).1;
+            g.stream(usize::MAX);
+            look(g, 2.2, 0.5);
+        }
+        "surf" | "bull" => {
+            let s = if name == "surf" { g.world.surf } else { g.world.rodeo }.expect("Platz");
+            let q = if name == "surf" { s.place(-8.3, -4.0) } else { s.place(1.4, -1.0) };
+            g.player.pos = vec3(q.x, s.pos.y + 0.3, q.y);
+            g.player.face = s.dir;
+            g.stream(usize::MAX);
+            g.things.cows.clear();
+            look(g, 0.5, 0.45);
+        }
+        "plug" => {
+            let at = g.world.plugs.first().expect("Stöpsel").pos;
+            g.player.pos = at + vec3(0.0, 0.8, 1.2);
+            g.stream(usize::MAX);
+            g.player.enter(crate::player::State::Swim);
+            g.player.deep = true;
+            g.player.face = vec2(0.0, -1.0);
+            look(g, 0.5, 0.5);
+        }
+        "abseil" => {
+            let l = g.things.ledges[0];
+            let d = l.dir;
+            let q = vec2(l.stump.x, l.stump.z) - d * 1.1;
+            g.player.pos = vec3(q.x, g.world.height(q.x, q.y), q.y);
+            g.stream(usize::MAX);
+            g.player.pos.y = g.world.height(q.x, q.y);
+            g.player.face = d;
+            g.sports.rope = true;
+            look(g, 0.6, 0.45);
+        }
+        "clay" | "tins" => {
+            let b = g.things.range.as_ref().expect("Schießbude").spot;
+            let q = b.place(if name == "tins" { -1.0 } else { 1.0 }, -3.1);
+            (g.player.pos, g.player.face, g.sports.shells) = (vec3(q.x, b.pos.y, q.y), b.dir, 30);
+            g.stream(usize::MAX);
+            g.things.cows.clear();
+            look(g, 0.35, 0.28);
+        }
+        "chest" => {
+            g.enter_geode(0);
+            (g.fade, g.sports.message) = (0.0, None);
+            let c = &g.geode.as_ref().unwrap().chest;
+            let q = c.at + c.dir * 1.25;
+            (g.player.pos, g.player.face) = (crate::mine::PIT + vec3(q.x, 0.0, q.y), -c.dir);
+            look(g, 0.5, 0.3);
+        }
+        "booth" | "musk" | "zuck" | "bezos" => {
+            let b = g.things.booth.as_ref().expect("Wurfbude").spot;
+            let q = b.place(0.3, -2.5);
+            if let Some(k) = ["musk", "zuck", "bezos"].iter().position(|n| *n == name) {
+                g.things.booth.as_mut().expect("Wurfbude").who = k;
+            }
+            (g.player.pos, g.player.face) = (vec3(q.x, b.pos.y, q.y), b.dir);
+            g.stream(usize::MAX);
+            g.things.cows.clear();
+            look(g, 0.35, 0.28);
+        }
+        "dock" | "dive" => {
+            let (at, sw, d) = g.things.dock.as_ref().map(|d| (d.hatch, d.switch, d.dir)).expect("Luke");
+            g.player.enter(crate::player::State::Swim);
+            let out = vec2(sw.x - at.x, sw.z - at.z).normalize();
+            g.player.pos = sw + vec3(out.x, 0.0, out.y) * 0.9 + Vec3::Y * 0.5;
+            (g.player.deep, g.player.face) = (true, -out);
+            g.stream(usize::MAX);
+            look(g, 0.5, 0.3);
+            if name == "dive" {
+                crate::sub::launch(&mut g.player, at + Vec3::Y * 1.2, crate::drive::yaw_of(d));
+                g.player.face = d;
+                look(g, 0.5, 0.2);
+            }
+        }
+        "moor" => {
+            g.enter_garage(false);
+            (g.fade, g.sports.message) = (0.0, None);
+        }
+        "bats" => {
+            g.enter_geode(0);
+            (g.fade, g.sports.message) = (0.0, None);
+        }
+        "geode" | "mummy" => {
+            g.enter_geode(0);
+            g.fade = 0.0;
+            let mut q = g.geode.take().unwrap();
+            if name == "mummy" {
+                q.bury(false);
+            }
+            q.visit(name == "mummy", &mut g.player, &mut g.cam);
+            g.geode = Some(q);
+        }
+        "cherry" => {
+            let (at, q) = { let t = g.things.cherry.as_ref().expect("Kirschbaum"); (t.pos, t.pairs[0].0) };
+            before(g, q, Vec2::Y, Vec2::ZERO);
+            g.player.face = (vec2(q.x, q.z) - vec2(at.x, at.z)).normalize();
+            look(g, 2.4, -0.05);
+        }
+        "hens" => {
+            let (a, b) = (g.things.hens[0].nest, g.things.hens[1].nest);
+            let d = (vec2(a.x, a.z) - vec2(b.x, b.z)).normalize();
+            before(g, a, d, vec2(0.0, 0.9));
+            look(g, 0.9, 0.42);
+        }
+        "castle0" | "castle1" | "castle2" => {
+            let (q, at) = crate::castle::beach(g).expect("Strand");
+            g.sports.castles = name.as_bytes()[6] as u32 - 48;
+            let n = q - vec2(at.x, at.z);
+            before(g, at, n.normalize(), vec2(0.0, n.length()));
+            look(g, 0.9, 0.5);
+        }
+        "rabbits" | "deer" => {
+            let at = g.world.free_spot(40, 10.0, 2.0, &[]).expect("Platz");
+            before(g, at, Vec2::Y, vec2(0.0, 4.6));
+            look(g, 0.5, 0.25);
+            crate::wild::show(g, at, name == "deer");
+        }
+        "croc" | "shark" => {
+            use crate::wild::{Beast, Jaws};
+            let kind = if name == "croc" { Jaws::Croc } else { Jaws::Shark };
+            let q = crate::wild::haunt(&g.world, kind).expect("See");
+            g.things.wild.beast = Some(Beast::new(kind, q, Vec2::X));
+            g.player.pos = vec3(q.x, crate::world::WATER - 1.15, q.y + 4.5);
+            g.player.enter(crate::player::State::Swim);
+            g.player.face = -Vec2::Y;
+            g.stream(usize::MAX);
+            look(g, 0.8, 0.3);
+        }
+        "crocswim" | "sharkswim" => {
+            // Von oben, in Ruhe
+            use crate::wild::{Beast, Jaws};
+            let kind = if name == "crocswim" { Jaws::Croc } else { Jaws::Shark };
+            let q = crate::wild::haunt(&g.world, kind).expect("See");
+            g.things.wild.beast = Some(Beast::new(kind, q, Vec2::X));
+            g.player.pos = vec3(q.x + 1.5, crate::world::WATER - 1.15, q.y + 3.0);
+            g.player.enter(crate::player::State::Swim);
+            g.player.face = -Vec2::Y;
+            g.stream(usize::MAX);
+            look(g, 0.0, 0.95);
+        }
+        "crabs" | "toad" | "dragonfly" => {
+            let w = &g.world;
+            let b = w.places().boat;
+            let side = vec2(-b.dir.y, b.dir.x);
+            // Flaches Wasser neben dem Boot
+            let at = if name == "crabs" {
+                (1..60).flat_map(|k| [1.0, -1.0].map(|s| flat(b.pos) + b.dir * 7.0 + side * s * k as f32 * 0.5)).find(|q| (-1.1..-0.5).contains(&w.height(q.x, q.y))).unwrap_or(flat(b.pos))
+            } else if name == "toad" {
+                flat(w.places().tower.pos)
+            } else { flat(b.pos) };
+            g.player.pos = vec3(at.x, w.height(at.x, at.y), at.y);
+            g.stream(usize::MAX);
+            if name == "crabs" {
+                let d = Vec2::from_angle(1.0);
+                crate::tiny::show(g, vec3(at.x + d.x * 1.6, 0.0, at.y + d.y * 1.6), false);
+            }
+            look(g, if name == "toad" { 2.4 } else { 0.6 }, if name == "crabs" { 0.9 } else { 0.25 });
+            if name == "toad" {
+                (0..90).for_each(|_| g.step_world(&Input::default()));
+                let f = g.things.tiny.frogs.first().map_or(g.player.pos, |f| f.pos);
+                g.player.enter(crate::player::State::Swim);
+                g.player.pos = f + vec3(0.0, -1.25, 3.0);
+                (g.cam.yaw, g.cam.pitch) = (0.0, 0.35);
+            }
+        }
+        "snails" => {
+            crate::tiny::show(g, g.player.pos + vec3(0.0, 0.0, -1.7), true);
+            look(g, 0.0, 0.7);
+        }
+        "anthill" | "trail" | "tinyhill" => {
+            let h = g.things.hill.as_ref().expect("Ameisenhaufen");
+            let (pos, hole, d, tree) = (h.pos, h.hole(), h.dir, h.tree);
+            let q = match name { "anthill" => flat(pos) + Vec2::from_angle(0.9).rotate(d) * 2.6, "trail" => flat(pos.lerp(tree, 0.55)) + d.perp() * 1.5, _ => flat(hole) + d * 0.9 + d.perp() * 0.25 };
+            if name == "tinyhill" {
+                let kind = crate::fungus::Magic::Tiny;
+                g.player.trip = Some(crate::fungus::Trip { kind, left: kind.time() - 5.0 });
+            }
+            let to = if name == "trail" { flat(tree) } else { flat(pos) };
+            before(g, vec3(q.x, g.world.height(q.x, q.y), q.y), (q - to).normalize(), vec2(0.0, 0.0));
+            let v = (to - q).normalize();
+            (g.cam.yaw, g.cam.pitch) = (v.x.atan2(-v.y), if name == "tinyhill" { 0.12 } else { 0.45 });
+        }
+        "tinydig" | "tinygun" => {
+            stage("tinyhill", g);
+            g.sports.gun = true;
+            look(g, 0.9, 0.25);
+        }
+        "nest" | "store" | "nursery" | "queen" => {
+            g.enter_nest();
+            (g.fade, g.sports.message) = (0.0, None);
+            let k = match name { "nest" => 1, "store" => 2, "nursery" => 3, _ => 4 };
+            let n = g.nest.take().unwrap();
+            let d = (crate::ants::Nest::hall(k) - crate::ants::Nest::hall((k > 1) as usize)).normalize();
+            n.put(&mut g.player, &mut g.cam, crate::ants::Nest::hall(k) - d * 1.8, d);
+            g.nest = Some(n);
+        }
+        "bees" => {
+            let at = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == PropKind::Flower).map(|p| p.pos).min_by(|a, b| a.length().total_cmp(&b.length())).expect("Blume");
+            before(g, at, vec2(0.0, 1.0), vec2(0.0, 0.9));
+            look(g, 0.3, 0.45);
+        }
+        "crabzoom" | "frogzoom" | "beezoom" | "dragonzoom" | "snailzoom" => {
+            let base = match name { "crabzoom" => "crabs", "frogzoom" => "toad", "beezoom" => "bees", "dragonzoom" => "dragonfly", _ => "snails" };
+            stage(base, g);
+            (0..150).for_each(|_| g.step_world(&Input::default()));
+        }
+        "glowlake" => {
+            let m = g.things.glow.as_ref().expect("Leuchthöhle");
+            let (at, d) = (m.out(), m.dir);
+            g.player.enter(crate::player::State::Swim);
+            (g.player.pos, g.player.deep, g.player.face) = (at, true, -d);
+            g.stream(usize::MAX);
+            look(g, 0.5, 0.15);
+        }
+        "glowin" | "glowa" | "glowb" | "glowc" => {
+            g.enter_glow();
+            (g.fade, g.sports.message) = (0.0, None);
+            let s = match name { "glowin" => 8.0, "glowa" => 26.0, "glowb" => 66.0, _ => 108.0 };
+            let mut q = g.glow.take().unwrap();
+            q.put(&mut g.player, &mut g.cam, s);
+            g.glow = Some(q);
+        }
+        "kraken" | "krakenzoom" | "deepdive" => {
+            let at = crate::abyss::lair(g).expect("Becken");
+            let b = g.world.deep.expect("Becken");
+            g.player.enter(crate::player::State::Swim);
+            g.player.deep = true;
+            g.player.face = Vec2::X;
+            if name == "kraken" {
+                let d = (vec2(at.x, at.z) - b.mid).normalize();
+                g.player.face = d;
+                crate::sub::launch(&mut g.player, at - vec3(d.x, 0.0, d.y) * 3.6 + Vec3::Y * 2.2, crate::drive::yaw_of(d));
+            } else {
+                g.player.pos = vec3(b.mid.x - b.r * 0.45, b.bed * 0.62, b.mid.y);
+            }
+            g.stream(usize::MAX);
+            look(g, 0.3, 0.15);
+        }
+        "abyss" => {
+            let b = g.world.deep.expect("Becken");
+            let d = vec2(0.6, 0.8);
+            let q = b.mid - d * b.r * 0.3;
+            crate::sub::launch(&mut g.player, vec3(q.x, crate::world::WATER - 1.5, q.y), crate::drive::yaw_of(d));
+            g.player.face = d;
+            g.stream(usize::MAX);
+            look(g, 0.5, 0.25);
+        }
+        "stones" => {
+            g.player.pos = g.world.places().tower.pos;
+            (0..6).for_each(|_| g.stream(usize::MAX));
+            let all: Vec<_> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| matches!(p.kind, PropKind::Boulder | PropKind::Pebbles)).map(|p| p.pos).collect();
+            let at = *all.iter().filter(|p| p.y < -2.6).max_by_key(|p| all.iter().filter(|q| q.distance(**p) < 6.0).count()).expect("Steine");
+            g.player.pos = vec3(at.x + 1.5, at.y + 1.0, at.z + 4.0);
+            g.player.enter(crate::player::State::Swim);
+            g.player.deep = true;
+            g.player.face = vec2(-0.4, -1.0).normalize();
+            g.stream(usize::MAX);
+            look(g, 0.5, 0.25);
+        }
+        "net" => {
+            let (q, d) = crate::bait::bank(g).expect("Ufer");
+            g.player.pos = vec3(q.x, g.world.height(q.x, q.y), q.y);
+            g.player.face = d;
+            (0..4).for_each(|_| g.stream(usize::MAX));
+            (g.sports.feed, g.sports.net, g.sports.tool) = (3, true, Tool::Feed);
+            look(g, 0.9, 0.35);
+        }
+        "hatch" => {
+            let at = g.things.hatch.expect("Gullydeckel");
+            before(g, at, Vec2::Y, vec2(1.2, 2.6));
+            look(g, 0.3, 0.5);
+        }
+        "office" | "prank" | "cubicle" => {
+            g.sports.eggs = 3;
+            g.enter_office();
+            (g.fade, g.sports.message) = (0.0, None);
+            if name != "office" {
+                crate::office::Office::visit(&mut g.player, &mut g.cam, name == "cubicle");
+            }
+        }
+        "boil" => {
+            use crate::fishing::{Camp, Rack};
+            let at = g.player.pos + vec3(0.0, 0.0, -1.3);
+            let at = vec3(at.x, g.world.height(at.x, at.z), at.z);
+            g.things.camps.push(Camp { pos: at, stones: 8, wood: true, burn: 100.0, fish: None, rack: Rack::Grate, pot: None });
+            (g.sports.eggs, g.sports.salt, g.sports.tool) = (3, 1, crate::inventory::Tool::Egg);
+            g.player.face = vec2(0.0, -1.0);
+            look(g, 0.8, 0.35);
+        }
+        "spit" => {
+            use crate::inventory::Tool;
+            let c = g.world.places().tower.pos;
+            let c = vec2(c.x, c.z);
+            g.player.pos = vec3(c.x, 2.0, c.y);
+            g.stream(usize::MAX);
+            (g.sports.bowl, g.sports.pits, g.sports.tool) = (true, 9, Tool::Bowl);
+            'find: for (a, l) in (0..48).flat_map(|a| (8..60).map(move |l| (a, l))) {
+                let d = Vec2::from_angle(a as f32 * 0.131);
+                let q = c + d * l as f32 * 0.5;
+                let h = g.world.height(q.x, q.y);
+                for f in [d, -d] {
+                    (g.player.pos, g.player.face) = (vec3(q.x, h, q.y), f);
+                    if h > 0.1 && h < 0.5 && g.sports.offer(&g.player, &g.things, &g.world) == Some(crate::sports::Offer::Fun(crate::fun::Fun::Dish)) {
+                        break 'find;
+                    }
+                }
+            }
+            look(g, 0.5, 0.25);
+        }
         "milk" => {
             g.things.cows.clear();
             g.things.crates.clear();
@@ -990,6 +1417,17 @@ fn stage(name: &str, g: &mut Game) {
             (g.sports.pail, g.sports.stool, g.sports.tool) = (true, true, crate::inventory::Tool::Pail);
             look(g, 1.75, 0.10);
             g.cam.dist = 2.6;
+        }
+        "cowedge" | "cowslope" => {
+            // Drei Kühe an Kanten oder am Hang, die Kamera neben der ersten
+            g.things.cows.clear();
+            let spots = crate::cow::brinks(g, name == "cowedge", 3);
+            for (k, at) in spots.iter().enumerate() {
+                let mut c = crate::cow::Cow::new(*at);
+                let s = g.world.slope(at.x, at.z, 0.7).normalize_or(Vec2::X);
+                c.face = if k % 2 == 0 { -s } else { s.perp() };
+                g.things.cows.push(c);
+            }
         }
         "cowfront" | "cowside" | "cowgraze" | "cowwalk" | "cowtrot" => {
             g.things.cows.clear();
@@ -1002,6 +1440,27 @@ fn stage(name: &str, g: &mut Game) {
             look(g, 0.0, 0.12);
         }
         _ => {}
+    }
+}
+
+/// Kamera dicht an eines der kleinen Tiere
+fn close(name: &str, g: &mut Game) {
+    let me = g.player.pos;
+    let near = |a: &Vec3, b: &Vec3| a.distance(me).total_cmp(&b.distance(me));
+    let t = &g.things;
+    let (at, back) = match name {
+        "krakenzoom" => (crate::abyss::lair(g), { let d = (g.world.deep.map_or(Vec2::Y, |b| b.mid) - crate::abyss::lair(g).map_or(Vec2::ZERO, flat)).normalize_or(Vec2::Y) * 4.5; vec3(d.x, 4.5, d.y) }),
+        "crabzoom" => (t.tiny.crawlers.iter().map(|c| c.pos).min_by(near), vec3(0.5, 0.45, 1.0)),
+        "snailzoom" => (t.tiny.crawlers.iter().filter(|c| c.kind == crate::tiny::Kind::Snail).map(|c| c.pos).min_by(near), vec3(0.3, 0.30, 0.6)),
+        "frogzoom" => (t.tiny.frogs.iter().filter(|f| f.mood == crate::tiny::Mood::Sit).map(|c| c.pos).min_by(near), vec3(0.4, 0.35, 0.7)),
+        "beezoom" => (t.buzz.bees.iter().filter(|b| b.fat).map(|c| c.pos).min_by(near), vec3(0.3, 0.25, 0.5)),
+        "dragonzoom" => (t.buzz.dragons.iter().map(|c| c.pos).min_by(near), vec3(0.5, 0.35, 0.8)),
+        _ => return,
+    };
+    if let Some(at) = at {
+        let d = -back.normalize();
+        (g.cam.eye, g.cam.focus, g.cam.fov) = (at + back, at, 0.9);
+        (g.cam.yaw, g.cam.pitch) = (d.x.atan2(-d.z), -d.y.asin());
     }
 }
 
@@ -1018,8 +1477,27 @@ fn direct(name: &str, g: &mut Game, p: &mut Pad, i: i32) {
             p.cycle = [15, 22, 26].contains(&i) as i32;
         }
         "dend" => {}
+        "tinydig" => p.dig = i < 300,
+        "tinygun" => p.shoot = i > 2,
         "bungee" | "flume" => p.act = (40..44).contains(&i),
         "tramp" => p.jump = i == 6,
+        "flip" => p.jump |= i == 112,
+        "backflip" => p.act = (112..116).contains(&i),
+        "sideflip" => p.dig = (112..116).contains(&i),
+        "straddle" => p.dive = (108..150).contains(&i),
+        "vault" => {
+            if i == 150 {
+                // Eine Kiste genau dort, wo der Sprung wieder tief ist
+                let q = g.player.pos + vec3(g.player.vel.x, 0.0, g.player.vel.z) * 0.30;
+                let q = vec3(q.x, g.world.height(q.x, q.z), q.z);
+                g.things.crates.push(crate::things::Crate { pos: q, vy: 0.0, up: Vec3::Y, phase: 0.0, paint: Vec::new(), hits: 0 });
+            }
+        }
+        "rollout" => {
+            if i == 95 {
+                g.player.pos.y += 4.0;
+            }
+        }
         "stunt" | "split" => {
             if i == 6 {
                 g.player.launch(13.0);
@@ -1039,6 +1517,82 @@ fn direct(name: &str, g: &mut Game, p: &mut Pad, i: i32) {
         }
         "beans" => p.act = i == 80,
         "milk" => p.act = i == 10,
+        "plug" => p.act = i == 10,
+        "tunnel" | "gates" => p.mv = vec2(0.0, if name == "tunnel" { -0.8 } else { 0.0 }),
+        "surf" => {
+            p.act = i == 40;
+            (p.jump, p.jump_held) = (i == 235 || i == 540, (235..250).contains(&i) || (540..555).contains(&i));
+            if let Some(crate::park::Tour::Surf(q)) = g.player.tour {
+                // Welle halten, damit etwas zu sehen ist
+                p.mv = vec2((i as f32 * 0.015).sin(), (q.at.y - 0.9) * 1.5);
+            }
+        }
+        "bull" => {
+            p.act = i == 10;
+            if let Some(crate::park::Tour::Bull(q)) = g.player.tour {
+                p.mv = -vec2(q.off.dot(g.cam.right()), -q.off.dot(g.cam.forward())) * 2.0;
+            }
+        }
+        "clay" | "tins" => {
+            p.act = i == 40;
+            if let Some(crate::park::Tour::Range(_)) = g.player.tour && let Some((d, near)) = crate::range::lead(g) {
+                p.mv = (vec2(d.x, -d.y) * 14.0).clamp_length_max(1.0);
+                p.act = near && i % 2 == 0;
+            }
+        }
+        "chest" => {
+            p.act = i == 40;
+            if i == 130 {
+                let l = crate::lang::Lang::German;
+                let spell = &mut g.geode.as_mut().unwrap().chest.spell;
+                spell.text = crate::spell::answers(spell.quiz.unwrap(), l)[0].into();
+                g.write(&crate::spell::Quill { enter: true, ..Default::default() }, l);
+            }
+        }
+        "booth" | "musk" | "zuck" | "bezos" => {
+            // Ausholen und im richtigen Augenblick loslassen
+            let ready = crate::booth::ideal(&g.player, &g.things).zip(g.sports.charging()).is_some_and(|((a, _), k)| (a - k).abs() < 0.05);
+            p.act = (i > 40 && (name == "booth" || g.sports.pied == 0) && g.sports.fling.is_none() && !ready) && g.things.booth.is_some();
+            let d = g.things.booth.as_ref().map(|b| b.head() - g.player.pos).unwrap_or_default();
+            let d = vec2(d.x, d.z).normalize_or_zero();
+            p.mv = if g.sports.charging().is_some() { vec2(d.dot(g.cam.right()), -d.dot(g.cam.forward())) } else { Vec2::ZERO };
+        }
+        "dock" => p.act = i == 40,
+        "moor" => p.mv = if i > 30 { vec2(0.0, -1.0) } else { Vec2::ZERO },
+        "dive" => {
+            (p.mv, p.jump_held) = (if i > 40 { vec2(0.15, -1.0) } else { Vec2::ZERO }, i > 430);
+        }
+        "abseil" => {
+            p.act = i == 10;
+            p.jump_held = (300..310).contains(&i);
+            let mouth = g.player.pos.y <= g.things.ledges[0].mouth.y + 0.1;
+            p.mv = if i > 14 && !mouth { vec2(0.0, 1.0) } else { Vec2::ZERO };
+        }
+        "mummy" => {
+            // Öffnen, weglaufen, umdrehen, ziehen
+            p.act = i == 10 || i == 540;
+            p.mv = if (400..450).contains(&i) { vec2(0.0, 1.0) } else { Vec2::ZERO };
+        }
+        "cherry" => (p.jump, p.jump_held, p.act) = (i == 8, (8..40).contains(&i), (20..50).contains(&i)),
+        "spit" => {
+            let ready = g.sports.ideal(&g.world, &g.player, &g.things).zip(g.sports.charging()).is_some_and(|((i, _), k)| (i - k).abs() < 0.03);
+            p.act = i == 10 || (i > 380 && !ready && g.things.pits.is_empty() && g.sports.spat == 0);
+        }
+        "castle0" | "castle1" | "castle2" => {
+            p.act = (10..790).contains(&i);
+            if i == 880 {
+                let at = g.things.castles[0].pos;
+                g.player.enter(crate::player::State::Air);
+                g.player.pos = at + vec3(0.0, 1.2, 0.0);
+            }
+        }
+        "net" => p.act = i == 5 || (i >= 570 && matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(crate::sports::Offer::Fun(crate::fun::Fun::Scoop(_))))),
+        "hens" => p.act = i == 10 || i == 185,
+        "prank" => {
+            p.act = i == 40 || i == 300;
+            p.mv = if (112..150).contains(&i) { vec2(0.0, 1.0) } else { Vec2::ZERO };
+        }
+        "boil" => p.act = i == 10 || i == 1200,
         "carpet" => p.act = i == 2,
         "maze" => p.mv = vec2(0.0, -1.0),
         "coaster" if i == 1 => {
@@ -1089,6 +1643,14 @@ fn direct(name: &str, g: &mut Game, p: &mut Pad, i: i32) {
             g.player.pos = c + vec3(0.0, 0.0, 2.2);
             g.player.pos.y = g.world.height(g.player.pos.x, g.player.pos.z);
             look(g, 0.0, 0.05);
+        }
+        "cowedge" | "cowslope" => {
+            let c = &g.things.cows[if i < 90 { 0 } else { 1 }];
+            let (at, s) = (c.pos, c.side());
+            g.player.pos = at + vec3(s.x, 0.0, s.y) * 2.2;
+            g.player.pos.y = g.world.height(g.player.pos.x, g.player.pos.z).max(at.y - 0.3);
+            g.player.face = -s;
+            look(g, 0.6, 0.12);
         }
         "cowfront" | "cowside" | "cowgraze" => {
             // Nah heran, die Figur steht hinter der Kamera

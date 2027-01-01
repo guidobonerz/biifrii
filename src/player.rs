@@ -146,6 +146,12 @@ pub enum Gesture {
     Water(f32),
     /// Sitzt auf dem Schemel und melkt; Zeit seit dem Hinsetzen.
     Milk(f32),
+    /// Greift im Sprung nach oben; isst die Kirschen; holt zum Spucken aus (0..1), spuckt (negativ).
+    Grab,
+    Munch(f32),
+    Spit(f32),
+    /// Zieht mit beiden Händen ruckweise an etwas
+    Tug(f32),
     /// Schleckt ein Softeis, dazu die Sorte.
     Cone(f32, usize),
     /// Spannt die Zwille wie den Bogen.
@@ -156,6 +162,14 @@ pub enum Gesture {
     Harvest(f32),
     /// Wirft Schlamm.
     Muck(f32),
+    /// Wirft ein Ei; isst ein gekochtes, mit oder ohne Salz.
+    Lob(f32),
+    /// An der Wurfbude ausholen und werfen; Torte oder Schokokuss
+    Pie(f32, bool),
+    /// Streut Fischfutter; taucht den Kescher ein und hebt ihn heraus, am Ende mit Fisch
+    Strew(f32),
+    Scoop(f32, bool),
+    Peel(f32, bool),
     /// Hält eine Wasserbombe wurfbereit.
     Bomb(f32),
     /// Pflückt einen Pilz und isst ihn.
@@ -236,6 +250,8 @@ pub struct Player {
     pub ride: Option<usize>,
     pub tilt: Quat,
     pub steer: f32,
+    /// Wippen auf Brett und Bulle (-1..1)
+    pub wobble: f32,
     /// Trägt Badesachen.
     pub suit: bool,
     /// Taucht: schwebt unter Wasser, bis die Sprungtaste nach oben führt.
@@ -265,6 +281,8 @@ pub struct Player {
     pub carpet: bool,
     /// Lenkwunsch während einer geführten Fahrt
     pub helm: Vec2,
+    /// Tauchen gehalten
+    pub sink: bool,
     /// Wirkung eines Pilzes
     pub trip: Option<crate::fungus::Trip>,
     /// Höhe, von der aus zuletzt abgesprungen wurde
@@ -291,7 +309,9 @@ pub struct Player {
     pub roll: f32,
     pub turns: u32,
     /// Höchster Punkt des laufenden Sprungs
-    apex: f32,
+    pub apex: f32,
+    /// Saltos, Grätsche und Abrollen aus dem Lauf
+    pub flow: crate::parkour::Flow,
     /// Gerade eingetaucht: Fallhöhe und Salti
     pub dived: Option<(f32, u32)>,
     /// Leiter: Fuß, Oberkante, Richtung
@@ -346,11 +366,14 @@ impl Player {
             tour: None,
             bounce: false,
             stunt: Stunt::default(),
+            flow: Default::default(),
             held: false,
             skates: false,
             bird: false,
             carpet: false,
             helm: Vec2::ZERO,
+            sink: false,
+            wobble: 0.0,
             trip: None,
             from: 0.0,
             chair: None,
@@ -451,6 +474,7 @@ impl Player {
     pub fn update(&mut self, w: &World, t: &mut Things, i: &Input, dt: f32) {
         self.held = i.jump_held;
         self.helm = i.dir;
+        self.sink = i.dive;
         if matches!(self.state, State::Drive | State::Lift | State::Cow | State::Tour) {
             self.anim += dt;
             self.lean = Vec2::ZERO;
@@ -475,7 +499,11 @@ impl Player {
             let a = self.face.angle_between(i.dir);
             self.face = Vec2::from_angle(a * (16.0 * dt).min(1.0)).rotate(self.face).normalize();
         }
-        let before = self.pos;
+        let (before, was) = (self.pos, self.state);
+        if crate::parkour::start(self, w, t, i, dt) {
+            // Die Taste gehört dem Salto, nicht dem nächsten Sprung
+            self.buffer = 0.0;
+        }
         match self.state {
             State::Ground => self.ground(w, t, i, dt),
             State::Air => self.air(w, t, i, dt),
@@ -488,6 +516,7 @@ impl Player {
             State::Zip => self.glide(dt),
             State::Drive | State::Lift | State::Cow | State::Tour => {}
         }
+        crate::parkour::turn(self, was, w, t, dt);
         let acc = (flat(self.vel) - speed_before) / dt;
         self.lean += (acc - self.lean) * (9.0 * dt).min(1.0);
         self.collide_crates(w, t, i, dt);
@@ -516,6 +545,13 @@ impl Player {
         if w.keep_out(&mut p, RADIUS) && self.state == State::Slide && self.speed() > 3.0 {
             self.vel *= 0.2;
             self.bumped = true;
+        }
+        if let Some(c) = &w.canal && c.keep(&mut p, RADIUS, HEIGHT) {
+            let d = flat(p - self.pos).normalize_or_zero();
+            self.vel -= vec3(d.x, 0.0, d.y) * flat(self.vel).dot(d).min(0.0);
+            if p.y < self.pos.y {
+                self.vel.y = self.vel.y.min(0.0);
+            }
         }
         self.pos = p;
         // Nie unter die Oberfläche und nie tiefer in eine Schlucht als erlaubt.
@@ -547,7 +583,7 @@ impl Player {
     fn level(&self, w: &World, t: Option<&Things>, q: Vec2) -> f32 {
         let (h, rim, _) = w.sample(q.x, q.y);
         // Ein See fängt den Sturz auf, eine Schlucht nicht
-        let h = if rim - h > GORGE_DEPTH { h } else { h.max(WATER) };
+        let h = if rim - h > GORGE_DEPTH { h } else { h.max(w.water(q.x, q.y)) };
         t.and_then(|t| t.support(vec3(q.x, self.pos.y, q.y))).map_or(h, |y| y.max(h))
     }
 
@@ -585,6 +621,7 @@ impl Player {
         let near = t.crates.iter().any(|c| flat(c.pos).distance(at) < 5.0)
             || t.solids.iter().any(|s| s.nearest(at).distance(at) < 4.0)
             || t.bridges.iter().any(|b| b.a.distance(self.pos).min(b.b.distance(self.pos)) < b.length() + 4.0)
+            || t.canal.as_ref().is_some_and(|c| c.off(at) < 12.0)
             || t.vine.as_ref().is_some_and(|v| v.grown() && flat(v.pos).distance(at) < 7.0)
             || t.forest.as_ref().is_some_and(|f| crate::canopy::distance(&f.spot, at) < 4.0);
         let t = near.then_some(t);
@@ -671,7 +708,7 @@ impl Player {
         }
         self.pos.y = floor;
         self.vel.y = 0.0;
-        if floor == h && h < WATER - FLOAT - 0.1 {
+        if floor == h && h < w.water(self.pos.x, self.pos.z) - FLOAT - 0.1 {
             self.set(State::Swim);
         }
     }
@@ -686,9 +723,9 @@ impl Player {
         }
         // Hoch über dem See: Sprungtaste dreht Salti, vor dem Eintauchen Kopf nach unten
         let below = w.height(self.pos.x, self.pos.z);
-        if self.bounce || (self.suit && below < WATER - 1.5 && self.pos.y > WATER) {
+        if self.bounce || (self.suit && below < w.water(self.pos.x, self.pos.z) - 1.5 && self.pos.y > w.water(self.pos.x, self.pos.z)) {
             use std::f32::consts::TAU;
-            if i.jump && self.coyote <= 0.0 && (self.pos.y > WATER + 1.0 && (!self.bounce || self.anim > 0.12)) {
+            if i.jump && self.coyote <= 0.0 && (self.pos.y > w.water(self.pos.x, self.pos.z) + 1.0 && (!self.bounce || self.anim > 0.12)) {
                 self.turns += 1;
                 self.buffer = 0.0;
             }
@@ -744,7 +781,7 @@ impl Player {
                 return;
             }
         // Nur im Fallen: Wer gerade abspringt, ist nicht schon wieder gelandet
-        if self.vel.y <= 0.0 && h < WATER - FLOAT - 0.1 && self.pos.y < WATER - FLOAT + 0.2 {
+        if self.vel.y <= 0.0 && h < w.water(self.pos.x, self.pos.z) - FLOAT - 0.1 && self.pos.y < w.water(self.pos.x, self.pos.z) - FLOAT + 0.2 {
             self.set(State::Swim);
             self.vel *= 0.4;
             return;
@@ -794,7 +831,7 @@ impl Player {
     /// Springt ab: Hoch genug öffnet sich der Fallschirm, sonst fällt die Figur das kurze Stück.
     pub fn bail(&mut self, w: &World, t: &Things) {
         let (h, rim, _) = w.sample(self.pos.x, self.pos.z);
-        let floor = t.support(self.pos).unwrap_or(h).max(rim).max(WATER);
+        let floor = t.support(self.pos).unwrap_or(h).max(rim).max(w.water(self.pos.x, self.pos.z));
         self.set(if self.pos.y > floor + 3.0 { State::Chute } else { State::Air });
     }
 
@@ -821,7 +858,7 @@ impl Player {
         self.pos += self.vel * dt;
         let (h, rim, _) = w.sample(self.pos.x, self.pos.z);
         let floor = t.support(self.pos).map_or(h, |y| y.max(h));
-        if h < WATER - FLOAT - 0.1 && self.pos.y < WATER - FLOAT + 0.2 {
+        if h < w.water(self.pos.x, self.pos.z) - FLOAT - 0.1 && self.pos.y < w.water(self.pos.x, self.pos.z) - FLOAT + 0.2 {
             self.set(State::Swim);
             self.vel *= 0.4;
         } else if self.pos.y <= floor {
@@ -846,7 +883,7 @@ impl Player {
             return;
         }
         self.accelerate(i.dir * if i.run { FLY } else { WALK }, if self.bird || self.carpet { 15.0 } else { 20.0 }, dt);
-        let level = |q: Vec2| { let (h, rim, _) = w.sample(q.x, q.y); (h.max(WATER), rim.max(WATER)) };
+        let level = |q: Vec2| { let (h, rim, _) = w.sample(q.x, q.y); (h.max(w.water(q.x, q.y)), rim.max(w.water(q.x, q.y))) };
         let (_, rim) = level(flat(self.pos));
         let mut lift = if i.jump_held { LIFT } else if i.dive { -LIFT } else { 0.0 };
         if self.pos.y > rim + if self.bird || self.carpet { CEILING * 1.6 } else { CEILING } {
@@ -866,7 +903,7 @@ impl Player {
         self.pos += self.vel * dt;
         if self.carpet {
             // Er mag kein Wasser
-            self.pos.y = self.pos.y.max(WATER + 0.15);
+            self.pos.y = self.pos.y.max(w.water(self.pos.x, self.pos.z) + 0.15);
         }
         let h = w.height(self.pos.x, self.pos.z);
         let floor = t.support(self.pos).map_or(h, |y| y.max(h));
@@ -877,7 +914,7 @@ impl Player {
                 self.set(State::Ground);
             }
         }
-        if h < WATER - FLOAT - 0.1 && self.pos.y < WATER - FLOAT + 0.2 {
+        if h < w.water(self.pos.x, self.pos.z) - FLOAT - 0.1 && self.pos.y < w.water(self.pos.x, self.pos.z) - FLOAT + 0.2 {
             self.set(State::Swim);
             self.vel *= 0.4;
         }
@@ -985,9 +1022,9 @@ impl Player {
             self.finish_run();
         }
         let (h, rim, _) = w.sample(self.pos.x, self.pos.z);
-        if (h < WATER - 0.35 && self.pos.y < WATER + 0.1) || (rim - h > 1.5 && self.pos.y < rim - 0.4) {
+        if (h < w.water(self.pos.x, self.pos.z) - 0.35 && self.pos.y < w.water(self.pos.x, self.pos.z) + 0.1) || (rim - h > 1.5 && self.pos.y < rim - 0.4) {
             // Ins Wasser oder in eine Schlucht: Ausrüstung weg, dann geht es zu Fuß weiter
-            let wet = h < WATER - 0.35 && self.pos.y < WATER + 0.1;
+            let wet = h < w.water(self.pos.x, self.pos.z) - 0.35 && self.pos.y < w.water(self.pos.x, self.pos.z) + 0.1;
             self.unstrap();
             self.set(if wet { State::Swim } else { State::Air });
         }
@@ -1147,17 +1184,25 @@ impl Player {
         // Das Wasser trägt: Loslassen lässt die Figur noch ein Stück gleiten
         self.accelerate(i.dir * speed, if i.dir.length() > 0.1 { 7.0 } else { 3.5 }, dt);
         self.anim += dt * (0.5 + 0.5 * (self.speed() / SWIM).min(1.4));
-        let top = WATER - FLOAT;
+        let top = w.water(self.pos.x, self.pos.z) - FLOAT;
         self.deep = (self.deep || i.dive) && !(self.pos.y > top - 0.25 && !i.dive);
-        let target = if i.dive { -2.2 } else if self.deep && i.jump_held { 3.0 } else if self.deep { 0.0 } else { ((WATER - FLOAT - self.pos.y) * 5.0).clamp(-2.5, 2.5) };
+        // In der Tiefe geht es zügiger hinab und hinauf
+        let fast = 1.0 + 0.7 * smooth(4.0, 9.0, top - self.pos.y);
+        let target = if i.dive { -2.2 * fast } else if self.deep && i.jump_held { 3.0 * fast } else if self.deep { 0.0 } else { ((w.water(self.pos.x, self.pos.z) - FLOAT - self.pos.y) * 5.0).clamp(-2.5, 2.5) };
         self.vel.y += (target - self.vel.y) * (8.0 * dt).min(1.0);
+        let was = self.pos;
         self.pos += self.vel * dt;
-        let h = w.height(self.pos.x, self.pos.z);
+        let mut h = w.height(self.pos.x, self.pos.z);
+        if was.y < -5.0 && h > self.pos.y + 0.02 && h - w.height(was.x, was.z) > 1.4 * flat(self.pos - was).length() {
+            // Felswand unter Wasser: nicht hinaufrutschen, sondern davor bleiben
+            (self.pos.x, self.pos.z) = (was.x, was.z);
+            h = w.height(was.x, was.z);
+        }
         self.pos.y = self.pos.y.max(h);
-        if self.buffer > 0.0 && self.pos.y > WATER - FLOAT - 0.3 {
+        if self.buffer > 0.0 && self.pos.y > w.water(self.pos.x, self.pos.z) - FLOAT - 0.3 {
             self.splash = true;
             self.jump(6.8);
-        } else if h > WATER - FLOAT + 0.1 {
+        } else if h > w.water(self.pos.x, self.pos.z) - FLOAT + 0.1 {
             self.pos.y = h;
             self.set(State::Ground);
         }

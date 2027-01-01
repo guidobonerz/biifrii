@@ -14,7 +14,7 @@ use macroquad::math::{Mat3, Mat4, Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 
 /// Ursprung von Labyrinth und Stollen, tief unter allem anderen.
-const PIT: Vec3 = vec3(0.0, -500.0, 0.0);
+pub const PIT: Vec3 = vec3(0.0, -500.0, 0.0);
 const FINE: f32 = 2.0;
 const G: f32 = 9.5;
 const START: f32 = 4.0;
@@ -33,7 +33,7 @@ const TIMBER: Vec3 = vec3(0.46, 0.29, 0.15);
 const WATERY: Vec3 = vec3(0.30, 0.62, 0.74);
 
 /// Wie `world::unit`, mischt aber nach: auch aus den oberen Bits allein wird 0..1.
-fn unit(h: u32) -> f32 {
+pub fn unit(h: u32) -> f32 {
     let h = h.wrapping_add(0x51).wrapping_mul(0x9E37_79B1);
     crate::world::unit(h ^ (h >> 15))
 }
@@ -242,17 +242,42 @@ fn dwarf(out: &mut Vec<(Item, Mat4)>, at: Vec3, look: Vec3, red: bool, wave: boo
     let bob = if wave { 0.04 * (t * 9.0).sin().abs() } else { 0.0 };
     let base = Mat4::from_rotation_translation(turn, at + Vec3::Y * bob);
     out.push((if red { Item::Dwarf } else { Item::DwarfGreen }, base));
+    // Arm aus Schulter, Ellbogen und Hand; `pole`: dorthin zeigt der Ellbogen
+    let mut arm = |s: f32, hand: Vec3, pole: Vec3, fore: Item| {
+        let from = vec3(s * 0.19, 0.63, -0.02);
+        let way = (hand - from).normalize_or(Vec3::Z);
+        let far = (hand - from).length().min(ARM + FORE - 0.002);
+        let along = (ARM * ARM - FORE * FORE + far * far) / (2.0 * far);
+        let bend = (pole - way * pole.dot(way)).normalize_or(Vec3::NEG_Y);
+        let elbow = from + way * along + bend * (ARM * ARM - along * along).max(0.0).sqrt();
+        for (item, a, b) in [(Item::DwarfArm, from, elbow), (fore, elbow, from + way * far)] {
+            let z = (b - a).normalize_or(Vec3::Z);
+            let hint = if z.z.abs() > 0.9 { Vec3::Y } else { Vec3::Z };
+            let x = hint.cross(z).normalize();
+            out.push((item, base * Mat4::from_cols(x.extend(0.0), z.cross(x).extend(0.0), z.extend(0.0), a.extend(1.0))));
+        }
+    };
     if wave {
-        let a = Quat::from_rotation_z(0.35 * (t * 9.0).sin());
-        out.push((Item::DwarfHand, base * Mat4::from_rotation_translation(a, vec3(0.24, 0.62, 0.0))));
+        // Eine Hand winkt, die andere liegt an der Hüfte
+        arm(1.0, vec3(0.35 + 0.08 * (t * 9.0).sin(), 0.97, 0.06), vec3(1.0, -0.8, 0.0), Item::DwarfHand);
+        arm(-1.0, vec3(-0.29, 0.42, 0.09), vec3(-1.0, 0.0, -0.4), Item::DwarfFist);
     } else {
         // Langsam ausholen, schnell zuschlagen
         let u = (t / SWING).rem_euclid(1.0);
         let a = if u < HIT - 0.12 { -2.0 * smooth(0.0, HIT - 0.12, u) } else { -2.0 + 2.25 * smooth(HIT - 0.12, HIT, u) - 0.25 * smooth(HIT, 1.0, u) };
-        out.push((Item::DwarfPick, base * Mat4::from_rotation_translation(Quat::from_rotation_x(a), vec3(0.0, 0.62, 0.10))));
+        // Er holt über die Schulter aus, sonst ginge der Stiel durch Kopf und Mütze
+        let up = smooth(0.0, 1.2, -a);
+        let swing = Quat::from_rotation_z(-0.40 * up) * Quat::from_rotation_x(a);
+        let grip = vec3(0.0, 0.58, 0.33).lerp(vec3(0.13, 0.70, 0.35), up);
+        arm(-1.0, grip, vec3(-0.7, -1.0, -0.2), Item::DwarfFist);
+        arm(1.0, grip + swing * Vec3::Z * 0.11, vec3(0.9, -1.0, -0.2), Item::DwarfFist);
+        out.push((Item::DwarfPick, base * Mat4::from_rotation_translation(swing, grip)));
     }
 }
 
+/// Länge von Ober- und Unterarm
+const ARM: f32 = 0.22;
+const FORE: f32 = 0.25;
 const SWING: f32 = 1.5;
 const HIT: f32 = 0.72;
 
@@ -270,11 +295,11 @@ const POOL: f32 = 2.6;
 
 /// Gang oder Kammer: Strecke, Halbmesser, Höhe.
 #[derive(Clone, Copy)]
-struct Tube {
-    a: Vec2,
-    b: Vec2,
-    r: f32,
-    h: f32,
+pub struct Tube {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub r: f32,
+    pub h: f32,
 }
 
 impl Tube {
@@ -285,10 +310,150 @@ impl Tube {
     }
 }
 
+/// Ausgehöhlter Fels: Gänge und Kammern.
+pub struct Hollow {
+    pub seed: u32,
+    pub tubes: Vec<Tube>,
+}
+
+impl Hollow {
+    /// Abstand zur Wand, außerhalb negativ.
+    pub fn depth(&self, p: Vec2) -> f32 {
+        self.tubes.iter().map(|t| t.r - t.away(p)).fold(f32::MIN, f32::max)
+    }
+
+    pub fn high(&self, p: Vec2) -> f32 {
+        self.tubes.iter().map(|t| t.h * ((t.r - t.away(p)) / 1.15).clamp(0.0, 1.0).sqrt()).fold(0.0, f32::max)
+    }
+
+    /// Richtung von der Wand weg.
+    pub fn inward(&self, p: Vec2) -> Vec2 {
+        const E: f32 = 0.05;
+        let d = |x: f32, y: f32| self.depth(p + vec2(x, y));
+        vec2(d(E, 0.0) - d(-E, 0.0), d(0.0, E) - d(0.0, -E)).normalize_or_zero()
+    }
+
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        self.tubes.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), t| (l.min(t.a.min(t.b) - t.r - 1.0), h.max(t.a.max(t.b) + t.r + 1.0)))
+    }
+
+    /// Boden und Gewölbe, dazu die leuchtenden Kristalle.
+    pub fn shell(&self) -> (Model, Model) {
+        const STEP: f32 = 0.5;
+        let (mut m, mut lights) = (Model::default(), Model::default());
+        let (lo, hi) = self.bounds();
+        let n = ((hi - lo) / STEP).as_ivec2();
+        let w = (n.x + 1) as usize;
+        // Gitterpunkte dicht vor der Wand rücken genau auf sie
+        let grid: Vec<(Vec3, Vec3, f32)> = (0..=n.y).flat_map(|j| (0..=n.x).map(move |i| (i, j))).map(|(i, j)| {
+            let p = lo + vec2(i as f32, j as f32) * STEP;
+            let d = self.depth(p);
+            let q = if d < 0.0 && d > -0.8 { p + self.inward(p) * -d } else { p };
+            let bump = unit(hash(i, j, self.seed ^ 3));
+            let up = if d <= 0.0 { 0.0 } else { self.high(p) + 0.45 * bump * d.min(1.0) };
+            (up3(q, 0.05 * bump * (d > 0.0) as i32 as f32), up3(q, up), d)
+        }).collect();
+        for (i, j) in (0..n.x).flat_map(|i| (0..n.y).map(move |j| (i, j))) {
+            let k = j as usize * w + i as usize;
+            let c = [k, k + 1, k + 1 + w, k + w].map(|k| grid[k]);
+            if c.iter().all(|c| c.2 <= 0.0) {
+                continue;
+            }
+            let q = hash(i, j, self.seed ^ 5);
+            let u = unit(q);
+            let floor = c.map(|c| c.0);
+            let roof = c.map(|c| c.1);
+            let mid = (roof[0] + roof[2]) / 2.0;
+            m.plate(floor, floor[0] - Vec3::Y * 3.0, vec3(0.42, 0.36, 0.32) * (0.80 + 0.25 * u));
+            let band = 0.88 + 0.12 * (mid.y * 3.1).sin();
+            let tint = vec3(0.60, 0.50, 0.42).lerp(vec3(0.40, 0.46, 0.52), smooth(1.0, 4.5, mid.y));
+            let inner = self.inward(vec2(mid.x, mid.z));
+            m.plate(roof, mid + vec3(-inner.x, 1.2, -inner.y) * 3.0, tint * band * (0.78 + 0.32 * u));
+            let d = c.iter().map(|c| c.2).sum::<f32>() / 4.0;
+            if d > 0.35 && (q >> 9).is_multiple_of(5) {
+                // Stalaktiten: über den Köpfen kurz, am Rand lang
+                let room = mid.y - if d < 0.6 { 1.6 } else { 2.15 };
+                let l = room.min(0.3 + 2.2 * unit(q >> 14));
+                if l > 0.15 {
+                    m.rod(mid + Vec3::Y * 0.3, mid - Vec3::Y * l, 0.09 + 0.07 * l, 0.015, 6, DRIP * (0.8 + 0.3 * u), 0.5);
+                }
+            }
+            if d < 0.35 && (q >> 5).is_multiple_of(41) {
+                let at = self.inward(vec2(mid.x, mid.z));
+                crystals(&mut lights, vec3(mid.x, 0.05 + mid.y * 0.4 * u, mid.z), (up3(at, 0.6)).normalize(), (q >> 24) as i32 & 3, 0.7 + 0.4 * u);
+            }
+        }
+        (m, lights)
+    }
+
+    /// Ein Schritt zu Fuß, an Hindernissen und Wänden entlang; liefert den neuen Ort.
+    pub fn stroll(&self, blocks: &[(Vec2, f32)], p: &mut Player, cam: &Camera, pad: &Pad) -> Vec2 {
+        let dir = (cam.right() * pad.mv.x - cam.forward() * pad.mv.y).clamp_length_max(1.0);
+        let want = dir * if pad.run { 5.0 } else { 2.6 };
+        let v = flat(p.vel);
+        let v = v + (want - v) * (1.0 - (-12.0 * DT).exp());
+        if dir.length() > 0.1 {
+            let turn = p.face.angle_between(dir);
+            p.face = Vec2::from_angle(turn * (1.0 - (-14.0 * DT).exp())).rotate(p.face).normalize();
+        }
+        let old = flat(p.pos - PIT);
+        let mut q = old + v * DT;
+        for (at, r) in blocks {
+            let d = q - *at;
+            if d.length() < r + 0.28 {
+                q = *at + d.normalize_or(Vec2::X) * (r + 0.28);
+            }
+        }
+        for _ in 0..3 {
+            let d = self.depth(q);
+            if d < 0.42 {
+                q += self.inward(q) * (0.42 - d);
+            }
+        }
+        p.pos = PIT + up3(q, 0.0);
+        p.vel = up3(q - old, 0.0) / DT;
+        p.anim += (q - old).length();
+        q
+    }
+
+    /// Kamera hinter der Figur, nie im Fels.
+    pub fn film(&self, p: &Player, cam: &mut Camera, pad: &Pad) {
+        // In den engen Gängen schwenkt die Kamera von selbst hinter die Figur
+        if pad.look.length() < 0.05 && p.speed() > 0.8 {
+            let turn = (p.face.x.atan2(-p.face.y) - cam.yaw + TAU / 2.0).rem_euclid(TAU) - TAU / 2.0;
+            // Wer auf die Kamera zuläuft, soll nicht im Kreis laufen
+            cam.yaw += turn * (1.0 - smooth(1.7, 2.6, turn.abs())) * 1.9 * DT;
+        }
+        let want = p.pos + Vec3::Y * 1.2;
+        cam.focus += (want - cam.focus) * (1.0 - (-10.0 * DT).exp());
+        let f = cam.forward();
+        let back = -vec3(f.x * cam.pitch.cos(), -cam.pitch.sin(), f.y * cam.pitch.cos());
+        let mut free = 0.5;
+        for k in 1..=16 {
+            let l = 0.5 + 3.1 * k as f32 / 16.0;
+            let e = cam.focus + back * l - PIT;
+            let g = vec2(e.x, e.z);
+            if self.depth(g) < 0.32 || e.y > self.high(g) - 0.30 || e.y < 0.25 {
+                break;
+            }
+            free = l;
+        }
+        let dist = cam.eye.distance(cam.focus);
+        let dist = dist + (free - dist) * (1.0 - (-(if free < dist { 24.0 } else { 3.0 }) * DT).exp());
+        cam.eye = cam.focus + back * dist.min(free + 0.15);
+    }
+}
+
+impl std::ops::Deref for Maze {
+    type Target = Hollow;
+    fn deref(&self) -> &Hollow {
+        &self.rock
+    }
+}
+
 pub struct Maze {
-    seed: u32,
+    rock: Hollow,
     cells: Vec<Vec2>,
-    tubes: Vec<Tube>,
     /// Stalagmiten: Ort, Halbmesser, Höhe
     stones: Vec<(Vec2, f32, f32)>,
     pond: usize,
@@ -296,6 +461,8 @@ pub struct Maze {
     cart: (usize, Vec2),
     chest: (usize, Vec2),
     dwarfs: Vec<(usize, Vec2)>,
+    /// Hier kann der Sarkophag stehen
+    tomb: (usize, Vec2),
     /// Wege ans Tageslicht: Ort, Richtung, Ziel
     gates: Vec<(Vec2, Vec2, Exit)>,
 }
@@ -375,29 +542,10 @@ impl Maze {
         let (cart, chest) = (stub(ends[0], &tubes), stub(ends[2], &tubes));
         tubes.push(Tube { a: cells[ends[0]], b: cells[ends[0]] + cart * 4.2, r: 1.25, h: 2.8 });
         let dwarfs = ends[4..].iter().take(2).map(|k| (*k, stub(*k, &tubes))).collect();
-        let mut m = Maze { seed: seed ^ salt as u32, cells, tubes, stones: Vec::new(), pond, cart: (ends[0], cart), chest: (ends[2], chest), dwarfs, gates };
+        let tomb = (ends[6], stub(ends[6], &tubes));
+        let mut m = Maze { rock: Hollow { seed: seed ^ salt as u32, tubes }, cells, stones: Vec::new(), pond, cart: (ends[0], cart), chest: (ends[2], chest), dwarfs, tomb, gates };
         m.stones = m.drip();
         Some(m)
-    }
-
-    /// Abstand zur Wand, außerhalb negativ.
-    fn depth(&self, p: Vec2) -> f32 {
-        self.tubes.iter().map(|t| t.r - t.away(p)).fold(f32::MIN, f32::max)
-    }
-
-    fn high(&self, p: Vec2) -> f32 {
-        self.tubes.iter().map(|t| t.h * ((t.r - t.away(p)) / 1.15).clamp(0.0, 1.0).sqrt()).fold(0.0, f32::max)
-    }
-
-    /// Richtung von der Wand weg.
-    fn inward(&self, p: Vec2) -> Vec2 {
-        const E: f32 = 0.05;
-        let d = |x: f32, y: f32| self.depth(p + vec2(x, y));
-        vec2(d(E, 0.0) - d(-E, 0.0), d(0.0, E) - d(0.0, -E)).normalize_or_zero()
-    }
-
-    fn bounds(&self) -> (Vec2, Vec2) {
-        self.tubes.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), t| (l.min(t.a.min(t.b) - t.r - 1.0), h.max(t.a.max(t.b) + t.r + 1.0)))
     }
 
     fn cart_at(&self) -> Vec2 {
@@ -417,7 +565,7 @@ impl Maze {
     fn drip(&self) -> Vec<(Vec2, f32, f32)> {
         let (lo, hi) = self.bounds();
         let mut out = Vec::new();
-        let busy: Vec<Vec2> = self.gates.iter().map(|g| g.0).chain([self.cart_at(), self.cart_at() + self.cart.1 * 2.5, self.chest_at()]).chain((0..self.dwarfs.len()).map(|k| self.dwarf_at(k))).collect();
+        let busy: Vec<Vec2> = self.gates.iter().map(|g| g.0).chain([self.cart_at(), self.cart_at() + self.cart.1 * 2.5, self.chest_at()]).chain((0..self.dwarfs.len()).map(|k| self.dwarf_at(k))).chain([self.cells[self.tomb.0] + self.tomb.1 * 1.5]).collect();
         let n = ((hi - lo) / 0.8).as_ivec2();
         for (i, j) in (0..n.x).flat_map(|i| (0..n.y).map(move |j| (i, j))) {
             let q = hash(i, j, self.seed ^ 0x77);
@@ -431,50 +579,7 @@ impl Maze {
     }
 
     fn models(&self) -> [Model; 3] {
-        const STEP: f32 = 0.5;
-        let (mut m, mut lights) = (Model::default(), Model::default());
-        let (lo, hi) = self.bounds();
-        let n = ((hi - lo) / STEP).as_ivec2();
-        let w = (n.x + 1) as usize;
-        // Gitterpunkte dicht vor der Wand rücken genau auf sie
-        let grid: Vec<(Vec3, Vec3, f32)> = (0..=n.y).flat_map(|j| (0..=n.x).map(move |i| (i, j))).map(|(i, j)| {
-            let p = lo + vec2(i as f32, j as f32) * STEP;
-            let d = self.depth(p);
-            let q = if d < 0.0 && d > -0.8 { p + self.inward(p) * -d } else { p };
-            let bump = unit(hash(i, j, self.seed ^ 3));
-            let up = if d <= 0.0 { 0.0 } else { self.high(p) + 0.45 * bump * d.min(1.0) };
-            (up3(q, 0.05 * bump * (d > 0.0) as i32 as f32), up3(q, up), d)
-        }).collect();
-        for (i, j) in (0..n.x).flat_map(|i| (0..n.y).map(move |j| (i, j))) {
-            let k = j as usize * w + i as usize;
-            let c = [k, k + 1, k + 1 + w, k + w].map(|k| grid[k]);
-            if c.iter().all(|c| c.2 <= 0.0) {
-                continue;
-            }
-            let q = hash(i, j, self.seed ^ 5);
-            let u = unit(q);
-            let floor = c.map(|c| c.0);
-            let roof = c.map(|c| c.1);
-            let mid = (roof[0] + roof[2]) / 2.0;
-            m.plate(floor, floor[0] - Vec3::Y * 3.0, vec3(0.42, 0.36, 0.32) * (0.80 + 0.25 * u));
-            let band = 0.88 + 0.12 * (mid.y * 3.1).sin();
-            let tint = vec3(0.60, 0.50, 0.42).lerp(vec3(0.40, 0.46, 0.52), smooth(1.0, 4.5, mid.y));
-            let inner = self.inward(vec2(mid.x, mid.z));
-            m.plate(roof, mid + vec3(-inner.x, 1.2, -inner.y) * 3.0, tint * band * (0.78 + 0.32 * u));
-            let d = c.iter().map(|c| c.2).sum::<f32>() / 4.0;
-            if d > 0.35 && (q >> 9).is_multiple_of(5) {
-                // Stalaktiten: über den Köpfen kurz, am Rand lang
-                let room = mid.y - if d < 0.6 { 1.6 } else { 2.15 };
-                let l = room.min(0.3 + 2.2 * unit(q >> 14));
-                if l > 0.15 {
-                    m.rod(mid + Vec3::Y * 0.3, mid - Vec3::Y * l, 0.09 + 0.07 * l, 0.015, 6, DRIP * (0.8 + 0.3 * u), 0.5);
-                }
-            }
-            if d < 0.35 && (q >> 5).is_multiple_of(41) {
-                let at = self.inward(vec2(mid.x, mid.z));
-                crystals(&mut lights, vec3(mid.x, 0.05 + mid.y * 0.4 * u, mid.z), (up3(at, 0.6)).normalize(), (q >> 24) as i32 & 3, 0.7 + 0.4 * u);
-            }
-        }
+        let (mut m, mut lights) = self.shell();
         for (k, (p, r, h)) in self.stones.iter().enumerate() {
             let c = DRIP * (0.8 + 0.3 * unit(hash(k as i32, 1, 9)));
             m.rod(up3(*p, -0.1), up3(*p, *h), *r, 0.03, 7, c, 0.5);
@@ -535,6 +640,7 @@ enum Spot {
 pub struct Mine {
     pub phase: Phase,
     pub maze: Maze,
+    pub tomb: Option<crate::mummy::Tomb>,
     rails: Vec<Rail>,
     top: f32,
     stops: Vec<Stop>,
@@ -555,7 +661,7 @@ impl Mine {
         let (rails, top) = track();
         let stops = stops(&rails);
         let miners = miners(&rails, &stops);
-        let mut m = Mine { phase: Phase::Walk, maze: Maze::new(seed), rails, top, stops, miners, held: true, now: None, lid: open as i32 as f32, open, up: Vec3::Y, tick: 0, clock: 0.0, greeted: false };
+        let mut m = Mine { phase: Phase::Walk, maze: Maze::new(seed), tomb: None, rails, top, stops, miners, held: true, now: None, lid: open as i32 as f32, open, up: Vec3::Y, tick: 0, clock: 0.0, greeted: false };
         (p.trip, p.roll, p.deep, p.coat, p.pilot, p.vel) = (None, 0.0, false, false, false, Vec3::ZERO);
         if ride {
             m.sit(p, cam);
@@ -572,6 +678,12 @@ impl Mine {
         (cam.yaw, cam.pitch) = (p.face.x.atan2(-p.face.y), 0.24);
         cam.focus = p.pos + Vec3::Y * 1.2;
         cam.eye = cam.focus - up3(p.face, -0.3) * 1.2;
+    }
+
+    /// Stellt den Sarkophag in seine Sackgasse. `done`: Die Mumie ist schon blamiert.
+    pub fn bury(&mut self, done: bool) {
+        let (k, d) = self.maze.tomb;
+        self.tomb = Some(crate::mummy::Tomb::new(self.maze.cells[k] + d * 1.45, d, done));
     }
 
     pub fn sit(&mut self, p: &mut Player, cam: &mut Camera) {
@@ -606,34 +718,18 @@ impl Mine {
     }
 
     fn walk(&mut self, p: &mut Player, s: &mut Sports, cam: &mut Camera, bits: &mut Vec<Bit>, pad: &Pad, press: bool) -> Option<Exit> {
-        let dir = (cam.right() * pad.mv.x - cam.forward() * pad.mv.y).clamp_length_max(1.0);
-        let want = dir * if pad.run { 5.0 } else { 2.6 };
-        let v = flat(p.vel);
-        let v = v + (want - v) * (1.0 - (-12.0 * DT).exp());
-        if dir.length() > 0.1 {
-            let turn = p.face.angle_between(dir);
-            p.face = Vec2::from_angle(turn * (1.0 - (-14.0 * DT).exp())).rotate(p.face).normalize();
-        }
-        let old = flat(p.pos - PIT);
-        let mut q = old + v * DT;
+        // Wer an der Bandage zieht, steht still
+        let pad = &if self.tomb.as_ref().is_some_and(|t| t.busy()) { Pad { mv: Vec2::ZERO, ..*pad } } else { *pad };
         let pond = self.maze.cells[self.maze.pond];
-        for (at, r) in self.maze.stones.iter().map(|k| (k.0, k.1)).chain([(pond, POOL + 0.1), (self.maze.cart_at(), 0.75), (self.maze.chest_at(), 0.45)]).chain((0..self.maze.dwarfs.len()).map(|k| (self.maze.dwarf_at(k), 0.35))) {
-            let d = q - at;
-            if d.length() < r + 0.28 {
-                q = at + d.normalize_or(Vec2::X) * (r + 0.28);
-            }
-        }
-        for _ in 0..3 {
-            let d = self.maze.depth(q);
-            if d < 0.42 {
-                q += self.maze.inward(q) * (0.42 - d);
-            }
-        }
-        p.pos = PIT + up3(q, 0.0);
-        p.vel = up3(q - old, 0.0) / DT;
-        p.anim += (q - old).length();
+        let m = &self.maze;
+        let blocks: Vec<(Vec2, f32)> = m.stones.iter().map(|k| (k.0, k.1)).chain([(pond, POOL + 0.1), (m.cart_at(), 0.75), (m.chest_at(), 0.45)]).chain((0..m.dwarfs.len()).map(|k| (m.dwarf_at(k), 0.35))).chain(self.tomb.iter().map(|t| t.block())).collect();
+        let q = m.stroll(&blocks, p, cam, pad);
         let near = |at: Vec2, r: f32| at.distance(q) < r;
         self.now = if near(self.maze.cart_at(), 1.9) { Some(Spot::Cart) } else if !self.open && near(self.maze.chest_at(), 1.7) { Some(Spot::Chest) } else { None };
+        if let Some(t) = &mut self.tomb {
+            // Lore und Truhe gehen vor, sonst stünde die Mumie dauernd im Weg
+            t.step(q, press && self.now.is_none(), p, s);
+        }
         if !s.olms && near(pond, POOL + 1.7) {
             s.olms = true;
             s.points += 15;
@@ -679,29 +775,10 @@ impl Mine {
                 None => {}
             }
         }
-        // In den engen Gängen schwenkt die Kamera von selbst hinter die Figur
-        if pad.look.length() < 0.05 && p.speed() > 0.8 {
-            let turn = (p.face.x.atan2(-p.face.y) - cam.yaw + TAU / 2.0).rem_euclid(TAU) - TAU / 2.0;
-            // Wer auf die Kamera zuläuft, soll nicht im Kreis laufen
-            cam.yaw += turn * (1.0 - smooth(1.7, 2.6, turn.abs())) * 1.9 * DT;
+        if let Some(t) = &self.tomb {
+            t.frame(&self.maze, p, cam);
         }
-        let want = p.pos + Vec3::Y * 1.2;
-        cam.focus += (want - cam.focus) * (1.0 - (-10.0 * DT).exp());
-        let f = cam.forward();
-        let back = -vec3(f.x * cam.pitch.cos(), -cam.pitch.sin(), f.y * cam.pitch.cos());
-        let mut free = 0.5;
-        for k in 1..=16 {
-            let l = 0.5 + 3.1 * k as f32 / 16.0;
-            let e = cam.focus + back * l - PIT;
-            let g = vec2(e.x, e.z);
-            if self.maze.depth(g) < 0.32 || e.y > self.maze.high(g) - 0.30 || e.y < 0.25 {
-                break;
-            }
-            free = l;
-        }
-        let dist = cam.eye.distance(cam.focus);
-        let dist = dist + (free - dist) * (1.0 - (-(if free < dist { 24.0 } else { 3.0 }) * DT).exp());
-        cam.eye = cam.focus + back * dist.min(free + 0.15);
+        self.maze.film(p, cam, pad);
         // Wer im Licht steht, ist draußen
         self.maze.gates.iter().find(|g| (q - g.0).dot(g.1) > -0.75 && g.0.distance(q) < 1.6).map(|g| g.2)
     }
@@ -807,7 +884,7 @@ impl Under for Mine {
         match self.now {
             Some(Spot::Cart) => "IN DIE LORE STEIGEN",
             Some(Spot::Chest) => "TRUHE ÖFFNEN",
-            None => "",
+            None => self.tomb.as_ref().filter(|_| self.phase == Phase::Walk).map_or("", |t| t.offer()),
         }
     }
 
@@ -823,7 +900,8 @@ impl Under for Mine {
     }
 
     fn mark(&self) -> Option<Vec3> {
-        Some(PIT + match self.now? {
+        let Some(now) = self.now else { return self.tomb.as_ref().filter(|_| self.phase == Phase::Walk)?.mark() };
+        Some(PIT + match now {
             Spot::Cart => up3(self.maze.cart_at(), 1.6),
             Spot::Chest => up3(self.maze.chest_at(), 1.2),
         })
@@ -866,6 +944,9 @@ impl Under for Mine {
         }
         for k in 0..self.maze.dwarfs.len() {
             dwarf(&mut out, PIT + up3(self.maze.dwarf_at(k), 0.0), up3(self.maze.dwarfs[k].1, 0.0), k == 0, false, self.clock + k as f32 * 0.6);
+        }
+        if let Some(t) = &self.tomb {
+            t.draw(&mut out);
         }
         // Olme ziehen langsam schlängelnd ihre Runden
         let pond = self.maze.cells[self.maze.pond];
@@ -934,10 +1015,10 @@ pub fn hollow(seed: u32) -> bool {
 /// Wasserfall vor einer Felskammer. Örtliche Achsen wie bei der Garage.
 pub fn falls_model(top: f32, open: bool) -> Model {
     let mut m = crate::models::cave(top, false);
-    // Bach oben auf dem Fels
-    for k in 0..8 {
+    // Bach aus dem Bergsee über den Fels bis zur Kante
+    for k in 0..12 {
         let z = |k: i32| -0.35 + 0.95 * k as f32;
-        let x = |k: i32| 1.75 - 0.10 * k as f32 + 0.14 * unit(hash(k, 1, 23));
+        let x = |k: i32| 1.75 - 0.03 * k as f32 + 0.14 * unit(hash(k, 1, 23));
         let y = top + 0.05;
         m.plate([vec3(-x(k), y, z(k)), vec3(x(k), y, z(k)), vec3(x(k + 1), y, z(k + 1)), vec3(-x(k + 1), y, z(k + 1))], Vec3::ZERO, WATERY * (0.95 + 0.12 * (k % 2) as f32));
         for s in [-1.0, 1.0] {
@@ -1056,7 +1137,6 @@ pub fn update(g: &mut Game, tick: i32) {
 
 pub fn model(i: Item) -> Model {
     let mut m = Model::default();
-    let skin = vec3(0.95, 0.72, 0.58);
     match i {
         Item::Fall => {
             m.cuboid(Vec3::ZERO, vec3(0.13, 0.42, 0.025), vec3(0.66, 0.88, 0.97));
@@ -1080,44 +1160,210 @@ pub fn model(i: Item) -> Model {
             m.blob(vec3(0.0, 0.0, -0.14), vec3(0.028, 0.045, 0.18), 0.0, 2, false, pale, 0.0, 1);
         }
         Item::DwarfPick => {
-            // Beide Arme greifen den Stiel, Drehpunkt an den Schultern
-            for s in [-1.0, 1.0] {
-                m.rod(vec3(s * 0.20, 0.0, -0.05), vec3(s * 0.04, -0.03, 0.26 + 0.05 * s), 0.065, 0.055, 6, vec3(0.62, 0.40, 0.24), 0.1);
-                m.blob(vec3(s * 0.02, -0.03, 0.29 + 0.05 * s), Vec3::splat(0.06), 0.0, 1, false, skin, 0.0, 1);
+            // Ursprung an der linken Hand, der Stiel zeigt nach +Z
+            let (wood, steel) = (vec3(0.50, 0.32, 0.17), vec3(0.50, 0.54, 0.60));
+            m.rod(vec3(0.0, 0.0, -0.08), vec3(0.0, 0.0, 0.54), 0.022, 0.026, 8, wood, 0.3);
+            m.rod(vec3(0.0, 0.0, -0.10), vec3(0.0, 0.0, -0.05), 0.032, 0.030, 8, wood * 0.6, 0.0);
+            // Geschmiedeter Kopf: unten die Spitze, oben die breite Schneide
+            m.cuboid(vec3(0.0, 0.0, 0.49), vec3(0.042, 0.055, 0.045), steel * 0.72);
+            for (a, b, ra, rb) in [(vec3(0.0, -0.04, 0.49), vec3(0.0, -0.18, 0.465), 0.038, 0.030), (vec3(0.0, -0.18, 0.465), vec3(0.0, -0.33, 0.39), 0.030, 0.004), (vec3(0.0, 0.04, 0.49), vec3(0.0, 0.17, 0.47), 0.038, 0.032)] {
+                m.rod(a, b, ra, rb, 7, steel, 0.0);
             }
-            m.rod(vec3(0.0, -0.04, 0.12), vec3(0.0, 0.0, 0.74), 0.024, 0.024, 6, TIMBER * 1.2, 0.0);
-            m.rod(vec3(0.0, 0.0, 0.70), vec3(0.0, -0.30, 0.62), 0.04, 0.012, 6, crate::models::STEEL, 0.0);
-            m.rod(vec3(0.0, 0.0, 0.70), vec3(0.0, 0.27, 0.62), 0.04, 0.012, 6, crate::models::STEEL, 0.0);
+            m.block(vec3(0.0, 0.22, 0.452), Vec3::X * 0.050, vec3(0.0, 0.062, -0.022), vec3(0.0, 0.004, 0.012), steel * 1.15);
         }
-        Item::DwarfHand => {
-            m.rod(Vec3::ZERO, vec3(0.10, 0.34, 0.03), 0.065, 0.055, 6, vec3(0.62, 0.40, 0.24), 0.1);
-            m.blob(vec3(0.11, 0.41, 0.03), vec3(0.07, 0.08, 0.05), 0.0, 1, false, skin, 0.0, 1);
+        Item::DwarfArm => {
+            // Oberarm nach +Z im Leinenhemd
+            m.blob(Vec3::ZERO, Vec3::splat(0.085), 0.0, 2, false, LINEN, 0.1, 1);
+            m.rod(Vec3::ZERO, Vec3::Z * ARM, 0.080, 0.064, 10, LINEN, 0.1);
+            m.blob(Vec3::Z * ARM, Vec3::splat(0.065), 0.0, 2, false, LINEN, 0.1, 1);
         }
-        _ => {
-            // Zwerg: Stiefel, Kittel, Gürtel, Rauschebart, Knollennase und Zipfelmütze mit Lampe
-            let (coat, cap) = if i == Item::Dwarf { (vec3(0.24, 0.40, 0.66), vec3(0.86, 0.20, 0.16)) } else { (vec3(0.60, 0.38, 0.20), vec3(0.24, 0.58, 0.26)) };
-            for s in [-1.0, 1.0] {
-                m.blob(vec3(s * 0.12, 0.07, 0.04), vec3(0.095, 0.08, 0.15), 0.0, 1, false, vec3(0.26, 0.17, 0.11), 0.1, 1);
-                m.rod(vec3(s * 0.11, 0.08, 0.0), vec3(s * 0.11, 0.28, 0.0), 0.085, 0.09, 7, vec3(0.34, 0.27, 0.22), 0.1);
+        Item::DwarfHand | Item::DwarfFist => {
+            // Unterarm nach +Z: aufgekrempelter Ärmel, Haut, Lederhandschuh
+            let z = |k: f32| Vec3::Z * k * FORE;
+            m.rod(z(0.0), z(0.28), 0.064, 0.062, 10, LINEN, 0.1);
+            m.rod(z(0.24), z(0.38), 0.073, 0.073, 10, LINEN * 0.84, 0.0);
+            m.rod(z(0.30), z(0.80), 0.050, 0.044, 9, SKIN, 0.0);
+            m.rod(z(0.62), z(0.82), 0.064, 0.050, 10, GLOVE * 0.75, 0.0);
+            if i == Item::DwarfFist {
+                m.blob(z(1.0), vec3(0.060, 0.058, 0.060), 0.0, 2, false, GLOVE, 0.0, 1);
+            } else {
+                // Offene Hand mit vier Fingern und Daumen, Handfläche nach +Y
+                m.blob(z(1.0), vec3(0.060, 0.032, 0.062), 0.0, 2, false, GLOVE, 0.0, 1);
+                for k in 0..4 {
+                    let x = (k as f32 - 1.5) * 0.030;
+                    m.rod(vec3(x, 0.0, FORE + 0.03), vec3(x * 1.5, 0.006, FORE + 0.125 - x.abs() * 0.5), 0.018, 0.014, 6, GLOVE, 0.0);
+                }
+                m.rod(vec3(-0.035, 0.0, FORE), vec3(-0.090, 0.012, FORE + 0.045), 0.019, 0.014, 6, GLOVE, 0.0);
             }
-            m.blob(vec3(0.0, 0.46, 0.0), vec3(0.27, 0.27, 0.23), 0.0, 2, false, coat, 0.1, 1);
-            m.rod(vec3(0.0, 0.34, 0.0), vec3(0.0, 0.40, 0.0), 0.262, 0.268, 14, vec3(0.20, 0.13, 0.08), 0.0);
-            m.cuboid(vec3(0.0, 0.37, 0.235), vec3(0.05, 0.04, 0.02), vec3(0.98, 0.78, 0.24));
-            m.blob(vec3(0.0, 0.82, 0.0), vec3(0.17, 0.16, 0.16), 0.0, 2, false, skin, 0.0, 1);
-            let beard = vec3(0.94, 0.92, 0.88);
-            m.blob(vec3(0.0, 0.66, 0.13), vec3(0.17, 0.19, 0.10), 0.12, 2, false, beard, 0.4, 3);
-            m.blob(vec3(0.0, 0.52, 0.18), vec3(0.09, 0.14, 0.06), 0.12, 1, false, beard * 0.97, 0.4, 4);
-            m.blob(vec3(0.0, 0.81, 0.17), vec3(0.045, 0.04, 0.045), 0.0, 1, false, vec3(0.98, 0.58, 0.48), 0.0, 1);
-            for s in [-1.0, 1.0] {
-                m.blob(vec3(s * 0.06, 0.86, 0.145), vec3(0.02, 0.026, 0.02), 0.0, 1, false, vec3(0.08, 0.08, 0.12), 0.0, 1);
-            }
-            m.rod(vec3(0.0, 0.90, -0.01), vec3(0.0, 0.96, -0.01), 0.20, 0.185, 12, cap * 0.85, 0.1);
-            m.rod(vec3(0.0, 0.95, -0.01), vec3(0.0, 1.20, -0.06), 0.175, 0.08, 10, cap, 0.1);
-            m.rod(vec3(0.0, 1.20, -0.06), vec3(0.04, 1.36, -0.16), 0.08, 0.015, 8, cap, 0.1);
-            m.cuboid(vec3(0.0, 0.96, 0.18), vec3(0.04, 0.04, 0.03), vec3(2.9, 2.4, 1.2));
         }
+        _ => figure(&mut m, i == Item::Dwarf),
     }
     m
+}
+
+const GLOVE: Vec3 = vec3(0.50, 0.33, 0.18);
+const SKIN: Vec3 = vec3(0.74, 0.50, 0.39);
+const LINEN: Vec3 = vec3(0.64, 0.59, 0.48);
+const BRASS: Vec3 = vec3(0.74, 0.54, 0.16);
+
+/// Umriss des Kittels: Höhe, halbe Breite, Tiefe nach hinten und nach vorn.
+const TUNIC: [(f32, f32, f32, f32); 6] = [(0.23, 0.275, 0.225, 0.245), (0.34, 0.262, 0.215, 0.250), (0.46, 0.272, 0.212, 0.270), (0.58, 0.250, 0.190, 0.220), (0.68, 0.195, 0.150, 0.150), (0.75, 0.110, 0.100, 0.100)];
+
+/// Punkt auf dem Kittel, `out` weit davor. `a`: Winkel, 0 vorn, im Uhrzeigersinn zur rechten Seite (+x).
+fn on_coat(a: f32, y: f32, out: f32) -> Vec3 {
+    let k = TUNIC.iter().rposition(|t| t.0 <= y).unwrap_or(0).min(TUNIC.len() - 2);
+    let (p, q) = (TUNIC[k], TUNIC[k + 1]);
+    let t = ((y - p.0) / (q.0 - p.0)).clamp(0.0, 1.0);
+    let of = |a: f32, b: f32| a + (b - a) * t + out;
+    let round = |v: f32| v.signum() * v.abs().powf(0.86);
+    vec3(round(a.sin()) * of(p.1, q.1), y, round(a.cos()) * if a.cos() > 0.0 { of(p.3, q.3) } else { of(p.2, q.2) })
+}
+
+/// Körper eines Zwergs, Blick nach +Z. Der eine trägt Zipfelmütze, Rucksack und zwei weiße Bartzöpfe,
+/// der andere Grubenhelm, Seil und einen roten Rauschebart.
+fn figure(m: &mut Model, red: bool) {
+    let (coat, trim, hair) = if red { (vec3(0.17, 0.30, 0.52), vec3(0.62, 0.46, 0.18), vec3(0.66, 0.65, 0.63)) } else { (vec3(0.22, 0.40, 0.20), vec3(0.50, 0.34, 0.19), vec3(0.62, 0.27, 0.09)) };
+    let (leather, boot, dark) = (vec3(0.34, 0.20, 0.11), vec3(0.24, 0.15, 0.10), vec3(0.06, 0.05, 0.07));
+    let chain = |m: &mut Model, p: &[Vec3], r: f32, c: Vec3| p.windows(2).for_each(|q| m.rod(q[0], q[1], r, r, 6, c, 0.0));
+    let hoop = |m: &mut Model, lo: f32, hi: f32, out: f32, c: Vec3| {
+        let rib = |y: f32| (vec3(0.0, y, 0.0), on_coat(TAU / 4.0, y, out).x, -on_coat(TAU / 2.0, y, out).z, on_coat(0.0, y, out).z);
+        m.loft(&[rib(lo), rib(hi)], 1, 28, &|_| c, 0.0);
+    };
+
+    // Stiefel mit Sohle, Kappe und Stulpe, darüber die Hose
+    for s in [-1.0, 1.0] {
+        m.cuboid(vec3(s * 0.125, 0.014, 0.045), vec3(0.080, 0.014, 0.135), dark * 1.6);
+        m.blob(vec3(s * 0.125, 0.065, 0.050), vec3(0.092, 0.070, 0.145), 0.0, 2, false, boot, 0.1, 1);
+        m.blob(vec3(s * 0.127, 0.062, 0.135), vec3(0.078, 0.056, 0.075), 0.0, 2, false, vec3(0.26, 0.27, 0.31), 0.0, 1);
+        m.rod(vec3(s * 0.120, 0.06, 0.0), vec3(s * 0.118, 0.17, 0.0), 0.083, 0.090, 10, boot, 0.1);
+        m.rod(vec3(s * 0.118, 0.145, 0.0), vec3(s * 0.118, 0.19, 0.0), 0.102, 0.106, 10, leather * 1.35, 0.1);
+        m.rod(vec3(s * 0.115, 0.17, 0.0), vec3(s * 0.110, 0.30, 0.0), 0.092, 0.100, 10, vec3(0.30, 0.25, 0.22), 0.3);
+    }
+
+    // Kittel mit Borte, Kragen, Gürtel und Schnalle
+    let ribs = TUNIC.map(|(y, x, back, front)| (vec3(0.0, y, 0.0), x, back, front));
+    m.loft(&ribs, 4, 28, &|_| coat, 0.25);
+    hoop(m, 0.225, 0.262, 0.008, trim);
+    hoop(m, 0.345, 0.405, 0.012, leather);
+    hoop(m, 0.685, 0.735, 0.022, trim);
+    let z = on_coat(0.0, 0.375, 0.022).z;
+    m.cuboid(vec3(0.0, 0.375, z), vec3(0.058, 0.044, 0.012), BRASS);
+    m.cuboid(vec3(0.0, 0.375, z + 0.010), vec3(0.034, 0.022, 0.006), leather * 0.7);
+    m.cuboid(vec3(0.014, 0.375, z + 0.016), vec3(0.024, 0.006, 0.005), BRASS * 1.2);
+    // Gürteltasche an der linken Hüfte
+    let hip = on_coat(0.95, 0.33, 0.035);
+    let (out, along) = (vec3(0.95f32.sin(), 0.0, 0.95f32.cos()), vec3(0.95f32.cos(), 0.0, -(0.95f32.sin())));
+    m.block(hip, along * 0.055, Vec3::Y * 0.055, out * 0.032, leather * 1.5);
+    m.block(hip + Vec3::Y * 0.030 + out * 0.008, along * 0.060, Vec3::Y * 0.030, out * 0.034, leather * 1.15);
+    m.blob(hip + Vec3::Y * 0.006 + out * 0.044, Vec3::splat(0.012), 0.0, 1, false, BRASS, 0.0, 1);
+
+    if red {
+        // Rucksack mit Deckenrolle; aus der Klappe schaut das Gold
+        for s in [-1.0, 1.0] {
+            let strap: Vec<Vec3> = (0..=6).map(|k| on_coat(s * 0.75, 0.42 + 0.045 * k as f32, 0.008)).chain([vec3(s * 0.13, 0.735, 0.0), vec3(s * 0.12, 0.66, -0.17)]).collect();
+            chain(m, &strap, 0.018, leather);
+        }
+        m.blob(vec3(0.0, 0.52, -0.255), vec3(0.165, 0.150, 0.110), 0.05, 2, false, vec3(0.46, 0.34, 0.20), 0.3, 2);
+        m.blob(vec3(0.0, 0.60, -0.265), vec3(0.160, 0.065, 0.115), 0.0, 2, false, leather * 1.2, 0.1, 2);
+        m.cuboid(vec3(0.0, 0.53, -0.368), vec3(0.020, 0.060, 0.010), leather);
+        m.cuboid(vec3(0.0, 0.50, -0.378), vec3(0.028, 0.022, 0.008), BRASS);
+        for (x, y, z, r) in [(-0.11, 0.655, -0.25, 0.038), (0.10, 0.660, -0.29, 0.034), (0.125, 0.645, -0.22, 0.028)] {
+            m.blob(vec3(x, y, z), Vec3::splat(r), 0.25, 1, true, vec3(0.95, 0.70, 0.18), 0.0, 3);
+        }
+        m.rod(vec3(-0.19, 0.375, -0.28), vec3(0.19, 0.375, -0.28), 0.056, 0.056, 10, vec3(0.50, 0.17, 0.14), 0.2);
+        m.disc(vec3(-0.191, 0.375, -0.28), -Vec3::X, 0.056, 10, vec3(0.66, 0.54, 0.40), 0.0);
+        for x in [-0.11, 0.11] {
+            m.rod(vec3(x - 0.012, 0.375, -0.28), vec3(x + 0.012, 0.375, -0.28), 0.061, 0.061, 10, leather, 0.0);
+        }
+    } else {
+        // Hosenträger, hinten gekreuzt, dazu eine Seilrolle
+        for s in [-1.0, 1.0] {
+            let front = (0..=6).map(|k| on_coat(s * 0.72, 0.41 + 0.045 * k as f32, 0.008));
+            let back = (0..=7).map(|k| { let t = k as f32 / 7.0; on_coat(TAU / 2.0 + s * (-0.75 + 1.35 * t), 0.69 - 0.29 * t, 0.010) });
+            chain(m, &front.chain([vec3(s * 0.12, 0.74, 0.0)]).chain(back).collect::<Vec<_>>(), 0.018, leather);
+        }
+        m.blob(on_coat(TAU / 2.0, 0.55, 0.012), vec3(0.032, 0.032, 0.014), 0.0, 1, false, BRASS, 0.0, 1);
+        for k in 0..3 {
+            let ring: Vec<Vec3> = (0..=14).map(|j| { let a = j as f32 / 14.0 * TAU; vec3(-0.285 - 0.014 * k as f32, 0.30 + a.sin() * (0.085 + 0.006 * k as f32), -0.07 + a.cos() * 0.075) }).collect();
+            chain(m, &ring, 0.013, vec3(0.62, 0.50, 0.30) * (1.0 - 0.10 * (k % 2) as f32));
+        }
+    }
+
+    // Kopf: Ohren, rote Wangen, Augen mit Lid, Knollennase
+    m.blob(vec3(0.0, 0.84, 0.0), vec3(0.168, 0.160, 0.158), 0.0, 3, false, SKIN, 0.0, 1);
+    let flush = vec3(0.80, 0.42, 0.34);
+    for s in [-1.0, 1.0] {
+        m.blob(vec3(s * 0.175, 0.845, -0.005), vec3(0.030, 0.052, 0.036), 0.0, 2, false, SKIN * 0.95, 0.0, 1);
+        m.blob(vec3(s * 0.186, 0.845, 0.008), vec3(0.016, 0.030, 0.022), 0.0, 1, false, flush * 0.85, 0.0, 1);
+        m.blob(vec3(s * 0.094, 0.812, 0.112), vec3(0.046, 0.036, 0.034), 0.0, 2, false, flush, 0.0, 1);
+        m.blob(vec3(s * 0.062, 0.872, 0.134), vec3(0.034, 0.030, 0.022), 0.0, 2, false, vec3(0.72, 0.72, 0.72), 0.0, 1);
+        m.blob(vec3(s * 0.057, 0.869, 0.150), vec3(0.018, 0.022, 0.012), 0.0, 2, false, dark, 0.0, 1);
+        // Buschige Brauen
+        m.blob(vec3(s * 0.050, 0.908, 0.150), vec3(0.034, 0.018, 0.024), 0.15, 1, false, hair, 0.3, 2);
+        m.blob(vec3(s * 0.092, 0.912, 0.130), vec3(0.030, 0.016, 0.024), 0.15, 1, false, hair, 0.3, 3);
+    }
+    m.blob(vec3(0.0, 0.832, 0.178), vec3(0.052, 0.046, 0.050), 0.0, 2, false, vec3(0.82, 0.44, 0.35), 0.0, 1);
+
+    // Haare im Nacken und der Bart, in Strähnen heller und dunkler
+    let lock = |p: Vec3| hair * if ((p.x * 46.0 + p.y * 7.0).sin()) > 0.0 { 1.05 } else { 0.80 };
+    m.loft(&[(vec3(0.0, 0.66, -0.08), 0.120, 0.080, 0.02), (vec3(0.0, 0.71, -0.06), 0.165, 0.120, 0.02), (vec3(0.0, 0.82, -0.04), 0.178, 0.145, 0.02), (vec3(0.0, 0.94, -0.03), 0.170, 0.135, 0.02)], 3, 30, &lock, 0.3);
+    let (wide, low) = if red { (0.165, 0.50) } else { (0.200, 0.43) };
+    m.loft(&[(vec3(0.0, low, 0.19), wide * 0.42, 0.05, 0.070), (vec3(0.0, low + 0.05, 0.175), wide * 0.72, 0.07, 0.105), (vec3(0.0, 0.62, 0.135), wide, 0.07, 0.120), (vec3(0.0, 0.73, 0.085), 0.180, 0.06, 0.095), (vec3(0.0, 0.81, 0.055), 0.166, 0.04, 0.055)], 4, 34, &lock, 0.3);
+    if red {
+        // Zwei Bartzöpfe mit Goldringen
+        for s in [-1.0, 1.0] {
+            for k in 0..5 {
+                let (t, side) = (k as f32, if k % 2 == 0 { 1.0 } else { -1.0 });
+                m.blob(vec3(s * (0.070 + 0.006 * t) + 0.010 * side, 0.525 - 0.034 * t, 0.280 + 0.003 * t), vec3(0.036, 0.028, 0.032) * (1.0 - 0.06 * t), 0.08, 2, false, hair * if k % 2 == 0 { 1.05 } else { 0.84 }, 0.2, k);
+            }
+            m.rod(vec3(s * 0.100, 0.376, 0.288), vec3(s * 0.101, 0.350, 0.290), 0.031, 0.031, 9, BRASS, 0.0);
+            m.rod(vec3(s * 0.101, 0.352, 0.290), vec3(s * 0.104, 0.295, 0.292), 0.028, 0.005, 7, hair, 0.2);
+        }
+    } else {
+        // Der Rauschebart läuft in Spitzen aus
+        for k in -3..=3i32 {
+            let x = k as f32;
+            m.rod(vec3(x * 0.040, 0.57 + 0.012 * x.abs(), 0.270 - 0.012 * x * x / 2.0), vec3(x * 0.050, 0.385 + 0.030 * x.abs(), 0.280 - 0.010 * x * x / 2.0), 0.036, 0.005, 7, hair * if k % 2 == 0 { 1.08 } else { 0.84 }, 0.2);
+        }
+    }
+    // Schnurrbart mit gezwirbelten Enden, darunter die Lippe
+    m.blob(vec3(0.0, 0.752, 0.184), vec3(0.036, 0.016, 0.014), 0.0, 1, false, vec3(0.56, 0.22, 0.18), 0.0, 1);
+    for s in [-1.0, 1.0] {
+        for (x, y, z, r) in [(0.032, 0.785, 0.188, 0.034), (0.074, 0.772, 0.178, 0.034), (0.114, 0.768, 0.160, 0.028), (0.148, 0.782, 0.140, 0.021), (0.168, 0.806, 0.126, 0.014)] {
+            m.blob(vec3(s * x, y, z), vec3(r * 1.25, r * 0.85, r), 0.05, 2, false, hair * 1.12, 0.15, 1);
+        }
+    }
+
+    // Grubenlampe an der Stirn
+    let lamp = |m: &mut Model, at: Vec3| {
+        m.rod(at - Vec3::Z * 0.04, at, 0.040, 0.046, 12, BRASS, 0.0);
+        m.rod(at, at + Vec3::Z * 0.012, 0.050, 0.050, 12, BRASS * 0.7, 0.0);
+        m.disc(at + Vec3::Z * 0.014, Vec3::Z, 0.038, 12, vec3(2.9, 2.4, 1.2), 0.0);
+    };
+    if red {
+        // Wollmütze: Der Zipfel kippt nach hinten, am Ende baumelt ein Bommel
+        let cap = vec3(0.60, 0.11, 0.10);
+        let knit = |p: Vec3| cap * if (p.y * 150.0).sin() > 0.0 { 1.0 } else { 0.86 };
+        m.loft(&[(vec3(0.0, 0.93, -0.01), 0.196, 0.185, 0.180), (vec3(0.0, 1.03, -0.02), 0.186, 0.175, 0.165), (vec3(0.0, 1.14, -0.05), 0.145, 0.135, 0.125), (vec3(0.0, 1.24, -0.11), 0.095, 0.085, 0.085), (vec3(0.0, 1.28, -0.20), 0.062, 0.055, 0.055), (vec3(0.0, 1.22, -0.29), 0.036, 0.034, 0.034)], 6, 24, &knit, 0.2);
+        m.loft(&[(vec3(0.0, 0.915, -0.01), 0.198, 0.188, 0.182), (vec3(0.0, 0.935, -0.01), 0.218, 0.205, 0.200), (vec3(0.0, 0.970, -0.01), 0.218, 0.205, 0.200), (vec3(0.0, 0.990, -0.01), 0.198, 0.188, 0.182)], 3, 24, &|_| vec3(0.64, 0.59, 0.48), 0.4);
+        m.blob(vec3(0.0, 1.185, -0.315), Vec3::splat(0.056), 0.16, 2, false, vec3(0.64, 0.60, 0.52), 0.7, 5);
+        // Aufgenähter Flicken
+        m.block(vec3(0.115, 1.06, 0.105), vec3(0.028, 0.0, -0.022), vec3(-0.010, 0.030, -0.012), vec3(0.006, 0.003, 0.008), vec3(0.20, 0.34, 0.54));
+        lamp(m, vec3(0.0, 0.955, 0.225));
+    } else {
+        // Genieteter Grubenhelm mit Krempe und Kamm
+        let steel = vec3(0.42, 0.45, 0.50);
+        m.loft(&[(vec3(0.0, 0.93, -0.01), 0.204, 0.195, 0.190), (vec3(0.0, 1.00, -0.01), 0.200, 0.190, 0.185), (vec3(0.0, 1.07, -0.01), 0.168, 0.160, 0.155), (vec3(0.0, 1.12, -0.01), 0.100, 0.095, 0.092), (vec3(0.0, 1.135, -0.01), 0.030, 0.030, 0.030)], 5, 26, &|_| steel, 0.0);
+        m.loft(&[(vec3(0.0, 0.915, -0.005), 0.245, 0.235, 0.240), (vec3(0.0, 0.940, -0.005), 0.225, 0.215, 0.215)], 1, 26, &|_| steel * 0.80, 0.0);
+        m.loft(&[(vec3(0.0, 0.940, -0.01), 0.212, 0.202, 0.197), (vec3(0.0, 0.975, -0.01), 0.211, 0.201, 0.196)], 1, 26, &|_| leather * 1.2, 0.0);
+        let ridge: Vec<Vec3> = (0..=10).map(|k| { let a = (k as f32 / 10.0 - 0.5) * 2.7; vec3(0.0, 0.965 + a.cos() * 0.180, -0.012 + a.sin() * 0.200) }).collect();
+        chain(m, &ridge, 0.022, BRASS);
+        for k in 0..10 {
+            let a = (k as f32 + 0.5) / 10.0 * TAU;
+            m.blob(vec3(a.sin() * 0.214, 0.957, -0.012 + a.cos() * 0.203), Vec3::splat(0.012), 0.0, 1, false, BRASS, 0.0, 1);
+        }
+        lamp(m, vec3(0.0, 1.005, 0.235));
+    }
 }
 
 #[cfg(test)]

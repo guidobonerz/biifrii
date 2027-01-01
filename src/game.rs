@@ -43,6 +43,10 @@ pub enum Bits {
     Bubble,
     Smoke,
     Flame,
+    /// Tinte und schwarzer Rauch unter Wasser
+    Ink,
+    /// Meeresleuchten
+    Glim,
 }
 
 pub const FLAME_LIFE: f32 = 0.62;
@@ -119,7 +123,7 @@ impl Camera {
             self.yaw += pad.mv.x * 0.75 * dt;
         }
         let chute = p.state == State::Chute;
-        let target = p.pos + Vec3::Y * if matches!(p.gesture, crate::player::Gesture::Lotus(_)) { 0.8 } else if chute { 2.3 } else { 1.35 };
+        let target = p.pos + Vec3::Y * if matches!(p.gesture, crate::player::Gesture::Lotus(_)) { 0.8 } else if chute { 2.3 } else { 1.35 * p.size() + 1.1 * (1.0 - p.size()) * (p.state == State::Swim) as i32 as f32 };
         let mut target = target;
         if near.is_some() && !matches!(p.gesture, crate::player::Gesture::Lotus(_)) {
             // Über die Schulter, am Baumstamm vorbei
@@ -139,27 +143,30 @@ impl Camera {
         let f = self.forward();
         let back = -vec3(f.x * self.pitch.cos(), -self.pitch.sin(), f.y * self.pitch.cos());
         // Kamera nicht durchs Gelände schieben
-        let deep = p.deep && self.focus.y < WATER - 0.45;
-        let far = if let Some(l) = near { l } else if deep { 4.6 } else if chute { 10.0 } else if p.carpet { 8.6 } else if rolling { 7.8 } else { 6.6 };
+        let level = w.water(p.pos.x, p.pos.z);
+        let deep = p.deep && self.focus.y < level - 0.45;
+        let far = if let Some(l) = near { l } else if deep && matches!(p.tour, Some(crate::park::Tour::Sub(_))) { 6.4 } else if deep { 4.6 } else if chute { 10.0 } else if p.carpet { 8.6 } else if rolling { 7.8 } else { 6.6 * (0.10 + 0.90 * p.size()) };
+        // Winzig darf die Kamera dicht über den Boden
+        let gap = 0.05 + 0.30 * p.size();
         let mut free = far;
         for s in 4..=26 {
             let l = s as f32 * far / 26.0;
             let q = self.focus + back * l;
-            if q.y < w.height(q.x, q.z) + 0.3 || rooms.iter().flatten().any(|g| g.inside(q)) || hut.is_some_and(|f| f.blocks(self.focus, q)) {
-                free = l - 0.3;
+            if q.y < w.height(q.x, q.z) + gap - 0.05 || w.canal.as_ref().is_some_and(|c| c.rock(q)) || rooms.iter().flatten().any(|g| g.inside(q)) || hut.is_some_and(|f| f.blocks(self.focus, q)) {
+                free = l - 0.3 * p.size();
                 break;
             }
         }
         self.dist += (free - self.dist) * k(if free < self.dist { 18.0 } else { 3.0 });
         self.eye = self.focus + back * self.dist;
-        let floor = w.height(self.eye.x, self.eye.z).max(WATER) + 0.35;
+        let floor = w.height(self.eye.x, self.eye.z).max(w.water(self.eye.x, self.eye.z)) + gap;
         self.eye.y = self.eye.y.max(floor);
         if deep {
             // Mit unter Wasser, zwischen Grund und Oberfläche
             let q = self.focus + back * self.dist;
             let ground = w.height(q.x, q.z) + 0.3;
-            if ground < WATER - 0.35 {
-                self.eye.y = q.y.min(WATER - 0.35).max(ground);
+            if ground < level - 0.35 {
+                self.eye.y = q.y.min(level - 0.35).max(ground);
             }
         }
     }
@@ -189,11 +196,17 @@ pub struct Game {
     pub grotto: Option<crate::grotto::Grotto>,
     /// Im Labyrinth oder auf der Stollenbahn; auch dann ist `home` gesetzt
     pub mine: Option<crate::mine::Mine>,
+    /// In der Edelsteinhöhle; auch dann ist `home` gesetzt
+    pub geode: Option<crate::geode::Geode>,
+    pub office: Option<crate::office::Office>,
+    pub garage: Option<crate::sub::Garage>,
+    pub glow: Option<crate::glow::Glow>,
+    pub nest: Option<crate::ants::Nest>,
     /// Weißes Licht beim Wechsel (1 bis 0)
     pub fade: f32,
     /// So lange leuchtet das gesprühte X schon
     portal: f32,
-    tick: i32,
+    pub tick: i32,
 }
 
 impl Game {
@@ -203,7 +216,7 @@ impl Game {
         let player = Player::new(&world);
         let focus = player.pos + Vec3::Y * 1.35;
         let cam = Camera { yaw: 0.0, pitch: 0.32, dist: 6.0, focus, eye: focus, fov: 0.92, idle: 0.0, before: None };
-        let mut g = Game { world, things: Things::default(), player, sports: Sports::default(), cam, bits: Vec::new(), time: 0.0, night: 0.0, fireworks: Fireworks::default(), den: Default::default(), home: false, pick: None, title: None, hello: None, grotto: None, mine: None, fade: 0.0, portal: 0.0, tick: 0 };
+        let mut g = Game { world, things: Things::default(), player, sports: Sports::default(), cam, bits: Vec::new(), time: 0.0, night: 0.0, fireworks: Fireworks::default(), den: Default::default(), home: false, pick: None, title: None, hello: None, grotto: None, mine: None, geode: None, office: None, garage: None, glow: None, nest: None, fade: 0.0, portal: 0.0, tick: 0 };
         let q = *g.world.places();
         let c = q.garage.place(0.0, 3.5);
         g.things.vehicles.push(Vehicle::new(Ride::Buggy, vec3(c.x, q.garage.pos.y, c.y), yaw_of(-q.garage.dir)));
@@ -251,17 +264,18 @@ impl Game {
             g.things.stall = Some(stall);
             taken.extend([p, p * 0.75, p * 0.5]);
         }
+        // Das Schlammloch braucht viel Platz und kommt deshalb vor den Pilzen
+        if let Some(p) = g.world.free_spot(2, 11.0, crate::mess::PIT, &taken) {
+            g.world.spawns.push(crate::world::Spawn::Mud(p));
+            taken.push(p);
+            g.stream(0);
+        }
         // Von jeder Pilzsorte einer in der Nähe
         for (i, kind) in crate::fungus::Magic::ALL.into_iter().enumerate() {
             if let Some(p) = g.world.free_spot(3 + i as u32, 7.0 + 3.0 * i as f32, 0.3, &taken) {
                 g.things.add(crate::world::Spawn::Fungus(p, kind));
                 taken.push(p);
             }
-        }
-        if let Some(p) = g.world.free_spot(2, 11.0, crate::mess::PIT, &taken) {
-            g.world.spawns.push(crate::world::Spawn::Mud(p));
-            taken.push(p);
-            g.stream(0);
         }
         let park = crate::park::Park::new(&g.world, &q.tower, &mut taken);
         g.things.builds.extend(park.builds());
@@ -273,6 +287,41 @@ impl Game {
         }
         g.things.park = park;
         g.things.raft = crate::river::Raft::new(&g.world);
+        // Tunnel zum zweiten See, Tore auf dem Wasser, Surfbecken und Bulle
+        g.things.canal = g.world.canal.clone();
+        g.things.builds.extend(g.things.canal.iter().flat_map(|c| c.builds()).collect::<Vec<_>>());
+        g.things.regatta = crate::regatta::Regatta::new(&g.world);
+        g.things.surf = g.world.surf.map(crate::surf::Surf::new);
+        g.things.builds.extend(g.things.surf.iter().flat_map(|s| s.builds()).collect::<Vec<_>>());
+        g.things.rodeo = g.world.rodeo.map(crate::rodeo::Rodeo::new);
+        g.things.builds.extend(g.things.rodeo.iter().flat_map(|s| s.builds()).collect::<Vec<_>>());
+        g.things.booth = g.world.booth.map(crate::booth::Booth::new);
+        g.things.builds.extend(g.things.booth.iter().flat_map(|s| s.builds()).collect::<Vec<_>>());
+        // Schalter und Luke am Seegrund, dort liegt nichts im Weg
+        g.things.deep = g.world.deep.map(|b| crate::abyss::Deep::new(&g.world, b));
+        g.things.dock = crate::sub::find(&g.world);
+        if let Some(d) = &g.things.dock {
+            for (at, r) in [(d.hatch, 3.4), (d.switch, 1.6)] {
+                g.world.bald.push((vec2(at.x, at.z), r));
+                g.world.grub(at, r);
+            }
+            g.things.builds.extend(d.builds());
+        }
+        g.things.glow = crate::glow::find(&g.world, g.things.dock.as_ref().map(|d| d.hatch));
+        if let Some(m) = &g.things.glow {
+            g.world.bald.push((flat(m.pos), 3.6));
+            g.world.grub(m.pos, 3.6);
+            g.things.builds.push(m.build());
+        }
+        let near: Vec<Vec3> = taken.iter().copied().chain(g.things.fungi.iter().map(|f| f.pos)).collect();
+        g.things.hill = crate::ants::Hill::new(&g.world, &near);
+        if let Some(h) = &g.things.hill {
+            h.clear(&mut g.world);
+            g.things.builds.push(h.build());
+            let at = h.shroom(&g.world);
+            taken.extend([h.pos, h.pos.lerp(h.tree, 0.5), at]);
+            g.things.add(crate::world::Spawn::Fungus(at, crate::fungus::Magic::Tiny));
+        }
         let (at, d) = crate::grotto::mouth(&g.world);
         g.things.builds.push((crate::grotto::mouth_model(), macroquad::math::Mat4::from_rotation_translation(macroquad::math::Quat::from_rotation_y(yaw_of(d)), at), 4.0));
         g.things.spire = crate::bird::Spire::new(&g.world, &taken);
@@ -293,6 +342,44 @@ impl Game {
             g.things.builds.push((crate::vine::gelato_model(), q.frame(), 3.0));
             g.world.grub(q.pos, 2.4);
         }
+        taken.extend(g.things.gelato.as_ref().map(|q| q.pos));
+        g.things.cherry = crate::cherry::Tree::new(&g.world, &taken);
+        if let Some(q) = &g.things.cherry {
+            g.things.builds.push((crate::cherry::tree_model(), q.frame(), 3.5));
+            g.world.grub(q.pos, 3.4);
+            taken.push(q.pos);
+        }
+        g.things.ledges = crate::rope::find(&g.world, &taken);
+        // Patronen gibt es nur in den Höhlen unter den Baumstümpfen; ohne sie keine Schießbude
+        g.things.range = g.world.range.filter(|_| !g.things.ledges.is_empty()).map(crate::range::Range::new);
+        g.things.builds.extend(g.things.range.iter().flat_map(|s| s.builds()).collect::<Vec<_>>());
+        for q in g.things.ledges.clone() {
+            let [stump, mouth] = q.frames();
+            g.world.bald.push((vec2(q.stump.x, q.stump.z), 3.0));
+            g.world.bald.push((vec2(q.mouth.x, q.mouth.z), 2.0));
+            g.world.grub(q.stump, 3.0);
+            g.things.builds.push((crate::rope::stump_model(), stump, 1.0));
+            g.things.builds.push((crate::rope::mouth_model(), mouth, 2.0));
+        }
+        // Eine Schar Hühner nicht weit vom Start
+        taken.extend(g.things.ledges.iter().map(|q| q.stump));
+        if let Some(p) = [2.6, 2.0, 1.5].into_iter().find_map(|r| g.world.free_spot(16, 14.0, r, &taken)).or_else(|| g.world.nook(16, 14.0, 2.0, &taken)) {
+            // Im Notfall müssen Büsche und Bäume weichen
+            g.world.grub(p, 2.6);
+            let hens = crate::hen::flock(&g.world, p, hash(5, 16, seed), true);
+            for (k, (p, s, m)) in hens.into_iter().enumerate() {
+                g.world.mow(p, 0.5);
+                // Ganz vorn, damit die Schar am Start immer die erste ist
+                g.things.hens.insert(k, crate::hen::Hen::new(p, s, m));
+            }
+        }
+        // Irgendwo zwischen Büschen liegt ein Gullydeckel
+        taken.extend(g.things.hens.iter().map(|h| h.nest));
+        g.things.hatch = crate::office::hide(&g.world, &taken);
+        if let Some(q) = g.things.hatch {
+            g.world.grub(q, 1.7);
+            g.things.builds.push((crate::office::hatch_model(&g.world, q), macroquad::math::Mat4::from_translation(q), 2.0));
+        }
         // Gestrüpp und Kisten verdecken den Eingang der Höhle
         g.things.thicket = Some(crate::things::Thicket { spot: q.cave, hits: 0 });
         for p in crate::drive::stack(&q.cave) {
@@ -308,6 +395,9 @@ impl Game {
         for s in std::mem::take(&mut self.world.spawns) {
             if let crate::world::Spawn::Mud(p) = s {
                 self.world.mow(p, crate::mess::PIT + 0.2);
+            }
+            if let crate::world::Spawn::Hen(p, ..) = s {
+                self.world.mow(p, 0.5);
             }
             self.things.add(s);
         }
@@ -343,6 +433,46 @@ impl Game {
             self.drift();
             return;
         }
+        if let Some(q) = &mut self.geode {
+            let exit = crate::grotto::Under::step(q, &mut self.player, &mut self.sports, &mut self.cam, &mut self.bits, pad);
+            if let Some(e) = exit {
+                self.leave_cave(e);
+            }
+            self.drift();
+            return;
+        }
+        if let Some(q) = &mut self.garage {
+            let exit = crate::grotto::Under::step(q, &mut self.player, &mut self.sports, &mut self.cam, &mut self.bits, pad);
+            if let Some(e) = exit {
+                self.leave_cave(e);
+            }
+            self.drift();
+            return;
+        }
+        if let Some(q) = &mut self.nest {
+            let exit = crate::grotto::Under::step(q, &mut self.player, &mut self.sports, &mut self.cam, &mut self.bits, pad);
+            if let Some(e) = exit {
+                self.leave_cave(e);
+            }
+            self.drift();
+            return;
+        }
+        if let Some(q) = &mut self.glow {
+            let exit = crate::grotto::Under::step(q, &mut self.player, &mut self.sports, &mut self.cam, &mut self.bits, pad);
+            if let Some(e) = exit {
+                self.leave_cave(e);
+            }
+            self.drift();
+            return;
+        }
+        if let Some(q) = &mut self.office {
+            let exit = crate::grotto::Under::step(q, &mut self.player, &mut self.sports, &mut self.cam, &mut self.bits, pad);
+            if let Some(e) = exit {
+                self.leave_cave(e);
+            }
+            self.drift();
+            return;
+        }
         if self.home {
             if self.den.step(&mut self.player, &mut self.sports, &mut self.cam, pad, self.time) {
                 self.leave_den();
@@ -354,8 +484,28 @@ impl Game {
             self.enter_cave();
             return;
         }
+        if std::mem::take(&mut self.sports.crawl) {
+            self.enter_nest();
+            return;
+        }
+        if std::mem::take(&mut self.sports.gleam) {
+            self.enter_glow();
+            return;
+        }
         if let Some(ride) = self.sports.burrow.take() {
             self.enter_mine(ride);
+            return;
+        }
+        if std::mem::take(&mut self.sports.descend) {
+            self.enter_office();
+            return;
+        }
+        if let Some(aboard) = self.sports.garage.take() {
+            self.enter_garage(aboard);
+            return;
+        }
+        if let Some(i) = self.sports.spelunk.take() {
+            self.enter_geode(i);
             return;
         }
         if self.sports.portal {
@@ -397,6 +547,10 @@ impl Game {
         let show = if self.player.lie > 0.0 { Some(1.2) } else { (self.fireworks.active() && self.player.ride.is_none()).then_some(-0.20) };
         self.cam.admire(show, DT);
         self.cam.update(&self.world, &self.player, &[self.things.garage.as_ref(), self.things.cave.as_ref(), self.things.rooms.first(), self.things.rooms.get(1)], self.things.forest.as_ref(), self.sports.canvas(), near, pad, DT);
+        crate::rope::film(&self.world, &self.things.ledges, &mut self.player, &mut self.cam);
+        crate::surf::film(&self.things, &self.player, &mut self.cam, pad.look.length() > 0.05);
+        crate::booth::film(&self.things, &self.sports, &self.player, &mut self.cam, pad.look.length() > 0.05);
+        crate::range::film(self, pad);
     }
 
     /// Durch den Eingang am Seegrund in die Höhle.
@@ -417,6 +571,9 @@ impl Game {
         (self.home, self.fade) = (true, 1.0);
         self.bits.clear();
         self.mine = Some(crate::mine::Mine::new(self.world.seed, &mut self.player, &mut self.cam, self.sports.hoard, ride));
+        if crate::mummy::home(self) == Some(0) {
+            self.mine.as_mut().expect("gerade gebaut").bury(self.sports.unwrapped);
+        }
         self.sports.noises.push(if ride { Noise::Clang } else { Noise::Plosh });
         self.sports.message = Some((if ride { "AB IN DEN STOLLEN! FESTHALTEN!" } else { "TROPFSTEINE! MERK DIR DEN WEG..." }.to_string(), 3.0));
         if !ride && !std::mem::replace(&mut self.sports.strayed, true) {
@@ -424,13 +581,104 @@ impl Game {
         }
     }
 
-    /// Wovon die Figur gerade unter Tage umgeben ist.
-    pub fn under(&self) -> Option<&dyn crate::grotto::Under> {
-        self.grotto.as_ref().map(|q| q as &dyn crate::grotto::Under).or(self.mine.as_ref().map(|q| q as &dyn crate::grotto::Under))
+    /// Vom Seil in die Edelsteinhöhle unter Baumstumpf `i`.
+    pub fn enter_geode(&mut self, i: usize) {
+        self.sports.act = crate::sports::Act::None;
+        self.den.back = (self.player.pos, self.player.face);
+        (self.home, self.fade) = (true, 1.0);
+        self.bits.clear();
+        let mut q = crate::geode::Geode::new(self.world.seed, i, &self.sports.gems, &mut self.player, &mut self.cam);
+        if crate::mummy::home(self) == Some(i + 1) {
+            q.bury(self.sports.unwrapped);
+        }
+        q.chest.here = self.things.range.is_some();
+        self.geode = Some(q);
+        self.sports.noises.push(Noise::Rustle);
+        self.sports.message = Some(("ÜBERALL FUNKELT ES! BRICH DIE EDELSTEINE HERAUS.".to_string(), 3.4));
     }
 
-    fn leave_cave(&mut self, e: crate::grotto::Exit) {
-        (self.home, self.fade, self.grotto, self.mine) = (false, 1.0, None, None);
+    /// Durch den Eingang am Seegrund in die Leuchthöhle.
+    pub fn enter_glow(&mut self) {
+        self.sports.act = crate::sports::Act::None;
+        self.den.back = (self.player.pos, self.player.face);
+        (self.home, self.fade) = (true, 1.0);
+        self.bits.clear();
+        self.glow = Some(crate::glow::Glow::new(&mut self.player, &mut self.cam, self.sports.pearl));
+        self.sports.noises.push(Noise::Splash);
+        let first = !std::mem::replace(&mut self.sports.gleamed, true);
+        self.sports.points += 25 * first as u32;
+        self.sports.message = Some((if first { "STOCKDUNKEL... NUR DAS MEER LEUCHTET. +25" } else { "ZURÜCK BEI DEN LEUCHTENDEN TIEREN" }.to_string(), 3.2));
+    }
+
+    /// Winzig durch das Loch in den Ameisenhaufen.
+    pub fn enter_nest(&mut self) {
+        self.sports.act = crate::sports::Act::None;
+        self.den.back = (self.player.pos, self.player.face);
+        (self.home, self.fade) = (true, 1.0);
+        self.bits.clear();
+        self.nest = Some(crate::ants::Nest::new(&mut self.player, &mut self.cam, self.sports.fed));
+        self.sports.noises.push(Noise::Rustle);
+        let first = !std::mem::replace(&mut self.sports.nested, true);
+        self.sports.points += 25 * first as u32;
+        self.sports.message = Some((if first { "MITTEN IM AMEISENHAUFEN! +25" } else { "DIE AMEISEN KENNEN DICH SCHON" }.to_string(), 3.2));
+    }
+
+    /// Durch den Gullydeckel ins Großraumbüro.
+    pub fn enter_office(&mut self) {
+        self.sports.act = crate::sports::Act::None;
+        self.den.back = (self.player.pos, self.player.face);
+        (self.home, self.fade) = (true, 1.0);
+        self.bits.clear();
+        self.office = Some(crate::office::Office::new(self.world.seed, &mut self.player, &mut self.cam, self.sports.eggs > 0));
+        self.sports.noises.push(Noise::Clang);
+        let first = !std::mem::replace(&mut self.sports.clocked, true);
+        self.sports.points += 25 * first as u32;
+        self.sports.message = Some((if first { "EIN GEHEIMES GROSSRAUMBÜRO! ZEIT FÜR STREICHE. +25" } else { "SCHON WIEDER MONTAG IM BÜRO..." }.to_string(), 3.4));
+    }
+
+    /// Durch die Luke im See in die Garage; `aboard`: mit dem U-Boot.
+    pub fn enter_garage(&mut self, aboard: bool) {
+        let Some(d) = &mut self.things.dock else { return };
+        d.home |= aboard;
+        let home = d.home;
+        self.sports.act = crate::sports::Act::None;
+        self.den.back = (d.hatch, d.dir);
+        (self.home, self.fade) = (true, 1.0);
+        self.bits.clear();
+        self.garage = Some(crate::sub::Garage::new(home, aboard, &mut self.player, &mut self.cam));
+        self.sports.noises.push(Noise::Splash);
+        let first = !std::mem::replace(&mut self.sports.moored, true);
+        self.sports.points += 25 * first as u32;
+        self.sports.message = Some((if first { "EINE GEHEIME U-BOOT-GARAGE! +25" } else if aboard { "SAUBER EINGEPARKT!" } else if home { "DAS U-BOOT WARTET SCHON." } else { "DAS U-BOOT TREIBT NOCH IRGENDWO IM SEE." }.to_string(), 3.2));
+    }
+
+    /// Wird gerade auf einen Zettel geschrieben, im Zimmer oder an der Kiste in der Höhle?
+    pub fn writing(&self) -> bool {
+        self.home && self.title.is_none() && (self.geode.as_ref().is_some_and(|q| q.chest.reading) || (self.den.writing() && self.under().is_none()))
+    }
+
+    pub fn write(&mut self, q: &crate::spell::Quill, l: crate::lang::Lang) {
+        match &mut self.geode {
+            Some(g) => g.chest.write(q, l, &mut self.sports),
+            None => self.den.write(q, l, &mut self.sports),
+        }
+    }
+
+    /// Zettel weglegen
+    pub fn fold(&mut self) {
+        match &mut self.geode {
+            Some(g) => g.chest.reading = false,
+            None => self.den.reading = false,
+        }
+    }
+
+    /// Wovon die Figur gerade unter Tage umgeben ist.
+    pub fn under(&self) -> Option<&dyn crate::grotto::Under> {
+        self.grotto.as_ref().map(|q| q as &dyn crate::grotto::Under).or(self.mine.as_ref().map(|q| q as &dyn crate::grotto::Under)).or(self.geode.as_ref().map(|q| q as &dyn crate::grotto::Under)).or(self.office.as_ref().map(|q| q as &dyn crate::grotto::Under)).or(self.garage.as_ref().map(|q| q as &dyn crate::grotto::Under)).or(self.glow.as_ref().map(|q| q as &dyn crate::grotto::Under)).or(self.nest.as_ref().map(|q| q as &dyn crate::grotto::Under))
+    }
+
+    pub fn leave_cave(&mut self, e: crate::grotto::Exit) {
+        (self.home, self.fade, self.grotto, self.mine, self.geode, self.office, self.garage, self.glow, self.nest) = (false, 1.0, None, None, None, None, None, None, None);
         self.bits.clear();
         let p = &mut self.player;
         (p.tour, p.tilt, p.roll) = (None, macroquad::math::Quat::IDENTITY, 0.0);
@@ -440,9 +688,9 @@ impl Game {
         let face = match e {
             crate::grotto::Exit::Falls | crate::grotto::Exit::Top | crate::grotto::Exit::Gallery => {
                 use crate::grotto::Exit;
-                let (s, z, say) = match e { Exit::Falls => (&q.falls, -5.6, "WIEDER AM WASSERFALL"), Exit::Top => (&q.falls, 11.0, "OBEN AUF DEM FELSEN! ENDLICH TAGESLICHT."), _ => (&q.mine, -3.0, "DAS IST DOCH DIE ZWERGENMINE!") };
+                let (s, x, z, say) = match e { Exit::Falls => (&q.falls, 0.0, -5.6, "WIEDER AM WASSERFALL"), Exit::Top => (&q.falls, crate::tarn::EXIT.x, crate::tarn::EXIT.y, "OBEN AUF DEM FELSEN! ENDLICH TAGESLICHT."), _ => (&q.mine, 0.0, -3.0, "DAS IST DOCH DIE ZWERGENMINE!") };
                 p.enter(State::Ground);
-                (p.pos, p.vel) = (out(s, 0.0, z), Vec3::ZERO);
+                (p.pos, p.vel) = (out(s, x, z), Vec3::ZERO);
                 self.sports.message = Some((say.to_string(), 3.0));
                 if e == Exit::Top { s.dir } else { -s.dir }
             }
@@ -454,11 +702,60 @@ impl Game {
                 self.sports.noises.extend([Noise::Splash, Noise::Found]);
                 -s.dir
             }
+            crate::grotto::Exit::Hatch(out) => {
+                let h = self.things.hatch.unwrap_or(self.den.back.0);
+                let face = self.den.back.1;
+                p.enter(State::Ground);
+                (p.pos, p.vel) = (h + Vec3::Y * 0.1, Vec3::ZERO);
+                self.sports.message = Some((if out { "ERWISCHT UND RAUSGEFLOGEN! NIMM EIER MIT." } else { "WIEDER AN DER FRISCHEN LUFT" }.to_string(), 3.2));
+                self.sports.noises.push(if out { Noise::Crash } else { Noise::Clang });
+                face
+            }
+            crate::grotto::Exit::Sub | crate::grotto::Exit::Dock => {
+                let (at, d) = self.things.dock.as_mut().map_or((self.den.back.0, self.den.back.1), |d| {
+                    d.home &= e != crate::grotto::Exit::Sub;
+                    (d.hatch, d.dir)
+                });
+                if e == crate::grotto::Exit::Sub {
+                    crate::sub::launch(p, at + Vec3::Y * 1.5, yaw_of(d));
+                    self.sports.message = Some(("LEINEN LOS! VOLLE KRAFT VORAUS!".to_string(), 2.8));
+                } else {
+                    p.enter(State::Swim);
+                    p.deep = true;
+                    (p.pos, p.vel) = (at + vec3(d.x, 0.0, d.y) * 2.4 + Vec3::Y * 0.8, Vec3::ZERO);
+                }
+                self.sports.noises.push(Noise::Plosh);
+                d
+            }
+            crate::grotto::Exit::Rope(i) => {
+                let l = self.things.ledges[i];
+                p.enter(State::Tour);
+                p.tour = Some(crate::park::Tour::Rope(l.hang(i)));
+                (p.pos, p.vel) = (l.mouth + vec3(l.dir.x, 0.0, l.dir.y) * 0.36, Vec3::ZERO);
+                self.sports.message = Some(("WIEDER AM SEIL. HINAUF GEHT ES NACH VORN.".to_string(), 2.8));
+                -l.dir
+            }
             crate::grotto::Exit::Lake => {
                 let (at, d) = crate::grotto::mouth(&self.world);
                 p.enter(State::Swim);
                 p.deep = true;
                 (p.pos, p.vel) = (at + vec3(d.x, 0.0, d.y) * 2.6 + Vec3::Y * 0.6, Vec3::ZERO);
+                d
+            }
+            crate::grotto::Exit::Nest => {
+                let (at, d) = self.things.hill.as_ref().map_or(self.den.back, |h| (h.hole() + vec3(h.dir.x, 0.0, h.dir.y) * 0.45, h.dir));
+                p.enter(State::Ground);
+                (p.pos, p.vel) = (vec3(at.x, self.world.height(at.x, at.z), at.z), Vec3::ZERO);
+                // Draußen bleibt noch Zeit, sich umzusehen
+                let kind = crate::fungus::Magic::Tiny;
+                p.trip = Some(crate::fungus::Trip { kind, left: kind.time() * 0.5 });
+                d
+            }
+            crate::grotto::Exit::Glow => {
+                let (at, d) = self.things.glow.as_ref().map_or(self.den.back, |m| (m.out(), m.dir));
+                p.enter(State::Swim);
+                p.deep = true;
+                (p.pos, p.vel) = (at, Vec3::ZERO);
                 d
             }
             crate::grotto::Exit::Light => {
@@ -514,6 +811,24 @@ impl Game {
         self.home && self.under().is_none()
     }
 
+    /// Eine neue Welt. War der Schrank schon offen, geht es gleich draußen weiter, sonst beginnt das Spiel im Zimmer.
+    pub fn renew(&self, seed: u32) -> Game {
+        let mut g = Game::new(seed);
+        (g.sports.song, g.night, g.player.girl) = (self.sports.song, self.night, self.player.girl);
+        g.stream(usize::MAX);
+        let hello = if g.world.places().hill.is_some() { "NEUE WELT, MIT SCHNEEBERG!" } else { "NEUE WELT!" }.to_string();
+        if self.den.solved {
+            g.den.solved = true;
+            g.den.back = (g.player.pos, g.player.face);
+            g.leave_den();
+            g.sports.message = Some((hello, 3.4));
+        } else {
+            g.hello = Some(hello);
+            g.enter_den(true);
+        }
+        g
+    }
+
     /// Ins Kinderzimmer; `first`: Das Spiel beginnt gerade.
     pub fn enter_den(&mut self, first: bool) {
         self.sports.act = crate::sports::Act::None;
@@ -546,8 +861,17 @@ impl Game {
         if let Some(f) = &mut self.things.forest {
             f.guide(&mut self.player, &mut input, DT);
         }
+        let small = self.player.size();
+        if small < 1.0 {
+            // Kurze Beine: langsamer, und Sprünge nur so hoch wie Grashalme
+            input.run = false;
+            input.dir *= 0.25 + 0.75 * small;
+        }
         let flew = self.player.state;
         self.player.update(&self.world, &mut self.things, &input, DT);
+        if small < 1.0 && flew != State::Air && self.player.state == State::Air {
+            self.player.vel.y *= 0.35 + 0.65 * small;
+        }
         self.canopy(flew == State::Zip);
         self.trip();
         if flew != State::Chute && self.player.state == State::Chute {
@@ -576,8 +900,8 @@ impl Game {
             }
         }
         let news = crate::cow::update(&mut self.things, &mut self.player, &self.world, input.dir, input.run, DT);
-        if news.moo {
-            self.sports.noises.push(Noise::Moo);
+        if let Some(far) = news.moo {
+            self.sports.noises.push(if far < 9.0 { Noise::Moo } else { Noise::FarMoo });
         }
         if let Some(at) = news.fell {
             self.sports.tipped += 1;
@@ -597,9 +921,9 @@ impl Game {
             self.sports.points += 20;
             self.sports.message = Some(("HÜH! DU REITEST EINE KUH! +20".to_string(), 3.2));
         }
-        self.things.shoal.update(&self.world, self.player.pos, self.player.state == State::Swim, DT);
-        if self.things.update_camps(DT) {
-            self.sports.message = Some(("DER FISCH IST FERTIG!".to_string(), 2.4));
+        self.things.shoal.update(&self.world, self.player.pos, self.player.state == State::Swim, &self.things.baits, DT);
+        if let Some(t) = self.things.update_camps(DT) {
+            self.sports.message = Some((t.to_string(), 2.4));
         }
         self.dress();
         self.player.kick(&self.world, &mut self.things, &self.sports);
@@ -610,10 +934,27 @@ impl Game {
         self.things.update_stall(&self.world, self.player.pos, DT);
         crate::fun::update(self);
         crate::park::update(self);
+        crate::parkour::update(self);
         crate::mine::update(self, self.tick);
         crate::ice::update(self);
         crate::bird::update(self);
         crate::vine::update(self);
+        crate::cherry::update(self);
+        crate::hen::update(self);
+        crate::castle::update(self);
+        crate::bait::update(self);
+        crate::wild::update(self);
+        crate::plug::update(self);
+        crate::regatta::update(self);
+        crate::surf::update(self);
+        crate::rodeo::update(self);
+        crate::booth::update(self);
+        crate::sub::update(self);
+        crate::abyss::update(self);
+        crate::glow::update(self);
+        crate::tiny::update(self);
+        crate::buzz::update(self);
+        crate::ants::update(self);
         crate::mountain::update(self);
         self.bits.extend(crate::grotto::bubble(&self.world, self.tick, self.player.pos));
         for at in self.things.update_pats(DT) {
@@ -651,6 +992,11 @@ impl Game {
                 Hit::Splash => {
                     self.burst(34, at + Vec3::Y * 0.1, 3.2, 3.6, Bits::Drop);
                     self.sports.noises.push(Noise::Splat);
+                }
+                Hit::Egg => {
+                    self.burst(5, at, 1.2, 1.6, Bits::Dust);
+                    self.sports.noises.push(Noise::Splat);
+                    self.things.hens.iter_mut().filter(|h| h.pos().distance(at) < 2.5).for_each(|h| h.flee(at));
                 }
                 Hit::Tin => {
                     self.burst(3, at, 1.6, 1.8, Bits::Spark);
@@ -755,7 +1101,7 @@ impl Game {
         self.things.update_fungi(DT);
         let Some(t) = &mut self.player.trip else { return };
         t.left -= DT;
-        let (kind, over, fresh) = (t.kind, t.left <= 0.0, t.left > crate::fungus::TRIP - 1.5 * DT);
+        let (kind, over, fresh) = (t.kind, t.left <= 0.0, t.left > t.kind.time() - 1.5 * DT);
         let p = self.player.pos;
         if fresh || over {
             self.burst(26, p + Vec3::Y * 0.8, 2.2, 1.8, Bits::Smoke);
@@ -809,8 +1155,9 @@ impl Game {
         let (x, z) = (d.dot(vec2(t.dir.y, -t.dir.x)).abs(), d.dot(t.dir));
         let tower = x < 5.0 && (-6.5..18.0).contains(&z);
         // Beim Waten und bei Sprüngen aus dem Wasser bleiben sie an
-        let wading = p.suit && self.world.height(p.pos.x, p.pos.z) < WATER - 0.05 && p.pos.y < WATER + 2.5;
-        let suit = !pilot && !p.skates && p.ride.is_none() && (p.state == State::Swim || tower || wading || matches!(p.tour, Some(crate::park::Tour::Slide { .. })) || (p.suit && x < 13.0 && p.pos.y > WATER + 0.4 && (0.0..18.0).contains(&z)));
+        let level = self.world.water(p.pos.x, p.pos.z);
+        let wading = p.suit && self.world.height(p.pos.x, p.pos.z) < level - 0.05 && p.pos.y < level + 2.5;
+        let suit = !pilot && !p.skates && p.ride.is_none() && (p.state == State::Swim || tower || wading || matches!(p.tour, Some(crate::park::Tour::Slide { .. } | crate::park::Tour::Surf(_))) || (p.suit && x < 13.0 && p.pos.y > WATER + 0.4 && (0.0..18.0).contains(&z)));
         if suit != p.suit {
             let at = p.pos + Vec3::Y * 0.9;
             self.player.suit = suit;
@@ -836,7 +1183,7 @@ impl Game {
         if std::mem::take(&mut self.player.splash) {
             // Aus der Höhe spritzt es ordentlich
             let k = self.player.dived.map_or(0.0, |(h, _)| (h / 6.0).min(1.3));
-            self.burst(26 + (50.0 * k) as i32, vec3(p.x, WATER, p.z), 2.4 + k, 4.2 + 3.5 * k, Bits::Drop);
+            self.burst(26 + (50.0 * k) as i32, vec3(p.x, self.world.water(p.x, p.z), p.z), 2.4 + k, 4.2 + 3.5 * k, Bits::Drop);
             self.sports.noises.push(if k > 0.0 { Noise::Splash } else { Noise::Plosh });
         }
         if self.player.state == State::Slide && self.player.speed() > 3.0 && self.tick % if self.player.skid { 3 } else { 9 } == 0 && p.y < self.world.height(p.x, p.z) + 0.1 {
@@ -880,7 +1227,8 @@ impl Game {
             self.burst(12, at, 1.2, 2.4, Bits::Drop);
         }
         if let Some((at, out)) = self.sports.dirt.take() {
-            self.burst(if out { 16 } else { 6 }, at + Vec3::Y * 0.1, 1.5, if out { 4.2 } else { 1.6 }, Bits::Dirt);
+            let k = self.player.size().sqrt();
+            self.burst(if out { 16 } else { 6 }, at + Vec3::Y * 0.1 * k * k, 1.5 * k, if out { 4.2 } else { 1.6 } * k, Bits::Dirt);
         }
         if let Some(at) = self.sports.treasure.take() {
             self.burst(40, at + Vec3::Y * 0.5, 1.8, 5.5, Bits::Gold);
@@ -894,13 +1242,14 @@ impl Game {
         if self.player.skid && self.player.state == State::Ground && self.tick % 5 == 0 {
             self.burst(3, p, 1.4, 1.5, Bits::Dust);
         }
-        let wet = p.y < WATER - 0.05;
+        let level = self.world.water(p.x, p.z);
+        let wet = p.y < level - 0.05;
         if self.player.state == State::Ground && speed > 2.0 && self.tick % if speed > 5.0 { 12 } else { 30 } == 0 {
-            self.burst(if wet { 5 } else { 2 }, vec3(p.x, p.y.max(WATER * wet as i32 as f32), p.z), 0.7, 1.6, if wet { Bits::Drop } else { Bits::Dust });
+            self.burst(if wet { 5 } else { 2 }, vec3(p.x, if wet { level } else { p.y }, p.z), 0.7, 1.6, if wet { Bits::Drop } else { Bits::Dust });
         }
-        if self.player.state == State::Swim && speed > 0.8 && self.tick % 16 == 0 && p.y > WATER - 1.5 {
+        if self.player.state == State::Swim && speed > 0.8 && self.tick % 16 == 0 && p.y > level - 1.5 {
             let f = self.player.face;
-            self.burst(3, vec3(p.x - f.x * 0.7, WATER, p.z - f.y * 0.7), 0.8, 1.4, Bits::Drop);
+            self.burst(3, vec3(p.x - f.x * 0.7, level, p.z - f.y * 0.7), 0.8, 1.4, Bits::Drop);
         }
         self.drift();
     }
@@ -909,13 +1258,15 @@ impl Game {
         for b in &mut self.bits {
             match b.kind {
                 Bits::Flame => b.vel += (Vec3::Y * 0.8 - b.vel) * (2.0 * DT),
+                Bits::Ink => b.vel += (Vec3::Y * 0.35 - b.vel) * (1.3 * DT),
+                Bits::Glim => b.vel -= b.vel * (2.0 * DT),
                 Bits::Bubble | Bits::Smoke => b.vel += (Vec3::Y * 1.3 - b.vel) * (3.0 * DT),
                 _ => b.vel.y -= 11.0 * DT,
             }
             b.pos += b.vel * DT;
             b.life -= DT;
         }
-        self.bits.retain(|b| b.life > 0.0 && !(b.kind == Bits::Bubble && b.pos.y > WATER && b.pos.y < 30.0));
+        self.bits.retain(|b| b.life > 0.0 && !(b.kind == Bits::Bubble && b.pos.y > self.world.water(b.pos.x, b.pos.z) && b.pos.y < 30.0));
     }
 
     pub fn burst(&mut self, n: i32, at: Vec3, side: f32, up: f32, kind: Bits) {
@@ -1333,6 +1684,8 @@ mod tests {
             let mut g = Game::new(k);
             g.stream(usize::MAX);
             let act = Input { act: true, ..Default::default() };
+            // Ein Pilz am Baum würde sonst zuerst vernascht
+            g.things.fungi.clear();
             g.sports.fish = 1;
             let tree = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.solid() > 0.0 && p.kind != PropKind::Rock).map(|p| p.pos).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
             face(&mut g, tree, 0.3, 1.2);
@@ -1364,7 +1717,7 @@ mod tests {
             g.sports.tool = Tool::Hands;
             // Ohne Rost und Stock wird nichts gegrillt
             g.sports.sticks = 0;
-            assert!(g.things.camps[0].next(3, 1, false) == Ok(Job::Stack));
+            assert!(g.things.camps[0].next(3, 1, false, 0) == Ok(Job::Stack));
             for job in [Job::Stack, Job::Kindle, Job::Grill, Job::Eat] {
                 if job == Job::Grill {
                     assert!(g.sports.offer(&g.player, &g.things, &g.world) != Some(Offer::Camp(job, 0)));
@@ -1729,7 +2082,7 @@ mod tests {
             // Offenes Wasser in Wurfrichtung suchen
             let spot = (0..4000).map(|i| vec2((i % 63) as f32 * 8.0 - 250.0, (i / 63) as f32 * 8.0 - 250.0)).find(|q| (0..14).all(|d| g.world.height(q.x, q.y + d as f32 * 2.0) < -0.3));
             let Some(q) = spot else { continue };
-            g.things.toss(vec3(q.x, 1.5, q.y), vec3(0.0, 5.0, 19.0));
+            g.things.toss(vec3(q.x, 1.5, q.y), vec3(0.0, 5.0, 19.0), 1.0);
             let mut skips = 0;
             for _ in 0..120 * 6 {
                 g.things.update_stones(&g.world, DT);
@@ -1926,7 +2279,7 @@ mod tests {
         let shoot = |g: &mut Game, to: Vec3, side: Vec2| {
             let q = flat(to) + side * 3.0;
             let from = vec3(q.x, g.world.height(q.x, q.y) + 1.1, q.y);
-            g.things.shoot(from, (to - from).normalize(), 2);
+            g.things.shoot(from, (to - from).normalize(), 2, 1.0);
             hold(g, 30, Input::default());
         };
         g.player.pos = Vec3::Y * g.world.height(0.0, 0.0);
@@ -2377,6 +2730,35 @@ mod tests {
         }
     }
 
+    /// Wo eine Wasserfläche endet, ist Ufer: Nirgends steht sie als Stufe über einem trockenen Abgrund.
+    #[test]
+    fn water_never_ends_in_the_air() {
+        std::thread::scope(|sc| (0..4).for_each(|t| { sc.spawn(move || {
+            for seed in (0..12).skip(t).step_by(4) {
+                let w = World::new(seed);
+                const R: i32 = 170;
+                let n = (2 * R + 2) as usize;
+                let pts: Vec<(f32, f32)> = (-R..=R + 1).flat_map(|z| (-R..=R + 1).map(move |x| (x, z))).map(|(x, z)| { let p = w.point(x, z); (p.h - w.water(x as f32, z as f32), p.rim - p.h) }).collect();
+                let at = |x: i32, z: i32| pts[z as usize * n + x as usize];
+                // Dieselbe Regel wie beim Zeichnen
+                let wet = |x: i32, z: i32| [(0, 0), (1, 0), (0, 1), (1, 1)].iter().any(|(a, b)| { let q = at(x + a, z + b); q.0 < 0.0 && q.1 < 1.0 });
+                let m = n as i32 - 1;
+                let (mut bad, mut first) = (0, None);
+                for (x, z) in (1..m).flat_map(|z| (1..m).map(move |x| (x, z))) {
+                    for (a, b) in [((x - 1, z), (0, 1)), ((x, z - 1), (1, 0))] {
+                        // Gemeinsame Kante zweier Felder, beide Enden unter dem Wasserspiegel
+                        if wet(x, z) != wet(a.0, a.1) && at(x, z).0 < -0.05 && at(x + b.0, z + b.1).0 < -0.05 {
+                            bad += 1;
+                            first.get_or_insert((x - R, z - R));
+                        }
+                    }
+                }
+                println!("Welt {seed}: {bad} Wasserkanten in der Luft {first:?}");
+                assert!(bad == 0, "Welt {seed}: {bad} Wasserkanten in der Luft, zuerst bei {first:?}");
+            }
+        }); }));
+    }
+
     /// Seen haben Seerosen und Pflanzen am Grund, alles im Wasser und nichts ragt heraus.
     #[test]
     fn lakes_have_plants() {
@@ -2388,12 +2770,14 @@ mod tests {
             let all: Vec<_> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.wet()).copied().collect();
             let count = |k: PropKind| all.iter().filter(|p| p.kind == k).count();
             println!("Welt {seed}: {} Seerosen, {} Büschel, {} Ranken", count(PropKind::Lily), count(PropKind::Weed), count(PropKind::Kelp));
+            println!("Welt {seed}: {} Felsen, {} Steinhaufen", count(PropKind::Boulder), count(PropKind::Pebbles));
+            assert!(count(PropKind::Boulder) > 8 && count(PropKind::Pebbles) > 12, "Welt {seed}: Grund ohne Steine");
             assert!(count(PropKind::Lily) > 5 && count(PropKind::Weed) > 10, "Welt {seed} zu kahl");
             for p in &all {
                 let h = g.world.height(p.pos.x, p.pos.z);
                 assert!(h < WATER - 0.4);
                 if p.kind != PropKind::Lily {
-                    let tall = if p.kind == PropKind::Kelp { 2.1 } else { 1.0 };
+                    let tall = match p.kind { PropKind::Kelp => 2.1, PropKind::Pebbles => 0.3, _ => 1.0 };
                     assert!(p.pos.y + tall * crate::models::scale(p) < WATER, "ragt heraus");
                 }
             }

@@ -56,6 +56,8 @@ struct PropUniforms {
     night: Vec4,
     /// Uhr für die Strömung
     tide: Vec4,
+    /// Welle durch den Körper, siehe `spine.rs`
+    wave: Vec4,
 }
 
 #[repr(C)]
@@ -110,7 +112,7 @@ pub struct Renderer {
     /// Zweite Figur bei der Auswahl
     twin: Hero,
     held: Vec<Held>,
-    chunks: HashMap<(i32, i32), (Mesh, Option<Mesh>)>,
+    chunks: HashMap<(i32, i32), (Mesh, Option<Mesh>, u32)>,
     batch: Batch,
     hero: Batch,
     /// Dieselbe Figur in Badesachen
@@ -119,11 +121,20 @@ pub struct Renderer {
     winter: Batch,
     /// Alltag, Badesachen, Flieger, Winter: Junge und Mädchen, je sauber und voller Schlamm
     skins: [[TextureId; 4]; 4],
+    /// Form der Zöpfe und Haarstellen in den Texturen für Alltag und Badesachen
+    braid: Model,
+    strands: [Vec<Vec2>; 2],
     /// Teile des Kinderzimmers
     den: Vec<Mesh>,
     cave: Vec<Mesh>,
     /// Labyrinth und Stollen, gebaut für diese Welt
     mine: (u32, Vec<Mesh>),
+    /// Edelsteinhöhle: Welt und Nummer
+    geode: ((u32, usize), Vec<Mesh>),
+    office: Vec<Mesh>,
+    garage: Vec<Mesh>,
+    glow: Vec<Mesh>,
+    nest: Vec<Mesh>,
     target: Option<(RenderPass, TextureId, TextureId)>,
     pub size: (u32, u32),
     /// Zu dieser Welt gehören die gespeicherten Körper.
@@ -136,16 +147,21 @@ float b2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer(vec2 a) { return b2(0.5 * a) * 0.25 + b2(a) + 0.03; }
 const vec3 HAZE = vec3(0.80, 0.90, 0.93);
 uniform vec4 night;
-// night.x über 1.5: Kamera unter Wasser
+// night.x über 1.5: Kamera unter Wasser; je 2 mehr ist es ein Vierundsechzigstel näher an der Tiefsee
 #define DARK mod(night.x, 2.0)
+#define ABYSS (clamp(floor(night.x * 0.5) - 1.0, 0.0, 64.0) / 64.0)
 float away = 60.0;
 // Mondlicht: blasser und blau, in der Dämmerung warm; Feuerwerk hellt auf
 vec3 lit(vec3 c) {
     float g = dot(c, vec3(0.3, 0.6, 0.1));
     vec3 moon = mix(vec3(g), c, 0.62) * vec3(0.29, 0.38, 0.62);
     vec3 q = mix(c, moon, DARK) * mix(vec3(1.0), vec3(1.30, 0.98, 0.80), 4.0 * DARK * (1.0 - DARK));
-    q += c * night.yzw * 0.55;
-    if (night.x > 1.5) q = mix(q * vec3(0.62, 0.92, 1.0), vec3(0.10, 0.40, 0.54) * (1.0 - 0.65 * DARK), smoothstep(1.0, 26.0, away));
+    vec3 glow = c * night.yzw * 0.55;
+    if (night.x < 1.5) return q + glow;
+    // Unten bleibt nur das eigene Licht, und das reicht nicht weit
+    float deep = ABYSS;
+    q = q * (1.0 - 0.97 * deep) + glow * mix(1.0, exp(-away * 0.125), deep);
+    q = mix(q * vec3(0.62, 0.92, 1.0), vec3(0.10, 0.40, 0.54) * (1.0 - 0.65 * DARK) * (1.0 - 0.98 * deep), smoothstep(1.0, 26.0 + 8.0 * deep, away));
     return q;
 }
 "#;
@@ -190,7 +206,9 @@ void main() {
     l = floor(l * 6.0 + bayer(gl_FragCoord.xy)) / 6.0;
     c *= mix(vec3(0.66, 0.62, 0.78), vec3(1.12, 1.08, 0.98), l);
     c = mix(c, c * vec3(0.16, 0.14, 0.26), smoothstep(0.5, 9.0, d));
-    if (p.y < 0.0) c = mix(c, vec3(0.16, 0.42, 0.56), smoothstep(0.0, 4.5, -p.y) * 0.8);
+    // Unter dem Wasserspiegel blau; d < 0: so weit ist der See abgelaufen. Schluchten bleiben trocken
+    float below = min(d, 0.0) - p.y;
+    if (below > 0.0 && d < 1.0) c = mix(c, vec3(0.16, 0.42, 0.56), smoothstep(0.0, 4.5, below) * 0.8);
     c = mix(c, HAZE, smoothstep(50.0, FOG, dist + bayer(gl_FragCoord.xy) * 6.0));
     gl_FragColor = vec4(lit(c), 1.0);
 }"#;
@@ -208,7 +226,9 @@ void main() {
     float dep = d + wave * 0.03;
     if (d < 0.0) discard;
     vec3 c = mix(vec3(0.36, 0.76, 0.84), vec3(0.13, 0.42, 0.68), smoothstep(0.2, 3.5, dep + (bayer(gl_FragCoord.xy) - 0.5) * 0.5));
-    float a = mix(0.45, 0.80, smoothstep(0.0, 2.5, dep));
+    // Über der Tiefsee wird es dunkelblau
+    c = mix(c, vec3(0.04, 0.19, 0.40), smoothstep(4.6, 17.0, dep));
+    float a = mix(0.45, 0.80, smoothstep(0.0, 2.5, dep)) + 0.16 * smoothstep(4.6, 12.0, dep);
     float s = rnd(q / 8.0 + vec2(floor(time * 3.0) / 80.0, 0.0));
     if (s > 0.90 && wave > 0.9 && dist < 60.0) { c = vec3(0.82, 0.95, 0.98); a = 0.9; }
     else if (wave > 1.5) c *= 1.10;
@@ -240,14 +260,26 @@ void main() {
 
 const PROP_VS: &str = r#"#version 100
 attribute vec3 pos; attribute vec3 normal; attribute vec3 color; attribute float rough;
-uniform mat4 mvp; uniform mat4 model; uniform vec4 hero; uniform vec4 info; uniform vec4 tide;
+uniform mat4 mvp; uniform mat4 model; uniform vec4 hero; uniform vec4 info; uniform vec4 tide; uniform vec4 wave;
 varying highp vec3 p; varying highp vec3 n; varying highp vec3 c; varying highp float k; varying highp vec3 v;
+// Dieselbe Formel wie `spine::side`
+float bend(float z) {
+    float t = z / wave.w, u = clamp((1.0 - t) * 0.5, 0.0, 1.0);
+    return wave.x * (0.10 + 0.90 * u * u) * sin(wave.y - 5.0 * u) + wave.z * wave.w * t * t;
+}
 void main() {
     p = pos; c = color; k = max(rough, 0.0);
-    n = (model * vec4(normal, 0.0)).xyz;
+    vec3 at = pos, dir = normal;
+    if (wave.w > 0.0) {
+        // Jeder Querschnitt steht senkrecht auf der gebogenen Mittellinie
+        float a = atan((bend(pos.z + 0.01) - bend(pos.z - 0.01)) / 0.02), s = sin(a), o = cos(a);
+        at = vec3(bend(pos.z) + pos.x * o, pos.y, pos.z - pos.x * s);
+        dir = vec3(normal.x * o + normal.z * s, normal.y, normal.z * o - normal.x * s);
+    }
+    n = (model * vec4(dir, 0.0)).xyz;
     // Wasserpflanzen wiegen sich in der Strömung
     float flex = max(-rough, 0.0), beat = tide.x * 1.1 + pos.x * 0.5 + pos.z * 0.35 - pos.y * 0.7;
-    v = (model * vec4(pos + vec3(sin(beat), 0.0, cos(beat * 0.8)) * flex, 1.0)).xyz;
+    v = (model * vec4(at + vec3(sin(beat), 0.0, cos(beat * 0.8)) * flex, 1.0)).xyz;
     gl_Position = mvp * vec4(v, 1.0);
 }"#;
 
@@ -277,6 +309,9 @@ void main() {
     q = mix(mix(q, HAZE, smoothstep(50.0, FOG, dist)), mix(q, vec3(0.10, 0.08, 0.16), 0.75 * smoothstep(12.0, 75.0, dist)), info.z);
     // Das Kinderzimmer verliert seine Farben
     vec3 e = lit(q);
+    // In der Finsternis leuchtet, was überhelle Farben hat, von selbst
+    float hot = max(c.r, max(c.g, c.b));
+    if (hot > 1.5) e = mix(e, c * 0.42 * (1.0 - 0.9 * smoothstep(10.0, 46.0, dist)), ABYSS);
     gl_FragColor = vec4(mix(e, dot(e, vec3(0.30, 0.59, 0.11)) * vec3(0.96, 1.0, 1.05), info.w), 1.0);
 }"#;
 
@@ -441,6 +476,7 @@ impl Renderer {
             UniformDesc::new("info", UniformType::Float4),
             UniformDesc::new("night", UniformType::Float4),
             UniformDesc::new("tide", UniformType::Float4),
+            UniformDesc::new("wave", UniformType::Float4),
         ];
         let props = pipeline(ctx, PROP_VS, PROP_FS, &pa, pu, vec![], depth);
         let lib = Library::new();
@@ -457,8 +493,10 @@ impl Renderer {
         let mut sky_bind = mesh(ctx, &[vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)], &[0, 1, 2, 0, 2, 3], tiles).bind;
         sky_bind.images.clear();
         let atlas = texture(ctx, ATLAS as u32, ATLAS as u32, &tex::atlas().px);
+        let image = |bytes: &[u8]| macroquad::prelude::Image::from_file_with_format(bytes, Some(macroquad::prelude::ImageFormat::Png)).expect("Figurentextur ist ungültig");
+        let strands = [&include_bytes!("../assets/hero_tex.png")[..], include_bytes!("../assets/swim_tex.png")].map(|b| { let i = image(b); tex::strands(&i.bytes, i.width as usize) });
         let mut skin = |bytes: &[u8]| {
-            let i = macroquad::prelude::Image::from_file_with_format(bytes, Some(macroquad::prelude::ImageFormat::Png)).expect("Figurentextur ist ungültig");
+            let i = image(bytes);
             let her = tex::girl(&i.bytes);
             [&i.bytes, &tex::muddy(&i.bytes, i.width as usize), &her, &tex::muddy(&her, i.width as usize)].map(|px| texture(ctx, i.width as u32, i.height as u32, px))
         };
@@ -491,9 +529,11 @@ impl Renderer {
             pilot: Batch::new(ctx, pilot[0]),
             winter: Batch::new(ctx, winter[0]),
             skins: [hero, suit, pilot, winter],
+            braid: models::braid(),
+            strands,
             den: Vec::new(),
             cave: Vec::new(),
-            mine: (0, Vec::new()),
+            mine: (0, Vec::new()), geode: ((0, 0), Vec::new()), office: Vec::new(), garage: Vec::new(), glow: Vec::new(), nest: Vec::new(),
             target: None,
             size: (0, 0),
         }
@@ -520,15 +560,19 @@ impl Renderer {
         let (ox, oz) = (key.0 * CHUNK, key.1 * CHUNK);
         let n = CHUNK + 1;
         let mut v = Vec::with_capacity((n * n) as usize);
+        let mut levels = Vec::new();
         let sites = w.sites_near(vec2(ox as f32 + 16.0, oz as f32 + 16.0), 40.0);
         for z in 0..n {
             for x in 0..n {
                 let h = |dx: i32, dz: i32| w.point(ox + x + dx, oz + z + dz).h;
                 let p = w.point(ox + x, oz + z);
+                let level = w.water((ox + x) as f32, (oz + z) as f32);
+                levels.push(level);
                 v.push(GroundVert {
                     pos: vec3(x as f32, p.h, z as f32),
                     normal: vec3(h(-1, 0) - h(1, 0), 2.0, h(0, -1) - h(0, 1)).normalize(),
-                    depth: p.rim - p.h,
+                    // Negativ: So weit ist der See hier schon abgelaufen
+                    depth: if level < WATER { level - WATER } else { p.rim - p.h },
                     // Schnee steckt als negativer Wert im ersten Feld
                     turf: turf(&sites, vec2((ox + x) as f32, (oz + z) as f32)) - vec2(w.snow(vec2((ox + x) as f32, (oz + z) as f32)), 0.0),
                 });
@@ -542,16 +586,25 @@ impl Renderer {
                 // Gleiche Diagonale wie World::sample
                 let tri = [q[0], q[2], q[1], q[1], q[2], q[3]];
                 land.extend(tri);
-                if q.iter().any(|i| v[*i as usize].pos.y < WATER && v[*i as usize].depth < 1.0) {
+                if q.iter().any(|i| v[*i as usize].pos.y < levels[*i as usize] && v[*i as usize].depth < 1.0) {
                     lake.extend(tri);
                 }
             }
         }
+        // Über dem Flusstunnel liegt eine zweite Lage Gras
+        if let Some(c) = &w.canal {
+            let corner = vec2(ox as f32, oz as f32);
+            for q in c.turf(|p| (p - corner).cmpge(Vec2::ZERO).all() && (p - corner).cmplt(Vec2::splat(CHUNK as f32)).all()) {
+                let a = v.len() as u16;
+                v.extend(q.map(|(p, normal)| GroundVert { pos: p - vec3(ox as f32, 0.0, oz as f32), normal, depth: 0.0, turf: Vec2::ZERO }));
+                land.extend([a, a + 1, a + 2, a + 1, a + 3, a + 2]);
+            }
+        }
         let ground = mesh(ctx, &v, &land, self.tiles);
         let water = (!lake.is_empty()).then(|| {
-            for p in &mut v {
-                p.depth = WATER - p.pos.y;
-                p.pos.y = WATER;
+            for (p, level) in v.iter_mut().zip(&levels) {
+                p.depth = level - p.pos.y;
+                p.pos.y = *level;
             }
             mesh(ctx, &v, &lake, self.tiles)
         });
@@ -567,6 +620,22 @@ impl Renderer {
             self.mine.1.drain(..).for_each(|m| free(ctx, &m.bind));
             self.mine = (g.world.seed, crate::mine::parts(q).iter().map(|m| model_mesh(ctx, m)).collect());
         }
+        if let Some(q) = g.geode.as_ref().filter(|q| self.geode.1.is_empty() || self.geode.0 != (g.world.seed, q.id)) {
+            self.geode.1.drain(..).for_each(|m| free(ctx, &m.bind));
+            self.geode = ((g.world.seed, q.id), crate::geode::parts(q).iter().map(|m| model_mesh(ctx, m)).collect());
+        }
+        if g.office.is_some() && self.office.is_empty() {
+            self.office = vec![model_mesh(ctx, &crate::office::hall())];
+        }
+        if g.nest.is_some() && self.nest.is_empty() {
+            self.nest = crate::ants::parts().iter().map(|m| model_mesh(ctx, m)).collect();
+        }
+        if g.glow.is_some() && self.glow.is_empty() {
+            self.glow = crate::glow::parts().iter().map(|m| model_mesh(ctx, m)).collect();
+        }
+        if g.garage.is_some() && self.garage.is_empty() {
+            self.garage = vec![model_mesh(ctx, &crate::sub::hall())];
+        }
         if g.under().is_none() && self.den.is_empty() {
             self.den = crate::den::parts().iter().map(|m| model_mesh(ctx, m)).collect();
         }
@@ -578,7 +647,7 @@ impl Renderer {
         let right = look.cross(above).normalize_or(Vec3::X);
         let mvp = Mat4::perspective_rh_gl(g.cam.fov, aspect, 0.05, 140.0) * Mat4::look_to_rh(Vec3::ZERO, look, above);
         let (dark, f) = if g.pick.is_some() { (0.10, Vec3::ZERO) } else { cave.map_or_else(|| g.den.gloom(), |q| q.gloom()) };
-        let night = vec4(dark + if cave.is_some_and(|q| q.wet()) { 2.0 } else { 0.0 }, f.x, f.y, f.z);
+        let night = vec4(dark + if cave.is_some_and(|q| q.wet()) { 2.0 } else { 0.0 } + 2.0 * (64.0 * cave.map_or(0.0, |q| q.abyss())).round(), f.x, f.y, f.z);
         let size = Vec2::splat(ATLAS as f32);
         let b = &mut self.batch;
         let ground = match cave {
@@ -615,27 +684,31 @@ impl Renderer {
         let to = g.player.pos + Vec3::Y * 0.9 - eye;
         // Im Zimmer verdeckt nichts die Figur; Durchsicht bleibt aus
         let hero = to.extend(0.5);
-        let mut put = |m: &Mesh, model: Mat4, grey: f32| {
+        let mut put = |m: &Mesh, model: Mat4, grey: f32, wave: Vec4| {
             ctx.apply_bindings(&m.bind);
-            ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(1.0, 200.0, 1.0, grey), night, tide: Vec4::ZERO }));
+            ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(1.0, 200.0, 1.0, grey), night, tide: Vec4::ZERO, wave }));
             ctx.draw(0, m.n, 1);
         };
         let (set, frames) = match cave {
-            Some(q) => (if g.mine.is_some() { &self.mine.1 } else { &self.cave }, q.frames(g.time)),
+            Some(q) => (if g.mine.is_some() { &self.mine.1 } else if g.geode.is_some() { &self.geode.1 } else if g.office.is_some() { &self.office } else if g.garage.is_some() { &self.garage } else if g.glow.is_some() { &self.glow } else if g.nest.is_some() { &self.nest } else { &self.cave }, q.frames(g.time)),
             None if g.pick.is_some() => (&self.den, vec![(5, crate::pick::Pick::frame())]),
             None => (&self.den, g.den.frames()),
         };
         let grey = if cave.is_some() { 0.0 } else if g.pick.is_some() { 1.0 } else { g.den.grey() };
         for (k, mut f) in frames {
             f.w_axis -= eye.extend(0.0);
-            put(&set[k], f, grey);
+            put(&set[k], f, grey, Vec4::ZERO);
         }
         for (item, mut m) in cave.map(|q| q.extras(g.time)).unwrap_or_default() {
             m.w_axis -= eye.extend(0.0);
-            put(&self.items[item as usize], m, 0.0);
+            put(&self.items[item as usize], m, 0.0, Vec4::ZERO);
+        }
+        for (item, mut m, wave) in cave.map(|q| q.wavy(g.time)).unwrap_or_default() {
+            m.w_axis -= eye.extend(0.0);
+            put(&self.items[item as usize], m, 0.0, wave);
         }
         for h in &self.held {
-            put(&self.items[h.item as usize], h.at, 0.0);
+            put(&self.items[h.item as usize], h.at, 0.0, Vec4::ZERO);
         }
         ctx.apply_pipeline(&self.things);
         for b in [&mut self.batch, &mut self.hero, &mut self.suit, &mut self.pilot, &mut self.winter].into_iter().filter(|b| !b.i.is_empty()) {
@@ -654,7 +727,7 @@ impl Renderer {
         let fresh = std::mem::replace(&mut self.seed, w.seed) != w.seed;
         let budget = if fresh { usize::MAX } else { budget };
         if fresh {
-            for (_, (a, b)) in self.chunks.drain() {
+            for (_, (a, b, _)) in self.chunks.drain() {
                 free(ctx, &a.bind);
                 if let Some(b) = b {
                     free(ctx, &b.bind);
@@ -667,7 +740,8 @@ impl Renderer {
         }
         let chunks = &mut self.chunks;
         chunks.retain(|k, m| {
-            let keep = w.chunks.contains_key(k);
+            // Sinkt der See, wird sein Spiegel neu gebaut
+            let keep = w.chunks.contains_key(k) && m.2 == crate::plug::stage(&w.plugs, *k);
             if !keep {
                 free(ctx, &m.0.bind);
                 if let Some(l) = &m.1 {
@@ -676,10 +750,11 @@ impl Renderer {
             }
             keep
         });
-        let missing: Vec<_> = w.chunks.keys().filter(|k| !self.chunks.contains_key(k)).copied().take(budget).collect();
-        for k in missing {
-            let m = self.build(ctx, w, k);
-            self.chunks.insert(k, m);
+        let sinking = |k: &(i32, i32)| crate::plug::stage(&w.plugs, *k) > 0;
+        let (now, later): (Vec<_>, Vec<_>) = w.chunks.keys().filter(|k| !self.chunks.contains_key(k)).copied().partition(sinking);
+        for k in now.into_iter().chain(later.into_iter().take(budget)) {
+            let (a, b) = self.build(ctx, w, k);
+            self.chunks.insert(k, (a, b, crate::plug::stage(&w.plugs, k)));
         }
 
         // Gewächse nachziehen: neue Stücke nach und nach, geänderte sofort
@@ -699,7 +774,13 @@ impl Renderer {
             }
             left = left.saturating_sub(1);
             let o = vec2((k.0 * CHUNK) as f32, (k.1 * CHUNK) as f32);
-            let mut make = |small, near| model_mesh(ctx, &self.lib.chunk(c, o, small, near));
+            let mut make = |small, near| {
+                let mut m = self.lib.chunk(c, o, small, near);
+                if !small {
+                    m.append(&crate::tendril::model(w, *k, near), Mat4::IDENTITY);
+                }
+                model_mesh(ctx, &m)
+            };
             let m = Plants { rev: c.rev, trees: make(false, true), far_trees: make(false, false), small: make(true, true) };
             self.plants.insert(*k, m);
         }
@@ -769,8 +850,13 @@ impl Renderer {
         let near = g.things.camps.iter().filter(|c| c.burn > 0.0).map(|c| 1.0 - c.pos.distance(g.player.pos) / 16.0).fold(0.0, f32::max);
         let glow = vec3(0.42, 0.22, 0.08) * near * g.night * (0.85 + 0.15 * (g.time * 11.0).sin() * (g.time * 7.3).cos());
         let f = (g.fireworks.flash + glow).min(Vec3::splat(1.6));
-        let under = if eye.y < WATER { 2.0 } else { 0.0 };
-        let night = vec4(g.night.min(0.99) + under, f.x, f.y, f.z);
+        // In einer Schlucht ist man tief unten, aber nicht unter Wasser
+        let under = if eye.y < w.water(eye.x, eye.z) && { let (h, rim, _) = w.sample(eye.x, eye.z); rim - h < 2.0 } { 2.0 } else { 0.0 };
+        // Ab fünf Metern Tiefe wird es dunkel, unten hilft nur noch das eigene Licht
+        let deep: f32 = if under > 0.0 { crate::world::smooth(4.5, 15.0, w.water(eye.x, eye.z) - eye.y) } else { 0.0 };
+        let lamp = if matches!(g.player.tour, Some(crate::park::Tour::Sub(_))) { vec3(2.3, 2.2, 1.9) } else { vec3(0.9, 1.25, 1.35) };
+        let f = f + lamp * deep;
+        let night = vec4(g.night.min(0.99) + under + 2.0 * (64.0 * deep).round(), f.x, f.y, f.z);
         self.collect(g, eye, look, right);
 
         let pass = self.target.as_ref().expect("resize vor draw").0;
@@ -803,15 +889,22 @@ impl Renderer {
         }
         ctx.apply_pipeline(&self.props);
         let to = g.player.pos + Vec3::Y * 0.9 - eye;
-        let hero = to.extend(to.length().max(0.1));
+        // Im U-Boot sitzt die Figur absichtlich im Rumpf, da bleibt die Durchsicht aus
+        let inside = matches!(g.player.tour, Some(crate::park::Tour::Sub(_)));
+        let hero = to.extend(if inside { 0.5 } else { to.length().max(0.1) });
         let tide = vec4(g.time, 0.0, 0.0, 0.0);
-        let mut put = |m: &Mesh, model: Mat4, fade: f32, far: f32| {
+        let mut wavy = |m: &Mesh, model: Mat4, fade: f32, far: f32, wave: Vec4| {
             if m.n > 0 {
                 ctx.apply_bindings(&m.bind);
-                ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(fade, far, 0.0, 0.0), night, tide }));
+                ctx.apply_uniforms(UniformsSource::table(&PropUniforms { mvp, model, hero, info: vec4(fade, far, 0.0, 0.0), night, tide, wave }));
                 ctx.draw(0, m.n, 1);
             }
         };
+        for (item, mut m, wave) in crate::fun::waves(g) {
+            m.w_axis -= eye.extend(0.0);
+            wavy(&self.items[item as usize], m, 1.0, 80.0, wave);
+        }
+        let mut put = |m: &Mesh, model: Mat4, fade: f32, far: f32| wavy(m, model, fade, far, Vec4::ZERO);
         for (k, _) in &visible {
             let Some(m) = self.plants.get(k) else { continue };
             let o = at(k);
@@ -833,7 +926,7 @@ impl Renderer {
             // Im Flug trudeln, kurz vor dem Verschwinden ausblenden
             let spin = if o.vel == Vec3::ZERO { i as f32 } else { g.time * 13.0 + i as f32 };
             let rot = Quat::from_axis_angle(vec3(0.7, 0.3, 0.65).normalize(), spin);
-            let model = Mat4::from_scale_rotation_translation(Vec3::splat(0.19), rot, o.pos - eye);
+            let model = Mat4::from_scale_rotation_translation(Vec3::splat(0.19 * o.size), rot, o.pos - eye);
             put(&self.single[Library::index(PropKind::Rock, i as u32)], model, o.life.min(1.0), 124.0);
         }
         for f in &g.things.shoal.fish {
@@ -998,7 +1091,7 @@ impl Renderer {
             let grow = h.depth.min(DIGS) as f32 / DIGS as f32;
             let size = vec3(0.45 + 0.55 * grow, 0.35 + 0.65 * grow, 0.45 + 0.55 * grow);
             let rot = Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(h.pos.x * 3.0);
-            put(&self.items[Item::Hole as usize], Mat4::from_scale_rotation_translation(size, rot, h.pos - eye), 1.0, 70.0);
+            put(&self.items[Item::Hole as usize], Mat4::from_scale_rotation_translation(size * h.size, rot, h.pos - eye), 1.0, 70.0);
         }
         for c in &g.things.coins {
             // Springt drehend aus dem Loch und wandert zur Figur
@@ -1044,7 +1137,7 @@ impl Renderer {
                 floor = y;
                 n = Vec3::Y;
             }
-            if floor < WATER - 0.6 || p.y - floor > 6.0 || (p - eye).length() > 45.0 || n.y < 0.5 {
+            if floor < w.water(p.x, p.z) - 0.6 || p.y - floor > 6.0 || (p - eye).length() > 45.0 || n.y < 0.5 {
                 return;
             }
             let r = r * (1.0 - (p.y - floor).max(0.0) * 0.08);
@@ -1054,7 +1147,7 @@ impl Renderer {
             b.quad([c - u - v, c + u - v, c + u + v, c - u + v], tex::SHADOW, size, vec2(1.0, 1.1));
         };
         if g.player.ride.is_none() {
-            shadow(g.player.pos, 0.42);
+            shadow(g.player.pos, 0.42 * g.player.size());
         }
         for o in &g.things.balls {
             shadow(o.pos, o.r * 1.15);
@@ -1064,6 +1157,12 @@ impl Renderer {
         }
         if let Some(q) = &g.things.goat {
             shadow(q.pos, 0.62);
+        }
+        for q in &g.things.hens {
+            shadow(q.pos(), 0.30);
+        }
+        for q in &g.things.wild.critters {
+            shadow(q.pos(), if q.kind == crate::wild::Kind::Deer { 0.62 } else { 0.30 });
         }
         for q in &g.things.cows {
             for z in [0.45, -0.45] {
@@ -1077,7 +1176,7 @@ impl Renderer {
             }
         }
         for o in &g.things.stones {
-            shadow(o.pos, 0.14);
+            shadow(o.pos, 0.14 * o.size);
         }
         for c in &g.things.crates {
             shadow(c.pos, 0.95);
@@ -1140,9 +1239,9 @@ impl Renderer {
         g.things.crates.iter().for_each(|q| decals(&q.paint, paint::crate_frame(q)));
         g.things.balls.iter().for_each(|q| decals(&q.paint, paint::ball_frame(q)));
         g.things.ducks.iter().for_each(|q| decals(&q.paint, paint::duck_frame(q)));
-        for q in &g.things.pellets {
+        for q in g.things.pellets.iter().filter(|q| q.fill != crate::things::Fill::Egg) {
             let a = tex::art_area(if q.fill == crate::things::Fill::Mud { paint::MUD } else { q.color });
-            let r = match q.fill { crate::things::Fill::Paint => 0.05, crate::things::Fill::Mud => 0.075, crate::things::Fill::Water => 0.11 };
+            let r = match q.fill { crate::things::Fill::Paint => 0.05, crate::things::Fill::Mud => 0.075, _ => 0.11 } * q.size;
             let spot = [a[0] + 8.0, a[1] + 11.0, 1.0, 1.0];
             cuboid(b, q.pos - eye, Vec3::X * r, Vec3::Y * r, Vec3::Z * r, [spot; 6], size);
         }
@@ -1191,11 +1290,12 @@ impl Renderer {
             let (body, batch) = if k == 0 { (&mut self.body, &mut self.hero) } else { (&mut self.twin, &mut self.winter) };
             body.update(p, false, time);
             let (skin, held) = body.build(p, eye);
-            self.held.extend(held);
             let glow = 0.45 + 0.55 * q.front[k];
             batch.bind.images[0] = self.skins[0][2 * k];
             batch.v.extend(skin.into_iter().map(|(pos, n, uv)| Vert { pos, uv, tint: vec2((0.36 + light(n) * 0.68) * glow, 1.1) }));
             batch.i.extend(&body.index);
+            braids(batch, &self.braid, &self.strands[0], &held, glow, 1.1);
+            self.held.extend(held);
         }
     }
 
@@ -1211,12 +1311,31 @@ impl Renderer {
             self.held.clear();
             return;
         }
-        let fade = ((hero_dist - 0.8) * 1.2).clamp(0.25, 1.1);
+        let fade = ((hero_dist / g.player.size() - 0.8) * 1.2).clamp(0.25, 1.1);
         let body = if g.player.pilot { &mut self.pilot } else if g.player.coat { &mut self.winter } else if g.player.suit { &mut self.suit } else { &mut self.hero };
         let kind = if g.player.pilot { 2 } else if g.player.coat { 3 } else { g.player.suit as usize };
         body.bind.images[0] = self.skins[kind][g.player.muddy as usize + 2 * g.player.girl as usize];
         body.v.extend(skin.into_iter().map(|(pos, n, uv)| Vert { pos, uv, tint: vec2(0.36 + light(n) * 0.68, fade) }));
         body.i.extend(&self.body.index);
+        braids(body, &self.braid, &self.strands[g.player.suit as usize], &self.held, 1.0, fade);
+    }
+}
+
+/// Die Zöpfe, mit Textur und Licht der Figur: So haben sie genau die Farbe der übrigen Haare.
+fn braids(b: &mut Batch, braid: &Model, strands: &[Vec2], held: &[Held], glow: f32, fade: f32) {
+    if strands.is_empty() {
+        return;
+    }
+    for h in held.iter().filter(|h| h.item == Item::Pigtail) {
+        for (k, t) in braid.i.chunks_exact(3).enumerate() {
+            let uv = strands[crate::world::hash(k as i32 / 2, 0, 5) as usize % strands.len()];
+            for i in t {
+                let p = &braid.v[*i as usize];
+                let n = h.at.transform_vector3(p.normal).normalize_or(Vec3::Y);
+                b.i.push(b.v.len() as u32);
+                b.v.push(Vert { pos: h.at.transform_point3(p.pos), uv, tint: vec2((0.36 + light(n) * 0.68) * glow, fade) });
+            }
+        }
     }
 }
 
@@ -1234,6 +1353,18 @@ fn draw_bits(b: &mut Batch, g: &Game, eye: Vec3, right: Vec3, size: Vec2) {
             Bits::Gold | Bits::Spark => tex::YELLOW,
             Bits::Stone => tex::STEEL,
             Bits::Party => [tex::RED, tex::YELLOW, tex::BLUE, tex::WHITE, tex::ORANGE][(d.vel.x.to_bits() >> 8) as usize % 5],
+            Bits::Ink => {
+                let s = 0.05 + 0.06 * (3.0 - d.life).clamp(0.0, 3.0);
+                let (r, u) = (right * s, Vec3::Y * s);
+                b.quad([at - r + u, at + r + u, at + r - u, at - r - u], tex::EARTH, size, vec2(0.0, (d.life * 0.6).min(0.75)));
+                continue;
+            }
+            Bits::Glim => {
+                let s = 0.014 * d.life.min(1.0);
+                let (r, u) = (right * s, Vec3::Y * s);
+                b.quad([at - r + u, at + r + u, at + r - u, at - r - u], if d.life.to_bits() >> 9 & 1 == 0 { tex::DROP } else { tex::BLUE }, size, vec2(2.0, 1.1));
+                continue;
+            }
             Bits::Flame => {
                 // Wächst beim Fliegen und verglüht von Gelb nach Rot
                 let age = 1.0 - d.life / crate::game::FLAME_LIFE;
@@ -1245,7 +1376,9 @@ fn draw_bits(b: &mut Batch, g: &Game, eye: Vec3, right: Vec3, size: Vec2) {
         };
         // Kleine Würfel, die sich beim Fliegen drehen
         let rot = Quat::from_rotation_y(d.life * 9.0) * Quat::from_rotation_x(d.life * 7.0);
-        cuboid(b, at, rot * Vec3::X * 0.032, rot * Vec3::Y * 0.032, rot * Vec3::Z * 0.032, [area; 6], size);
+        // Was ein Winzling aufwirbelt, ist winzig
+        let r = 0.032 * if d.pos.distance(g.player.pos) < 1.5 { g.player.size() } else { 1.0 };
+        cuboid(b, at, rot * Vec3::X * r, rot * Vec3::Y * r, rot * Vec3::Z * r, [area; 6], size);
     }
 }
 

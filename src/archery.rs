@@ -5,7 +5,7 @@ use crate::paint::On;
 use crate::player::Player;
 use crate::relics::THICK;
 use crate::things::{G, Things, flat};
-use crate::world::{WATER, World};
+use crate::world::World;
 use macroquad::math::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 
 pub const RADIUS: f32 = 0.52;
@@ -137,7 +137,7 @@ impl Things {
                 return true;
             }
             if let Some(c) = other {
-                if c.on == On::Ground && c.at.y < WATER {
+                if c.on == On::Ground && c.at.y < w.water(c.at.x, c.at.z) {
                     return false;
                 }
                 s.pos = c.at;
@@ -149,8 +149,8 @@ impl Things {
                 self.thuds.push(c.at);
                 return true;
             }
-            if to.y < WATER && s.pos.y >= WATER {
-                self.hits.push((vec3(to.x, WATER, to.z), crate::things::Hit::Water));
+            if to.y < w.water(to.x, to.z) && s.pos.y >= w.water(to.x, to.z) {
+                self.hits.push((vec3(to.x, w.water(to.x, to.z), to.z), crate::things::Hit::Water));
                 return false;
             }
             s.pos = to;
@@ -173,6 +173,7 @@ impl Shaft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::WATER;
     use crate::game::Game;
     use crate::inventory::Tool;
     use crate::player::{Input, State};

@@ -21,21 +21,28 @@ pub enum Magic {
     Nose,
     /// Fliegenpilz: große Augen, Schneidersitz
     Eyes,
+    /// Violett: winzig klein
+    Tiny,
 }
 
 impl Magic {
-    pub const ALL: [Magic; 3] = [Magic::Dragon, Magic::Nose, Magic::Eyes];
+    pub const ALL: [Magic; 4] = [Magic::Dragon, Magic::Nose, Magic::Eyes, Magic::Tiny];
 
     pub fn item(self) -> Item {
-        match self { Magic::Dragon => Item::ShroomGreen, Magic::Nose => Item::ShroomBrown, Magic::Eyes => Item::ShroomFly }
+        match self { Magic::Dragon => Item::ShroomGreen, Magic::Nose => Item::ShroomBrown, Magic::Eyes => Item::ShroomFly, Magic::Tiny => Item::ShroomViolet }
     }
 
     pub fn name(self) -> &'static str {
-        match self { Magic::Dragon => "DRACHE", Magic::Nose => "LANGE NASE", Magic::Eyes => "GROSSE AUGEN" }
+        match self { Magic::Dragon => "DRACHE", Magic::Nose => "LANGE NASE", Magic::Eyes => "GROSSE AUGEN", Magic::Tiny => "WINZIG KLEIN" }
+    }
+
+    /// So lange wirkt er; winzig braucht man für jeden Weg länger.
+    pub fn time(self) -> f32 {
+        if self == Magic::Tiny { 60.0 } else { TRIP }
     }
 
     pub fn news(self) -> &'static str {
-        match self { Magic::Dragon => "DU BIST EIN DRACHE! SPEI FEUER! +5", Magic::Nose => "WAS FÜR EINE NASE! +5", Magic::Eyes => "SO SCHÖNE FARBEN! +5" }
+        match self { Magic::Dragon => "DU BIST EIN DRACHE! SPEI FEUER! +5", Magic::Nose => "WAS FÜR EINE NASE! +5", Magic::Eyes => "SO SCHÖNE FARBEN! +5", Magic::Tiny => "HUCH! DU BIST KLEIN WIE EIN KÄFER! +5" }
     }
 }
 
@@ -56,13 +63,18 @@ pub struct Trip {
 impl Trip {
     /// Wächst am Anfang und schrumpft am Ende (0..1).
     pub fn size(&self) -> f32 {
-        smooth(0.0, 0.7, TRIP - self.left) * smooth(0.0, 0.6, self.left)
+        smooth(0.0, 0.7, self.kind.time() - self.left) * smooth(0.0, 0.6, self.left)
     }
 }
 
 impl Player {
     pub fn magic(&self, kind: Magic) -> bool {
         self.trip.is_some_and(|t| t.kind == kind)
+    }
+
+    /// Größe der Figur, 1 ist normal
+    pub fn size(&self) -> f32 {
+        self.trip.filter(|t| t.kind == Magic::Tiny).map_or(1.0, |t| 1.0 - (1.0 - crate::ants::SMALL) * t.size())
     }
 
     /// Kann gerade Feuer speien?
@@ -187,7 +199,7 @@ mod tests {
                 let before = g.player.pos;
                 hold(&mut g, 120, Input { dir: vec2(1.0, 0.0), ..Default::default() });
                 assert_eq!(flat(g.player.pos - before).length() < 0.1, sits, "{kind:?}");
-                hold(&mut g, 120 * 11, Input::default());
+                hold(&mut g, 120 * (kind.time() as i32 - 4), Input::default());
                 assert!(g.player.trip.is_some());
                 hold(&mut g, 120 * 4, Input::default());
                 assert!(g.player.trip.is_none() && !matches!(g.player.gesture, Gesture::Lotus(_)));

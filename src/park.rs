@@ -33,6 +33,16 @@ pub enum Tour {
     Raft(crate::river::Run),
     /// In der Lore; die Fahrt führt die Höhle
     Cart,
+    /// Am Seil in der Schluchtwand
+    Rope(crate::rope::Hang),
+    /// Auf der stehenden Welle
+    Surf(crate::surf::Wave),
+    /// Auf dem mechanischen Bullen
+    Bull(crate::rodeo::Buck),
+    /// Im U-Boot
+    Sub(crate::sub::Dive),
+    /// Am Tresen der Schießbude
+    Range(crate::range::Round),
 }
 
 /// Sprung am Gummiseil: Befestigung, Richtung hinaus, Tiefe der Füße unter der Brücke.
@@ -81,16 +91,18 @@ const STEP: f32 = 0.35;
 
 impl Park {
     pub fn new(w: &World, tower: &Spot, taken: &mut Vec<Vec3>) -> Self {
-        let tramp = [3.0, 2.4, 1.9].into_iter().find_map(|r| w.free_spot(8, 15.0, r, taken));
+        // Ist nahe beim Start alles belegt, dann eben weiter draußen
+        let tramp = [3.0, 2.4, 1.9].into_iter().find_map(|r| w.free_spot(8, 15.0, r, taken)).or_else(|| w.free_spot(8, 58.0, 2.4, taken));
         taken.extend(tramp);
         // Vor der Wand muss die Schussbahn frei und halbwegs eben sein
-        let board = w.free_place(9, 14.0, 1.7, taken, |p| {
+        let fit = |p: Vec3| {
             (0..16).map(|k| Vec2::from_angle(k as f32 * TAU / 16.0)).find_map(|dir| {
                 let at = |l: f32| w.level(flat(p) - dir * l, 0.6).filter(|q| (q.y - p.y).abs() < 0.45);
                 let spot = at(7.0)?;
                 [2.0, 3.2, 4.4, 5.7, 8.0].into_iter().all(|l| at(l).is_some()).then(|| Board { pos: p, dir, spot, ball: spot + Vec3::Y * BALL, vel: Vec3::ZERO, t: None, through: false, made: [false; 3] })
             })
-        });
+        };
+        let board = [14.0, 58.0, 100.0].into_iter().find_map(|from| w.free_place(9, from, 1.7, taken, fit));
         taken.extend(board.iter().flat_map(|b| [b.pos, b.spot]));
         let slide = path().into_iter().map(|p| { let q = tower.place(p.x, p.z); vec3(q.x, WATER + p.y, q.y) }).collect();
         Self { tramp, board, slide, ..Default::default() }
@@ -226,6 +238,14 @@ impl Sports {
                 self.sink = true;
                 None
             }
+            Fun::Nest => {
+                self.crawl = true;
+                None
+            }
+            Fun::Glow => {
+                self.gleam = true;
+                None
+            }
             Fun::Mine | Fun::Maze => {
                 self.burrow = Some(fun == Fun::Mine);
                 None
@@ -322,6 +342,23 @@ fn judge(turns: u32, q: &crate::player::Stunt) -> (String, u32) {
     }
     // Kombinationen zählen mehr
     (all.join(" + "), points + 5 * (all.len() as u32).saturating_sub(1))
+}
+
+/// Dasselbe für Sprünge aus dem Lauf: vorwärts, rückwärts, seitwärts, Grätsche.
+pub fn judge_run(flips: [u32; 3], split: bool) -> (String, u32) {
+    let mut all = Vec::new();
+    for (n, name) in [(flips[0], "SALTO"), (flips[1], "RÜCKWÄRTSSALTO"), (flips[2], "SEITWÄRTSSALTO")] {
+        match n {
+            0 => {}
+            1 => all.push(name.to_string()),
+            _ => all.push(format!("{n}-FACHER {name}")), // unübersetzt
+        }
+    }
+    if split {
+        all.push("GRÄTSCHE".to_string());
+    }
+    let points = flips[0] * 3 + (flips[1] + flips[2]) * 4 + split as u32 * 2;
+    (all.join(" + "), points + 2 * (all.len() as u32).saturating_sub(1))
 }
 
 fn bounce(g: &mut Game) {
@@ -478,6 +515,11 @@ fn tour(g: &mut Game) {
             }
         }
         Some(Tour::Raft(run)) => crate::river::run(g, run),
+        Some(Tour::Rope(h)) => crate::rope::run(g, h),
+        Some(Tour::Surf(q)) => crate::surf::run(g, q),
+        Some(Tour::Bull(q)) => crate::rodeo::run(g, q),
+        Some(Tour::Sub(q)) => crate::sub::run(g, q),
+        Some(Tour::Range(q)) => crate::range::run(g, q),
         Some(Tour::Cart) | None => g.player.enter(State::Air),
     }
 }
@@ -744,6 +786,18 @@ mod tests {
             assert_eq!(g.player.state, State::Ground);
         }
         assert!(found >= 6, "nur {found} Trampoline");
+    }
+
+    /// Trampolin und Torwand finden trotz aller anderen Bauten fast überall Platz.
+    #[test]
+    fn most_worlds_have_a_park() {
+        let all: Vec<(u32, bool, bool)> = std::thread::scope(|sc| {
+            let jobs: Vec<_> = (0..3).map(|t| sc.spawn(move || (0..36).skip(t).step_by(3).map(|seed| { let g = Game::new(seed); (seed, g.things.park.tramp.is_some(), g.things.park.board.is_some()) }).collect::<Vec<_>>())).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        let (tramps, boards) = (all.iter().filter(|q| q.1).count(), all.iter().filter(|q| q.2).count());
+        println!("{tramps} Trampoline, {boards} Torwände in {} Welten, ohne Torwand: {:?}", all.len(), all.iter().filter(|q| !q.2).map(|q| q.0).collect::<Vec<_>>());
+        assert!(tramps >= 28 && boards >= 28);
     }
 
     /// Ruhig gezielt fällt der Ball in jedes der drei Löcher; daneben prallt er ab.

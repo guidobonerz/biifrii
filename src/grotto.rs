@@ -35,7 +35,7 @@ pub fn smooth(a: f32, b: f32, t: f32) -> f32 {
 }
 
 /// Glatte Kurve durch alle Punkte, `1 / fine` Meter zwischen zwei Stützstellen.
-fn curve(pts: &[Vec3], fine: f32) -> Vec<Vec3> {
+pub fn curve(pts: &[Vec3], fine: f32) -> Vec<Vec3> {
     let get = |i: i32| pts[i.clamp(0, pts.len() as i32 - 1) as usize];
     let mut dense = Vec::new();
     for i in 0..pts.len() as i32 - 1 {
@@ -99,6 +99,14 @@ pub trait Under {
     /// Feste Teile: Nummer in `parts` und Lage
     fn frames(&self, time: f32) -> Vec<(usize, Mat4)>;
     fn extras(&self, time: f32) -> Vec<(Item, Mat4)>;
+    /// Was sich schlängelt
+    fn wavy(&self, _: f32) -> Vec<crate::spine::Wavy> {
+        Vec::new()
+    }
+    /// Finsternis (0..1), in der nur noch leuchtet, was von selbst leuchtet
+    fn abyss(&self) -> f32 {
+        0.0
+    }
     fn glows(&self) -> Vec<([Vec3; 4], Glow, f32)>;
 }
 
@@ -189,6 +197,17 @@ pub enum Exit {
     Gallery,
     /// Die Stollenbahn schießt durch den Wasserfall ins Freie
     Burst,
+    /// Aus der Edelsteinhöhle ans Seil unter diesem Baumstumpf
+    Rope(usize),
+    /// Aus dem Büro zum Gullydeckel; `true`: hinausgeworfen
+    Hatch(bool),
+    /// Aus der Garage: am Steuer des U-Boots, durch den Schacht
+    Sub,
+    Dock,
+    /// Aus der Leuchthöhle in den See
+    Glow,
+    /// Aus dem Ameisenbau, noch immer winzig
+    Nest,
 }
 
 impl Grotto {

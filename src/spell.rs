@@ -3,7 +3,7 @@
 use crate::lang::{Lang, tr};
 use crate::textures::{Canvas, Rgb};
 
-const LONG: usize = 20;
+const LONG: usize = 22;
 /// Buchstabenfeld für den Controller: Tasten je Zeile
 const WIDE: i32 = 10;
 const DELETE: char = '<';
@@ -15,9 +15,59 @@ pub struct Spell {
     /// Zuletzt falsch geraten
     pub wrong: bool,
     /// Markierte Taste im Buchstabenfeld
-    key: usize,
+    pub key: usize,
     /// Die Taste, die den Zettel geöffnet hat, ist losgelassen
-    ready: bool,
+    pub ready: bool,
+    /// Rätsel an einer Kiste statt des Zauberworts, und wie oft falsch geraten wurde
+    pub quiz: Option<usize>,
+    pub tries: usize,
+}
+
+/// Rätsel auf den Zetteln in den Höhlen.
+pub const QUIZ: [[&str; 2]; 5] = [
+    ["ZWEI SCHWESTERN ERZEUGEN SICH GEGENSEITIG,", "IMMER WIEDER. WIE HEISSEN DIE BEIDEN?"],
+    ["JE MEHR ICH ESSE, DESTO GRÖSSER WERDE ICH.", "WENN ICH TRINKE, STERBE ICH."],
+    ["ICH VERSCHLINGE ALLE DINGE, NAGE AN EISEN,", "MAHLE STEINE UND TRAGE BERGE AB."],
+    ["ICH WACHSE NIE, MEINE WURZELN SIEHT NIEMAND,", "UND ICH ÜBERRAGE JEDEN BAUM."],
+    ["WAS VERDOPPELT SICH,", "WENN MAN ES TEILT?"],
+];
+
+/// Was als Lösung gilt; das erste Wort ist auch der Tipp.
+pub fn answers(k: usize, l: Lang) -> &'static [&'static str] {
+    match (k, l) {
+        (0, Lang::German) => &["TAG UND NACHT", "NACHT UND TAG", "TAG NACHT", "DER TAG UND DIE NACHT"], // unübersetzt
+        (0, Lang::English) => &["DAY AND NIGHT", "NIGHT AND DAY", "DAY NIGHT"], // unübersetzt
+        (0, Lang::French) => &["JOUR ET NUIT", "NUIT ET JOUR", "LE JOUR ET LA NUIT", "LA NUIT ET LE JOUR"], // unübersetzt
+        (0, Lang::Spanish) => &["DÍA Y NOCHE", "NOCHE Y DÍA", "EL DÍA Y LA NOCHE", "LA NOCHE Y EL DÍA"], // unübersetzt
+        (1, Lang::German) => &["FEUER", "FLAMME", "FLAMMEN"], // unübersetzt
+        (1, Lang::English) => &["FIRE", "FLAME", "FLAMES"], // unübersetzt
+        (1, Lang::French) => &["FEU", "FLAMME"], // unübersetzt
+        (1, Lang::Spanish) => &["FUEGO", "LLAMA"], // unübersetzt
+        (2, Lang::German) => &["ZEIT"], // unübersetzt
+        (2, Lang::English) => &["TIME"], // unübersetzt
+        (2, Lang::French) => &["TEMPS"], // unübersetzt
+        (2, Lang::Spanish) => &["TIEMPO"], // unübersetzt
+        (3, Lang::German) => &["BERG", "BERGE", "GEBIRGE"], // unübersetzt
+        (3, Lang::English) => &["MOUNTAIN", "MOUNTAINS"], // unübersetzt
+        (3, Lang::French) => &["MONTAGNE", "MONTAGNES"], // unübersetzt
+        (3, Lang::Spanish) => &["MONTAÑA", "MONTAÑAS", "MONTE"], // unübersetzt
+        (_, Lang::German) => &["GLÜCK", "GLUECK", "FREUDE", "LIEBE"], // unübersetzt
+        (_, Lang::English) => &["HAPPINESS", "JOY", "LUCK", "LOVE"], // unübersetzt
+        (_, Lang::French) => &["BONHEUR", "JOIE", "AMOUR"], // unübersetzt
+        (_, Lang::Spanish) => &["FELICIDAD", "ALEGRÍA", "AMOR", "DICHA"], // unübersetzt
+    }
+}
+
+/// Passt die Antwort, auch mit Artikel davor?
+pub fn solves(t: &str, k: usize, l: Lang) -> bool {
+    let first: &[&str] = match l {
+        Lang::German => &["", "DER", "DIE", "DAS", "EIN", "EINE"], // unübersetzt
+        Lang::English => &["", "THE", "A"], // unübersetzt
+        Lang::French => &["", "LE", "LA", "L", "UN", "UNE"], // unübersetzt
+        Lang::Spanish => &["", "EL", "LA", "UN", "UNA"], // unübersetzt
+    };
+    let t = core(t);
+    answers(k, l).iter().any(|a| first.iter().any(|f| t == format!("{f}{}", core(a))))
 }
 
 /// Eingaben eines Bilds beim Schreiben.
@@ -120,7 +170,8 @@ impl Spell {
         if !enter || self.text.is_empty() {
             return None;
         }
-        self.wrong = !fits(&self.text, l);
+        self.wrong = !self.quiz.map_or_else(|| fits(&self.text, l), |k| solves(&self.text, k, l));
+        self.tries += self.wrong as usize;
         Some(!self.wrong)
     }
 
@@ -128,25 +179,47 @@ impl Spell {
     pub fn draw(&self, c: &mut Canvas, time: f32, l: Lang, pad: bool) {
         const INK: Rgb = [52, 58, 104];
         const RED: Rgb = [176, 58, 50];
-        let (w, h) = (196, if pad { 146 } else { 92 });
+        let (w, h) = (if self.quiz.is_some() { 226 } else { 196 }, if pad { 146 } else { 92 });
         let (x, y) = ((c.w - w) / 2, (c.h - h) / 2 - 10);
         c.rect(x + 3, y + 3, w, h, [30, 28, 34]);
-        c.rect(x, y, w, h, [232, 228, 208]);
-        for k in 0..(h - 12) / 10 {
+        c.rect(x, y, w, h, if self.quiz.is_some() { [226, 204, 158] } else { [232, 228, 208] });
+        for k in 0..if self.quiz.is_some() { 0 } else { (h - 12) / 10 } {
             c.rect(x, y + 12 + k * 10, w, 1, [196, 206, 214]);
         }
-        c.rect(x + 12, y, 1, h, [220, 150, 146]);
         let left = x + 18;
-        c.ink(left, y + 16, 1, &tr("WIE KOMMT MAN IN ALADIN'S HÖHLE?"), INK);
-        c.ink(left, y + 26, 1, &tr("SCHREIBE ES AUF!"), INK);
+        if let Some(k) = self.quiz {
+            // Altes Papier, oben steckt der Nagel
+            for k in 0..30 {
+                let v = crate::world::hash(k, 3, 48);
+                let (a, b) = ((v % (w - 8) as u32) as i32, ((v >> 9) % (h - 8) as u32) as i32);
+                c.rect(x + 3 + a, y + 3 + b, 2, 1, [208, 184, 136]);
+                let at = if k % 2 == 0 { (x + a, if k % 4 == 0 { y } else { y + h - 2 }) } else { (if k % 4 == 1 { x } else { x + w - 2 }, y + b) };
+                c.rect(at.0, at.1, 2, 2, [30, 28, 34]);
+            }
+            c.rect(c.w / 2 - 3, y + 2, 6, 6, [92, 94, 104]);
+            c.rect(c.w / 2 - 2, y + 3, 2, 2, [186, 190, 200]);
+            c.ink(left, y + 11, 1, &tr("NUR WER KLUG IST, BEKOMMT DIE PATRONEN!"), RED);
+            for (i, t) in QUIZ[k].iter().enumerate() {
+                c.ink(left, y + 22 + 9 * i as i32, 1, &tr(t), INK);
+            }
+            if self.tries >= 2 {
+                // Mit jedem Fehlversuch ein Buchstabe mehr
+                let t: String = answers(k, l)[0].chars().take(self.tries - 1).collect();
+                c.ink(left, y + 71, 1, &tr(&format!("TIPP: ES BEGINNT MIT {t}")), INK);
+            }
+        } else {
+            c.rect(x + 12, y, 1, h, [220, 150, 146]);
+            c.ink(left, y + 16, 1, &tr("WIE KOMMT MAN IN ALADIN'S HÖHLE?"), INK);
+            c.ink(left, y + 26, 1, &tr("SCHREIBE ES AUF!"), INK);
+        }
         // Schreibzeile mit blinkendem Strich
-        c.rect(left, y + 57, LONG as i32 * 8 + 6, 1, INK);
+        c.rect(left, y + 57, (w - 32).min(LONG as i32 * 8 + 6), 1, INK);
         c.ink(left, y + 44, 2, &self.text, if self.wrong { RED } else { INK });
         if (time * 2.0).fract() < 0.6 {
             c.rect(left + self.text.chars().count() as i32 * 8, y + 43, 1, 12, INK);
         }
         if self.wrong {
-            c.ink(left, y + 64, 1, &tr("NICHTS PASSIERT. DAS IST ES NICHT."), RED);
+            c.ink(left, y + 64, 1, &tr(if self.quiz.is_some() { "DAS SCHLOSS KLEMMT. DAS WAR ES NOCH NICHT." } else { "NICHTS PASSIERT. DAS IST ES NICHT." }), RED);
         }
         if !pad {
             return;
@@ -177,6 +250,28 @@ mod tests {
         }
         assert!(!fits("", Lang::German) && !fits("SESAM", Lang::German));
         assert!(Lang::ALL.iter().all(|l| phrase(*l).chars().count() <= LONG && phrase(*l).chars().all(|c| keys(*l).contains(&c))));
+    }
+
+    /// Jedes Rätsel ist in jeder Sprache lösbar, mit und ohne Artikel; die Lösung passt nicht zu den anderen.
+    #[test]
+    fn riddles_can_be_solved() {
+        for l in Lang::ALL {
+            for k in 0..QUIZ.len() {
+                for a in answers(k, l) {
+                    assert!(a.chars().count() <= LONG + 1 && solves(&a.to_lowercase(), k, l) && a.chars().all(|c| keys(l).contains(&c)), "{a}");
+                    assert!((0..QUIZ.len()).all(|o| o == k || !solves(a, o, l)), "{a} löst mehrere");
+                }
+                assert!(!solves("", k, l) && !solves("QUARK", k, l));
+            }
+        }
+        for (t, k) in [("das Feuer", 1), ("Die Zeit", 2), ("ein Berg", 3), ("das Glück", 4), ("Tag und Nacht", 0)] {
+            assert!(solves(t, k, Lang::German), "{t}");
+        }
+        crate::lang::set(Lang::German);
+        let mut s = Spell { quiz: Some(1), text: "WASSER".into(), ..Default::default() };
+        assert_eq!(s.write(&Quill { enter: true, ..Default::default() }, Lang::German), Some(false));
+        s.text = "FEUER".into();
+        assert_eq!(s.write(&Quill { enter: true, ..Default::default() }, Lang::German), Some(true));
     }
 
     #[test]

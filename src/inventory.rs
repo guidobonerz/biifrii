@@ -60,11 +60,18 @@ pub enum Tool {
     Pot,
     Pail,
     Stool,
+    Pits,
+    Bowl,
+    Rope,
+    Egg,
+    Feed,
+    Net,
+    Shells,
 }
 
-pub const TOOLS: [Tool; 46] = [
+pub const TOOLS: [Tool; 53] = [
     Tool::Hands, Tool::Stones, Tool::Spade, Tool::Axe, Tool::Golf, Tool::Hammer, Tool::Bat, Tool::Harpoon, Tool::Rod, Tool::Camp, Tool::Saw, Tool::Can, Tool::Gun, Tool::Duck, Tool::Fish, Tool::Wood, Tool::Grate, Tool::Stick, Tool::Coin, Tool::Drink, Tool::Remote, Tool::Rockets, Tool::Matches, Tool::Ski, Tool::Sled, Tool::Knife, Tool::Machete, Tool::Bow, Tool::Flute, Tool::Salt,
-    Tool::Mud, Tool::Picker, Tool::Fruit, Tool::Fork, Tool::Band, Tool::Sling, Tool::Banger, Tool::Nuts, Tool::Icicle, Tool::Chisel, Tool::Cord, Tool::Walkman, Tool::Beans, Tool::Pot, Tool::Pail, Tool::Stool,
+    Tool::Mud, Tool::Picker, Tool::Fruit, Tool::Fork, Tool::Band, Tool::Sling, Tool::Banger, Tool::Nuts, Tool::Icicle, Tool::Chisel, Tool::Cord, Tool::Walkman, Tool::Beans, Tool::Pot, Tool::Pail, Tool::Stool, Tool::Pits, Tool::Bowl, Tool::Rope, Tool::Egg, Tool::Feed, Tool::Net, Tool::Shells,
 ];
 const COLS: i32 = 10;
 
@@ -117,6 +124,13 @@ impl Tool {
             Tool::Pot => "GIESSKANNE",
             Tool::Pail => "EIMER",
             Tool::Stool => "MELKSCHEMEL",
+            Tool::Pits => "KIRSCHKERNE",
+            Tool::Bowl => "SCHÜSSEL",
+            Tool::Rope => "KLETTERSEIL",
+            Tool::Egg => "EIER",
+            Tool::Feed => "FISCHFUTTER",
+            Tool::Net => "KESCHER",
+            Tool::Shells => "PATRONEN",
         }
     }
 
@@ -151,7 +165,7 @@ impl Tool {
             Tool::Machete => "SCHLÄGT EINEN WEG DURCHS DICKICHT.",
             Tool::Bow => "FÜR DIE ZIELSCHEIBEN AN DEN RUINEN.",
             Tool::Flute => "SPIEL SIE, WENN DU MUTIG BIST.",
-            Tool::Salt => "DAMIT GIBT DIE ZIEGE RUHE.",
+            Tool::Salt => "FÜR GEKOCHTE EIER UND FÜR DIE ZIEGE.",
             Tool::Mud => "ZUM WERFEN. NACHSCHUB GIBT ES AM SCHLAMMLOCH.",
             Tool::Picker => "HOLT ÄPFEL, BIRNEN UND PFLAUMEN VOM BAUM.",
             Tool::Fruit => "SÜSS UND SAFTIG. EINFACH AUFESSEN.",
@@ -168,6 +182,13 @@ impl Tool {
             Tool::Pot => "OHNE WASSER WÄCHST KEINE BOHNE.",
             Tool::Pail => "MIT EINEM SCHEMEL ZUSAMMEN ZUM KÜHEMELKEN.",
             Tool::Stool => "MIT EINEM EIMER ZUSAMMEN ZUM KÜHEMELKEN.",
+            Tool::Pits => "ZUM SPUCKEN. WER TRIFFT DIE SCHÜSSEL?",
+            Tool::Bowl => "SCHWIMMT AUF DEM SEE. SPUCK KIRSCHKERNE HINEIN.",
+            Tool::Rope => "ZUM ABSEILEN AM BAUMSTUMPF ÜBER DER SCHLUCHT.",
+            Tool::Egg => "ZUM WERFEN. ÜBER DEM LAGERFEUER WERDEN SIE GEKOCHT.",
+            Tool::Feed => "AUFS WASSER STREUEN, DANN KOMMEN FISCHE.",
+            Tool::Net => "HOLT FISCHE HERAUS, DIE NAH AM UFER FRESSEN.",
+            Tool::Shells => "FÜR DAS GEWEHR AN DER SCHIESSBUDE.",
         }
     }
 
@@ -219,6 +240,13 @@ impl Tool {
             Tool::Pot => Item::Pot,
             Tool::Pail => Item::Pail,
             Tool::Stool => Item::Stool,
+            Tool::Pits => Item::Cherry,
+            Tool::Bowl => Item::Bowl,
+            Tool::Rope => Item::Coil,
+            Tool::Egg => Item::Egg,
+            Tool::Feed => Item::FeedTin,
+            Tool::Net => Item::Net,
+            Tool::Shells => Item::Shell,
         }
     }
 
@@ -228,7 +256,7 @@ impl Tool {
             Tool::Axe => matches!(o, Offer::Chop(_)),
             Tool::Knife => matches!(o, Offer::Carve(..)),
             Tool::Machete => matches!(o, Offer::Hack),
-            Tool::Salt => matches!(o, Offer::Feed),
+            Tool::Salt => matches!(o, Offer::Feed | Offer::Camp(Job::Peel, _)),
             Tool::Golf => matches!(o, Offer::Putt(_)),
             Tool::Hammer => matches!(o, Offer::Smash(_, Club::Hammer) | Offer::Fun(Fun::Chip(_))),
             Tool::Icicle => matches!(o, Offer::Fun(Fun::Freeze(_))),
@@ -248,6 +276,12 @@ impl Tool {
             Tool::Beans => matches!(o, Offer::Fun(Fun::Sow(_))),
             Tool::Pot => matches!(o, Offer::Fun(Fun::Water)),
             Tool::Pail | Tool::Stool => matches!(o, Offer::Fun(Fun::Milk(_))),
+            Tool::Rope => matches!(o, Offer::Fun(Fun::Abseil(_) | Fun::Spelunk(_))),
+            Tool::Bowl => matches!(o, Offer::Fun(Fun::Dish | Fun::Regain)),
+            Tool::Egg => matches!(o, Offer::Camp(Job::Boil | Job::Peel, _) | Offer::Fun(Fun::Steal(_))),
+            Tool::Feed => matches!(o, Offer::Fun(Fun::Strew(_))),
+            Tool::Net => matches!(o, Offer::Fun(Fun::Scoop(_))),
+            Tool::Shells => matches!(o, Offer::Fun(Fun::Shoot(_))),
             Tool::Remote => matches!(o, Offer::Door(_)),
             Tool::Rockets => matches!(o, Offer::Light(_)),
             Tool::Matches => matches!(o, Offer::Light(_) | Offer::Bang(_)),
@@ -260,7 +294,7 @@ impl Tool {
 
     /// Geht immer, auch ohne Ziel vor der Figur.
     pub fn anywhere(self) -> bool {
-        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow | Tool::Mud | Tool::Fruit | Tool::Sling | Tool::Walkman)
+        matches!(self, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Ski | Tool::Sled | Tool::Flute | Tool::Bow | Tool::Mud | Tool::Fruit | Tool::Sling | Tool::Walkman | Tool::Pits | Tool::Egg)
     }
 }
 
@@ -284,6 +318,10 @@ impl Sports {
             Tool::Nuts => Some(self.nuts),
             Tool::Beans => Some(self.beans),
             Tool::Icicle => Some(self.icicles),
+            Tool::Pits => Some(self.pits),
+            Tool::Egg => Some(self.eggs),
+            Tool::Feed => Some(self.feed),
+            Tool::Shells => Some(self.shells),
             _ => None,
         }
     }
@@ -310,6 +348,9 @@ impl Sports {
             Tool::Pot => self.pot,
             Tool::Pail => self.pail,
             Tool::Stool => self.stool,
+            Tool::Bowl => self.bowl,
+            Tool::Rope => self.rope,
+            Tool::Net => self.net,
             _ => self.amount(t) != Some(0),
         }
     }
@@ -351,7 +392,7 @@ const SMALL: i32 = 22;
 fn icon(t: Tool, size: i32) -> Icon {
     let m = models::item(t.item());
     let tilt = match t {
-        Tool::Spade | Tool::Axe | Tool::Golf | Tool::Hammer | Tool::Bat | Tool::Saw | Tool::Matches | Tool::Harpoon | Tool::Rod | Tool::Stick | Tool::Picker => -0.75,
+        Tool::Spade | Tool::Axe | Tool::Golf | Tool::Hammer | Tool::Bat | Tool::Saw | Tool::Matches | Tool::Harpoon | Tool::Rod | Tool::Stick | Tool::Picker | Tool::Net => -0.75,
         Tool::Ski => 0.6,
         _ => 0.0,
     };
@@ -498,6 +539,6 @@ mod tests {
         s.coins = 2;
         s.cycle(-1);
         assert_eq!(s.tool, Tool::Coin);
-        assert_eq!((step(0, -1, 0), step(0, 0, -1), step(22, 1, 1)), (9, 40, 33));
+        assert_eq!((step(0, -1, 0), step(0, 0, -1), step(22, 1, 1)), (9, 50, 33));
     }
 }

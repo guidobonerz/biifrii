@@ -207,7 +207,7 @@ impl Things {
         if self.stones.len() >= 40 {
             self.stones.remove(0);
         }
-        self.stones.push(Stone { pos: from, vel: d / time + Vec3::Y * G * time / 2.0, life: 10.0, skips: 0, sling: true });
+        self.stones.push(Stone { pos: from, vel: d / time + Vec3::Y * G * time / 2.0, life: 10.0, skips: 0, sling: true, size: 1.0 });
     }
 
     pub fn update_stall(&mut self, w: &World, p: Vec3, dt: f32) {
@@ -274,7 +274,7 @@ mod tests {
         let at = g.things.stall.as_ref().unwrap().tins[1].pos;
         let from = g.player.pos + Vec3::Y * 1.2;
         let time = from.distance(at) / 20.0;
-        g.things.toss(from, (at - from) / time + Vec3::Y * G * time / 2.0);
+        g.things.toss(from, (at - from) / time + Vec3::Y * G * time / 2.0, 1.0);
         (0..240).for_each(|_| g.step_world(&Input::default()));
         assert!(g.things.stall.as_ref().unwrap().standing() < 10 && g.sports.points == 0);
     }

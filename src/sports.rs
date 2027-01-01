@@ -126,6 +126,8 @@ pub enum Noise {
     /// Rauschen am Wasserfall
     Rush,
     Squeak,
+    /// Hohes Fiepen der Fledermäuse
+    Chirp,
     Clang,
     Crack,
     Crash,
@@ -144,6 +146,13 @@ pub enum Noise {
     Flute,
     Bleat,
     Moo,
+    Cluck,
+    /// Quaken der Frösche
+    Croak,
+    /// Muhen von weiter weg
+    FarMoo,
+    /// Langsames Quietschen der Schranktür
+    Creak,
 }
 
 /// Was die Aktionstaste gerade bewirken würde.
@@ -266,6 +275,12 @@ const NO_BEAN: u32 = 4;
 const NO_POT: (u32, u32) = (8, 3);
 /// Eimer und Schemel; das zweite Stück kommt schneller
 const NO_MILK: (u32, u32) = (9, 5);
+/// Schüssel; schneller, sobald Kirschkerne da sind
+const NO_BOWL: (u32, u32) = (8, 4);
+const NO_ROPE: u32 = 9;
+const NO_FEED: u32 = 8;
+/// Kescher, und wenn schon Futter da ist
+const NO_NET: (u32, u32) = (10, 5);
 /// Knopfdruck am Walkman: Dauer und Klick.
 const WALKMAN: (f32, f32) = (0.7, 0.35);
 /// Zündhölzer im Gebüsch, sobald ein Böller da ist
@@ -420,6 +435,74 @@ pub struct Sports {
     pub stool: bool,
     pub milked: u32,
     no_pail: u32,
+    /// Kirschkerne im Beutel, gepflückte Kirschen, Treffer in die Schüssel
+    pub pits: u32,
+    pub cherries: u32,
+    /// Rohe Eier, je gestohlene und gegessene; das Ei in der Hand ist gesalzen
+    pub eggs: u32,
+    pub stolen: u32,
+    pub boiled: u32,
+    salted: bool,
+    pub spat: u32,
+    /// Schüssel im Gepäck; überhaupt schon gefunden
+    pub bowl: bool,
+    bowled: bool,
+    no_bowl: u32,
+    /// Kletterseil, herausgebrochene Steine (Höhle, Nummer), Ziel vom Seil aus
+    pub rope: bool,
+    no_rope: u32,
+    /// Fischfutter, Kescher; wohin er gerade taucht, ob etwas darin ist, so viele Fische damit
+    pub feed: u32,
+    no_feed: u32,
+    pub net: bool,
+    no_net: u32,
+    pub dip: Option<Vec3>,
+    pub netted: bool,
+    pub scooped: u32,
+    pub gems: Vec<(usize, usize)>,
+    /// Geöffnete Kisten in den Höhlen, Patronen, Runden an der Schießbude, Treffer und beste Runden
+    pub unlocked: Vec<usize>,
+    pub shells: u32,
+    pub rounds: u32,
+    pub shot_down: u32,
+    pub clay_best: u32,
+    pub tin_best: u32,
+    pub spelunk: Option<usize>,
+    /// Büro: gleich hinab, schon dort gewesen, Streiche, verschenkte Eier
+    pub descend: bool,
+    pub clocked: bool,
+    /// Durch die Luke in die U-Boot-Garage (true: im Boot); schon dort gewesen?
+    pub garage: Option<bool>,
+    /// Entdeckte Tiefseetiere, je Art ein Bit
+    pub deep: u32,
+    /// Leuchthöhle: gleich hineintauchen, schon besucht, Perle gefunden
+    pub gleam: bool,
+    pub gleamed: bool,
+    pub pearl: bool,
+    /// Ameisenhaufen: gleich hinein, schon besucht, Mahlzeiten der Königin
+    pub crawl: bool,
+    pub nested: bool,
+    pub fed: u32,
+    pub moored: bool,
+    /// Wurfbude: Ausschwung nach dem Wurf, Treffer insgesamt und in der besten Runde
+    pub fling: Option<(f32, bool)>,
+    pub pied: u32,
+    pub pie_best: u32,
+    /// Fertige Sandburgen
+    pub castles: u32,
+    /// So oft an ein wildes Tier herangeschlichen
+    pub stalked: u32,
+    pub pranks: u32,
+    pub bribed: u32,
+    /// Die Mumie ist schon abgewickelt
+    pub unwrapped: bool,
+    /// Gerade gezogener Stöpsel, leere Seen
+    pub pulled: Option<usize>,
+    pub drained: u32,
+    /// Restzeit: Arme oben, kauen, nach dem Spucken
+    pub grab_t: f32,
+    pub munch_t: f32,
+    pub spat_t: f32,
     no_stool: u32,
     pub sown: bool,
     pub cones: u32,
@@ -443,6 +526,15 @@ pub struct Sports {
     /// Meter auf dem Eis
     pub skated: f32,
     pub rafted: u32,
+    /// Durchfahrene Tore auf dem Wasser
+    pub gates: u32,
+    /// Ritte auf der Welle und auf dem Bullen, dazu die längsten in Sekunden
+    pub surfed: u32,
+    pub wave_best: f32,
+    pub tossed: u32,
+    pub bull_best: f32,
+    /// Ergebnis, das nach der laufenden Meldung erscheint
+    pub verdict: Option<(String, f32)>,
     /// Taucht gleich in die Höhle; war schon dort; Fahrten mit der Lore
     pub sink: bool,
     pub caved: bool,
@@ -458,6 +550,9 @@ pub struct Sports {
     sling_t: f32,
     /// Die Welt hat einen Schneeberg; die Ziege läuft hinterher
     pub snowy: bool,
+    /// Kein Baumstumpf zum Abseilen, kein Kirschbaum: Dann stecken auch Seil und Schüssel nirgends.
+    pub flat_land: bool,
+    pub no_cherry: bool,
     pub haunted: bool,
     pub runs: u32,
     pub angels: u32,
@@ -555,6 +650,7 @@ impl Sports {
         match self.act {
             Act::Putt { t, .. } => Some(power(t)),
             Act::Carry { t, .. } if t > 0.0 => Some(power(t)),
+            Act::Fun { fun: crate::fun::Fun::Spit | crate::fun::Fun::Pie(_), t } => Some(power(t)),
             _ => None,
         }
     }
@@ -582,6 +678,8 @@ impl Sports {
     /// Idealer Druck für das anvisierte Ziel, zum Anzeigen und Einrasten.
     pub fn ideal(&self, w: &World, p: &Player, things: &Things) -> Option<(f32, Vec2)> {
         let (v, dir, lim) = match self.act {
+            Act::Fun { fun: crate::fun::Fun::Spit, .. } => return crate::cherry::ideal(p, things),
+            Act::Fun { fun: crate::fun::Fun::Pie(_), .. } => return crate::booth::ideal(p, things),
             Act::Putt { id, drive: true, .. } => {
                 let b = things.ball(id)?;
                 let from = flat(b.pos);
@@ -674,6 +772,8 @@ impl Sports {
                 let from = Self::throw_from(p);
                 (1..22).map(|k| k as f32 * 0.075).map(|t| from + v * t - Vec3::Y * (G * t * t / 2.0)).take_while(|q| q.y > w.height(q.x, q.z)).collect()
             }
+            Act::Fun { fun: crate::fun::Fun::Spit, t } => crate::cherry::aim(p, things, w, power(t)),
+            Act::Fun { fun: crate::fun::Fun::Pie(_), t } => crate::booth::aim(p, things, w, power(t)),
             _ => Vec::new(),
         }
     }
@@ -699,9 +799,16 @@ impl Sports {
         if p.state == State::Slide {
             return Some(Offer::Unstrap);
         }
-        let all = self.choices(p, things, w);
+        let mut all = self.choices(p, things, w);
+        if p.magic(Magic::Tiny) {
+            // Was man bei sich trägt, ist mitgeschrumpft; alles andere ringsum ist viel zu groß
+            all.retain(|o| matches!(o, Offer::Fun(crate::fun::Fun::Nest)));
+            let own = matches!(self.tool, Tool::Stones | Tool::Spade | Tool::Gun | Tool::Drink | Tool::Flute | Tool::Walkman);
+            let ready = p.state == State::Ground || (p.state == State::Air && matches!(self.tool, Tool::Stones | Tool::Gun));
+            return all.first().copied().or((own && ready && matches!(self.act, Act::None)).then_some(Offer::Use(self.tool)));
+        }
         // Einsteigen geht immer vor, dann der gewählte Gegenstand, dann was sonst passt
-        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_) | Offer::Zip | Offer::Nibble(_) | Offer::Fun(crate::fun::Fun::Raft | crate::fun::Fun::Cave | crate::fun::Fun::Mine | crate::fun::Fun::Maze | crate::fun::Fun::Water | crate::fun::Fun::Rug | crate::fun::Fun::Milk(_)))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
+        if let Some(o) = all.iter().find(|o| matches!(o, Offer::Board(_) | Offer::Play | Offer::Lift | Offer::Feed | Offer::Cache(_) | Offer::Hack | Offer::Tip(_) | Offer::Mount(_) | Offer::Zip | Offer::Nibble(_) | Offer::Fun(crate::fun::Fun::Raft | crate::fun::Fun::Cave | crate::fun::Fun::Glow | crate::fun::Fun::Nest | crate::fun::Fun::Mine | crate::fun::Fun::Maze | crate::fun::Fun::Water | crate::fun::Fun::Rug | crate::fun::Fun::Milk(_) | crate::fun::Fun::Regain | crate::fun::Fun::Pull(_) | crate::fun::Fun::Abseil(_) | crate::fun::Fun::Spelunk(_) | crate::fun::Fun::Surf | crate::fun::Fun::Bull | crate::fun::Fun::Steal(_) | crate::fun::Fun::Scoop(_) | crate::fun::Fun::Office))).or_else(|| all.iter().find(|o| self.tool.fits(o))) {
             return Some(*o);
         }
         if self.tool == Tool::Harpoon && p.state == State::Swim && matches!(self.act, Act::None) {
@@ -727,7 +834,7 @@ impl Sports {
         let q = flat(p.pos) + p.face * 1.25;
         let at = vec3(q.x, w.height(q.x, q.y), q.y);
         let free = things.camps.iter().all(|c| c.pos.distance(at) > 3.0) && things.support(at).is_none_or(|y| y <= at.y);
-        (free && at.y > WATER + 0.2 && (at.y - p.pos.y).abs() < 0.5 && w.slope(q.x, q.y, 0.5).length() < 0.45).then_some(at)
+        (free && at.y > w.water(q.x, q.y) + 0.2 && (at.y - p.pos.y).abs() < 0.5 && w.slope(q.x, q.y, 0.5).length() < 0.45).then_some(at)
     }
 
     /// Angelt gerade: Hat schon einer angebissen?
@@ -785,9 +892,12 @@ impl Sports {
             }
         if matches!(self.act, Act::None) && p.state == State::Ground
             && let Some(i) = Self::camp_near(p, things)
-            && let Ok(job) = things.camps[i].next(self.wood, self.fish, self.grate || self.sticks > 0) {
+            && let Ok(job) = things.camps[i].next(self.wood, if self.tool == Tool::Egg && self.eggs > 0 { 0 } else { self.fish }, self.grate || self.sticks > 0, self.eggs) {
                 out.insert(0, Offer::Camp(job, i));
             }
+        if matches!(self.act, Act::None) {
+            crate::rope::offers(self, p, things, &mut out);
+        }
         if !matches!(self.act, Act::None) || !matches!(p.state, State::Ground | State::Swim) {
             return out;
         }
@@ -837,7 +947,7 @@ impl Sports {
             if self.rockets > 0 && self.matches > 0 {
                 let q = flat(p.pos) + p.face * 0.75;
                 let h = w.height(q.x, q.y);
-                if h > WATER + 0.05 && (h - p.pos.y).abs() < 0.6 {
+                if h > w.water(q.x, q.y) + 0.05 && (h - p.pos.y).abs() < 0.6 {
                     out.push(Offer::Light(vec3(q.x, h, q.y)));
                 }
             }
@@ -890,9 +1000,22 @@ impl Sports {
             crate::river::offers(p, things, w, &mut out);
             crate::grotto::offers(p, w, &mut out);
             crate::mine::offers(p, w, &mut out);
+            crate::cherry::offers(self, p, things, w, &mut out);
+            crate::plug::offers(p, things, w, &mut out);
+            crate::surf::offers(p, things, &mut out);
+            crate::rodeo::offers(p, things, &mut out);
+            crate::booth::offers(p, things, &mut out);
+            crate::range::offers(self, p, things, &mut out);
+            crate::sub::offers(p, things, &mut out);
+            crate::glow::offers(p, things, &mut out);
+            crate::ants::offers(p, things, &mut out);
             if p.state == State::Ground {
                 crate::vine::offers(self, p, things, w, &mut out);
                 crate::milk::offers(self, p, things, w, &mut out);
+                crate::hen::offers(self, p, things, &mut out);
+                crate::office::offers(p, things, &mut out);
+                crate::castle::offers(p, things, w, &mut out);
+                crate::bait::offers(self, p, things, w, &mut out);
             }
         }
         if let Some(i) = ride {
@@ -968,7 +1091,7 @@ impl Sports {
         self.no_knife += !self.knife as u32;
         self.no_machete += !self.machete as u32;
         self.no_bow += !self.bow as u32;
-        self.no_salt += (self.haunted && self.salt == 0) as u32;
+        self.no_salt += ((self.haunted || self.eggs > 0) && self.salt == 0) as u32;
         self.no_picker += !self.picker as u32;
         self.no_band += !(self.band || self.sling) as u32;
         self.no_banger += (self.bangers == 0) as u32;
@@ -980,6 +1103,10 @@ impl Sports {
         self.no_pot += !self.pot as u32;
         self.no_pail += !self.pail as u32;
         self.no_stool += !self.stool as u32;
+        self.no_bowl += !self.bowled as u32;
+        self.no_rope += !self.rope as u32;
+        self.no_feed += (self.feed == 0) as u32;
+        self.no_net += !self.net as u32;
         let late = |other: bool| if other { NO_MILK.1 } else { NO_MILK.0 };
         let needed = self.beans > 0 || self.sown;
         let text = if !self.pot && ((luck >> 15).is_multiple_of(8) || self.no_pot >= if needed { NO_POT.1 } else { NO_POT.0 }) {
@@ -993,6 +1120,18 @@ impl Sports {
             self.stool = true;
             self.no_pail = 0;
             if self.pail { "SCHEMEL GEFUNDEN! JETZT KANNST DU KÜHE MELKEN." } else { "SCHEMEL GEFUNDEN! FEHLT NOCH EIN EIMER." }
+        } else if !self.bowled && !self.no_cherry && ((luck >> 18).is_multiple_of(8) || self.no_bowl >= if self.pits > 0 { NO_BOWL.1 } else { NO_BOWL.0 }) {
+            (self.bowl, self.bowled) = (true, true);
+            if self.pits > 0 { "SCHÜSSEL GEFUNDEN! SETZ SIE AUFS WASSER." } else { "SCHÜSSEL GEFUNDEN! JETZT BRAUCHST DU KIRSCHKERNE." }
+        } else if !self.rope && !self.flat_land && ((luck >> 20).is_multiple_of(9) || self.no_rope >= NO_ROPE) {
+            self.rope = true;
+            "KLETTERSEIL GEFUNDEN! SUCH EINEN STUMPF AN EINER SCHLUCHT."
+        } else if self.feed == 0 && ((luck >> 21).is_multiple_of(8) || self.no_feed >= NO_FEED) {
+            (self.feed, self.no_feed) = (crate::bait::TIN, 0);
+            "FISCHFUTTER GEFUNDEN! STREU ES AUFS WASSER."
+        } else if !self.net && ((luck >> 9).is_multiple_of(10) || self.no_net >= if self.feed > 0 { NO_NET.1 } else { NO_NET.0 }) {
+            self.net = true;
+            if self.feed > 0 { "KESCHER GEFUNDEN! LOCK DIE FISCHE MIT FUTTER." } else { "KESCHER GEFUNDEN! JETZT FEHLT NUR FISCHFUTTER." }
         } else if !self.knife && ((luck >> 19).is_multiple_of(5) || self.no_knife >= NO_KNIFE) {
             self.knife = true;
             "MESSER GEFUNDEN!"
@@ -1204,14 +1343,14 @@ impl Sports {
         let here = flat(p.pos);
         if self.ducks > 0 {
             // Freies Wasser vor der Figur
-            let spot = [0.8, 1.2, 1.7].into_iter().map(|d| here + p.face * d).find(|q| w.height(q.x, q.y) < WATER - 0.25);
-            if let Some(q) = spot.filter(|_| p.pos.y < WATER + 0.9) {
-                return Some(Offer::Float(vec3(q.x, WATER, q.y)));
+            let spot = [0.8, 1.2, 1.7].into_iter().map(|d| here + p.face * d).find(|q| w.height(q.x, q.y) < w.water(q.x, q.y) - 0.25);
+            if let Some(q) = spot.filter(|q| p.pos.y < w.water(q.x, q.y) + 0.9) {
+                return Some(Offer::Float(vec3(q.x, w.water(q.x, q.y), q.y)));
             }
         }
         let near = |d: &Duck| flat(d.pos).distance(here);
         let (i, _) = things.ducks.iter().enumerate().filter(|(_, d)| d.afloat && d.fly.is_none() && near(d) < 1.7).min_by(|a, b| near(a.1).total_cmp(&near(b.1)))?;
-        ((p.pos.y - WATER).abs() < 1.6).then_some(Offer::Fetch(i))
+        ((p.pos.y - things.ducks[i].pos.y).abs() < 1.6).then_some(Offer::Fetch(i))
     }
 
     /// Enten an Land nimmt die Figur im Vorbeilaufen mit.
@@ -1424,13 +1563,14 @@ impl Sports {
             return;
         }
         self.gun_t = RELOAD;
-        let chest = p.pos + Vec3::Y * 1.12;
+        let size = p.size();
+        let chest = p.pos + Vec3::Y * 1.12 * size;
         let d = self.aim_gun(chest, p, things, w);
         if input.dir.length() < 0.2 {
             p.face = flat(d).normalize_or(p.face);
         }
         self.shots += 1;
-        things.shoot(chest + d * 0.45, d, hash(self.shots as i32, 5, 5) as usize % COLORS);
+        things.shoot(chest + d * 0.45 * size, d, hash(self.shots as i32, 5, 5) as usize % COLORS, size);
         self.noises.push(Noise::Pop);
     }
 
@@ -1444,6 +1584,7 @@ impl Sports {
         if p.magic(Magic::Eyes) && p.state == State::Ground && matches!(self.act, Act::None) {
             *input = Input::default();
         }
+        self.grab(p, things, input);
         // Gegenstände ohne festes Ziel wirken wie ihre eigene Taste
         if !self.owns(self.tool) {
             self.tool = Tool::Hands;
@@ -1474,9 +1615,12 @@ impl Sports {
             self.stone_t = STONE.0;
         } else if before > STONE.1 && self.stone_t <= STONE.1 {
             let d = p.face;
-            let from = p.pos + vec3(d.x * 0.45, 1.5, d.y * 0.45);
-            let h = d * STONE.2 * STONE.3.cos() + flat(p.vel) * 0.5;
-            things.toss(from, vec3(h.x, STONE.2 * STONE.3.sin(), h.y));
+            // Winzlinge werfen Körnchen, und die fliegen nicht weit
+            let size = p.size();
+            let from = p.pos + vec3(d.x * 0.45, 1.5, d.y * 0.45) * size;
+            let fast = STONE.2 * size.sqrt();
+            let h = d * fast * STONE.3.cos() + flat(p.vel) * 0.5;
+            things.toss(from, vec3(h.x, fast * STONE.3.sin(), h.y), size);
         }
         self.fire(p, things, w, input, dt);
         if matches!(self.act, Act::Fun { .. }) {
@@ -1495,10 +1639,21 @@ impl Sports {
         let released = !input.act && self.held_before;
         self.held_before = input.act;
 
+        if pressed {
+            // Aktion beendet den Ritt
+            match &mut p.tour {
+                Some(crate::park::Tour::Surf(q)) => q.quit = true,
+                Some(crate::park::Tour::Bull(q)) => q.quit = true,
+                Some(crate::park::Tour::Sub(q)) => q.quit = true,
+                Some(crate::park::Tour::Range(q)) => q.fire = q.cool <= 0.0,
+                _ => {}
+            }
+        }
         if pressed && p.state == State::Fly {
             p.bail(w, things);
         }
         self.snowy = w.places().hill.is_some();
+        (self.flat_land, self.no_cherry) = (things.ledges.is_empty(), things.cherry.is_none());
         self.haunted = things.goat.as_ref().is_some_and(|q| q.follows());
         if pressed && let Some(crate::park::Tour::Bungee(d)) = &mut p.tour {
             d.reel = true;
@@ -1538,7 +1693,7 @@ impl Sports {
             }
         }
         // Wasser wäscht den Schlamm ab
-        if p.muddy && p.ride.is_none() && (p.state == State::Swim || p.pos.y < WATER - 0.35) {
+        if p.muddy && p.ride.is_none() && (p.state == State::Swim || p.pos.y < w.water(p.pos.x, p.pos.z) - 0.35) {
             p.muddy = false;
             self.message = Some(("WIEDER SAUBER!".to_string(), 1.8));
         }
@@ -1593,9 +1748,9 @@ impl Sports {
 
         // Graben geht jederzeit auf festem Boden, ein getragener Ball wird dafür abgelegt
         if input.dig && p.state == State::Ground && matches!(self.act, Act::None | Act::Carry { t: 0.0, .. }) {
-            let q = flat(p.pos) + p.face * 0.8;
+            let q = flat(p.pos) + p.face * 0.8 * p.size();
             let at = vec3(q.x, w.height(q.x, q.y), q.y);
-            if at.y > WATER + 0.02 && (at.y - p.pos.y).abs() < 0.8 && w.slope(q.x, q.y, 0.4).length() < STEEP {
+            if at.y > w.water(q.x, q.y) + 0.02 && (at.y - p.pos.y).abs() < 0.8 && w.slope(q.x, q.y, 0.4).length() < STEEP {
                 if let Act::Carry { id, .. } = self.act {
                     self.drop(things, id);
                 }
@@ -1612,7 +1767,16 @@ impl Sports {
                 }
                 if t < DIG.2 && next >= DIG.2 {
                     self.dirt = Some((at, true));
-                    if let Some(hole) = things.dig(at) {
+                    let size = p.size();
+                    let hole = things.dig(at, size);
+                    if size < 0.5 {
+                        // In ein Loch wie ein Fingerhut passt kein Schatz, höchstens ein Körnchen
+                        if hole.is_some_and(|q| hash((q.x * 50.0) as i32, (q.z * 50.0) as i32, 78).is_multiple_of(3)) {
+                            self.points += 1;
+                            self.noises.push(Noise::Coin);
+                            self.message = Some(("EIN GOLDKÖRNCHEN! +1".to_string(), 2.0));
+                        }
+                    } else if let Some(hole) = hole {
                         self.holes += 1;
                         self.dry += 1;
                         let luck = hash((hole.x * 10.0) as i32, (hole.z * 10.0) as i32, 77 + self.holes);
@@ -1643,7 +1807,7 @@ impl Sports {
                     }
                 }
             }
-            Act::None if pressed && matches!(p.state, State::Ground | State::Swim | State::Drive | State::Slide) => {
+            Act::None if pressed && matches!(p.state, State::Ground | State::Swim | State::Drive | State::Slide) || (pressed && matches!(p.tour, Some(crate::park::Tour::Rope(_)))) => {
                 match self.offer(p, things, w) {
                     Some(Offer::Putt(id)) => {
                         let pos = things.ball(id).map_or(p.pos, |b| b.pos);
@@ -1718,7 +1882,7 @@ impl Sports {
                             if things.camps.len() >= 8 {
                                 things.camps.remove(0);
                             }
-                            things.camps.push(Camp { pos: at, stones: 0, wood: false, burn: 0.0, fish: None, rack: Rack::Grate });
+                            things.camps.push(Camp { pos: at, stones: 0, wood: false, burn: 0.0, fish: None, rack: Rack::Grate, pot: None });
                             self.act = Act::Camp { job: Job::Ring, camp: things.camps.len() - 1, t: 0.0 };
                         }
                     }
@@ -1782,6 +1946,8 @@ impl Sports {
                     Some(Offer::Bang(i)) => self.act = Act::Fuse { at: things.pats[i].pos, t: 0.0 },
                     Some(Offer::Use(Tool::Mud)) => self.act = Act::Muck { t: 0.0 },
                     Some(Offer::Use(Tool::Fruit)) => self.act = Act::Snack { t: 0.0 },
+                    Some(Offer::Use(Tool::Egg)) => self.act = Act::Fun { fun: crate::fun::Fun::Lob, t: 0.0 },
+                    Some(Offer::Use(Tool::Pits)) => self.act = Act::Fun { fun: crate::fun::Fun::Spit, t: 0.0 },
                     Some(Offer::Use(Tool::Sling)) => {
                         if let Some(q) = crate::cans::target(p, things) {
                             p.face = flat(q - p.pos).normalize_or(p.face);
@@ -1936,7 +2102,7 @@ impl Sports {
             }
             Act::Camp { job, camp, t } => {
                 let next = t + dt;
-                let (long, ready) = match job { Job::Ring => (2.6, 2.5), Job::Stack => (1.3, 0.7), Job::Kindle => (2.0, 1.7), Job::Grill => (1.1, 0.6), Job::Eat => (1.8, 1.4) };
+                let (long, ready) = match job { Job::Ring => (2.6, 2.5), Job::Stack => (1.3, 0.7), Job::Kindle => (2.0, 1.7), Job::Grill => (1.1, 0.6), Job::Eat => (1.8, 1.4), Job::Boil => (1.3, 0.7), Job::Peel => (2.6, 2.0) };
                 self.act = if next < long { Act::Camp { job, camp, t: next } } else { Act::None };
                 let hit = t < ready && next >= ready;
                 let c = &mut things.camps[camp];
@@ -1971,6 +2137,29 @@ impl Sports {
                             self.sticks -= 1;
                         }
                         self.noises.push(Noise::Fizz);
+                    }
+                    Job::Boil if hit => {
+                        let n = self.eggs.min(crate::hen::KETTLE);
+                        self.eggs -= n;
+                        c.pot = Some((n, 0.0));
+                        self.noises.push(Noise::Plosh);
+                    }
+                    Job::Peel => {
+                        // Erst salzen, dann hineinbeißen
+                        if t == 0.0 {
+                            self.salted = self.salt > 0;
+                            self.noises.push(Noise::Crack);
+                        }
+                        if self.salted && t < 0.9 && next >= 0.9 {
+                            self.salt -= 1;
+                        }
+                        if hit {
+                            c.pot = c.pot.filter(|q| q.0 > 1).map(|q| (q.0 - 1, q.1));
+                            self.boiled += 1;
+                            self.points += if self.salted { 25 } else { 10 };
+                            self.noises.push(Noise::Found);
+                            self.message = Some((if self.salted { "LECKER, MIT SALZ! +25" } else { "ETWAS FAD. MIT SALZ SCHMECKT ES BESSER. +10" }.to_string(), 2.6));
+                        }
                     }
                     Job::Eat => {
                         c.fish = None;
@@ -2445,7 +2634,7 @@ impl Sports {
                     self.noises.push(Noise::Crack);
                 }
                 if t < NIBBLE.1 && next >= NIBBLE.1 && let Some(kind) = things.eat_fungus(at) {
-                    p.trip = Some(crate::fungus::Trip { kind, left: crate::fungus::TRIP });
+                    p.trip = Some(crate::fungus::Trip { kind, left: kind.time() });
                     self.points += 5;
                     self.message = Some((kind.news().to_string(), 2.8));
                     self.act = Act::None;
@@ -2616,6 +2805,10 @@ impl Sports {
             Act::Feed { t } => Gesture::Feed(t / FEED),
             Act::Sling { t } => Gesture::Sling((t / crate::cans::DRAW).min(1.0)),
             _ if self.sling_t > 0.0 => Gesture::Sling(-self.sling_t),
+            Act::None if self.grab_t > 0.0 && p.state == State::Air => Gesture::Grab,
+            Act::None if self.munch_t > 0.0 && matches!(p.state, State::Air | State::Ground) => Gesture::Munch(1.0 - self.munch_t / crate::cherry::MUNCH),
+            Act::None if let Some((t, pie)) = self.fling && p.state == State::Ground => Gesture::Pie(1.0 - 0.58 * t / crate::booth::FLING, pie),
+            Act::None if self.spat_t > 0.0 && p.state == State::Ground => Gesture::Spit(-1.0 + self.spat_t / crate::cherry::RECOIL),
             Act::Scoop { t, .. } => Gesture::Work(t / SCOOP.0),
             Act::Muck { t } => Gesture::Muck(t / MUCK.0),
             Act::Wallow { t, .. } if t < WALLOW.1 + 0.2 => Gesture::Angel(0.35 + 0.3 * (t * 7.0).sin()),
@@ -2632,6 +2825,7 @@ impl Sports {
             Act::Chop { t, .. } => Gesture::Chop(t / SWING),
             Act::Pick { t, .. } => Gesture::Pick(t / PICK),
             Act::Dig { t, .. } => Gesture::Dig(t / DIG.0),
+            Act::Fun { fun: fun @ crate::fun::Fun::Scoop(_), t } => crate::bait::gesture(fun, t, self.netted),
             Act::Fun { fun, t } => fun.gesture(t),
             Act::Smash { club: Club::Hammer, t, .. } => Gesture::Hammer(t / SMASH.0),
             Act::Smash { t, .. } => Gesture::Bat(t / SMASH.0),
@@ -2646,6 +2840,7 @@ impl Sports {
             Act::Angle { t, .. } => Gesture::Angle(t),
             Act::Reel { .. } => Gesture::Angle(0.4),
             Act::Camp { job: Job::Eat, t, .. } => Gesture::Eat(t / 1.8),
+            Act::Camp { job: Job::Peel, t, .. } => Gesture::Peel(t / 2.6, self.salted),
             Act::Camp { job, t, .. } => Gesture::Work(if matches!(job, Job::Ring | Job::Kindle) { 0.3 + 0.12 * (t * 9.0).sin() } else { t / 1.3 }),
             _ if self.tool == Tool::Harpoon && p.deep => Gesture::Spear(0.0),
             Act::Drink { t } => Gesture::Drink(t / DRINK.0),
@@ -2719,7 +2914,8 @@ impl Sports {
             match things.ball_mut(id) {
                 Some(b) if !b.scored => {
                     let far = flat(b.pos).distance(from);
-                    let wet = w.height(b.pos.x, b.pos.z) < WATER && b.pos.y < WATER + b.r;
+                    let level = w.water(b.pos.x, b.pos.z);
+                    let wet = w.height(b.pos.x, b.pos.z) < level && b.pos.y < level + b.r;
                     if wet && flat(b.vel).length() < 3.0 {
                         // Wasserhindernis: zurück an den Abschlagsort
                         b.pos = vec3(from.x, w.height(from.x, from.y) + b.r, from.y);

@@ -385,18 +385,45 @@ pub fn atlas() -> Canvas {
     c
 }
 
+/// Farbton (0..6, rot = 0), Sättigung, größter und kleinster Farbanteil.
+fn hue([r, g, b]: [f32; 3]) -> (f32, f32, f32, f32) {
+    let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+    let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
+    let hue = if hi == lo { 0.0 } else if hi == r { (g - b) / (hi - lo) } else if hi == g { 2.0 + (b - r) / (hi - lo) } else { 4.0 + (r - g) / (hi - lo) };
+    (hue, sat, hi, lo)
+}
+
+/// Gehört dieses Pixel der ursprünglichen Figurentextur zum Haar?
+fn is_hair(c: [f32; 3]) -> bool {
+    let (hue, sat, hi, _) = hue(c);
+    (0.22..0.85).contains(&hue) && sat > 0.55 && hi > 0.62
+}
+
+/// Stellen mitten im Haar der Figurentextur, von dunklen zu hellen Strähnen. Damit werden die Zöpfe bemalt.
+pub fn strands(px: &[u8], w: usize) -> Vec<macroquad::math::Vec2> {
+    let px = px.as_chunks::<4>().0;
+    let h = px.len() / w;
+    let hair: Vec<bool> = px.iter().map(|p| is_hair([0, 1, 2].map(|k| p[k] as f32 / 255.0))).collect();
+    let inner = |i: usize| {
+        let (x, y) = (i % w, i / w);
+        x > 1 && y > 1 && x + 2 < w && y + 2 < h && (y - 2..=y + 2).all(|y| hair[y * w + x - 2..=y * w + x + 2].iter().all(|q| *q))
+    };
+    let mut at: Vec<usize> = (0..px.len()).filter(|i| hair[*i] && inner(*i)).collect();
+    at.sort_by_key(|i| px[*i][..3].iter().map(|v| *v as u32).sum::<u32>());
+    // Die Ausreißer an beiden Enden bleiben weg
+    (0..8).filter_map(|k| at.get(at.len() * (20 + 8 * k) / 100)).map(|i| macroquad::math::vec2(((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32)).collect()
+}
+
 /// Dieselbe Figurentextur für das Mädchen: rotbraunes Haar, violette Jacke, gelbes Tuch.
 pub fn girl(px: &[u8]) -> Vec<u8> {
     px.as_chunks::<4>().0.iter().flat_map(|p| {
         let [r, g, b] = [0, 1, 2].map(|k| p[k] as f32 / 255.0);
-        let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
-        let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
-        let hue = if hi == lo { 0.0 } else if hi == r { (g - b) / (hi - lo) } else if hi == g { 2.0 + (b - r) / (hi - lo) } else { 4.0 + (r - g) / (hi - lo) };
+        let (hue, sat, hi, lo) = hue([r, g, b]);
         let c = if (2.4..4.2).contains(&hue) && sat > 0.25 {
             [hi * 1.12, lo + (hi - lo) * 0.30, hi * 1.28]
         } else if hue < 0.22 && sat > 0.62 && hi > 0.45 {
             [hi * 1.12, hi * 0.86, lo + 0.12]
-        } else if (0.22..0.85).contains(&hue) && sat > 0.55 && hi > 0.62 {
+        } else if is_hair([r, g, b]) {
             [r * 0.70, g * 0.56, b * 0.72]
         } else {
             [r, g, b]

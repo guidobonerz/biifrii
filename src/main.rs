@@ -4,6 +4,7 @@ mod arcade;
 mod archery;
 mod bird;
 mod canopy;
+mod cherry;
 mod cans;
 mod drive;
 mod fireworks;
@@ -12,6 +13,12 @@ mod cow;
 mod den;
 mod goat;
 mod help;
+mod hen;
+mod flitter;
+mod tarn;
+mod parkour;
+mod pal;
+mod geode;
 mod grotto;
 mod hero;
 mod fishing;
@@ -23,6 +30,8 @@ mod inventory;
 mod lang;
 mod mess;
 mod mine;
+mod mummy;
+mod office;
 mod models;
 mod milk;
 mod minigolf;
@@ -32,17 +41,38 @@ mod paint;
 mod park;
 mod pick;
 mod player;
+mod plug;
 mod relics;
 mod river;
 mod render;
+mod rope;
+mod bait;
+mod booth;
+mod chest;
+mod range;
+mod sub;
+mod canal;
+mod castle;
+mod regatta;
+mod rodeo;
+mod surf;
 mod setup;
 mod shots;
 mod spell;
 mod sports;
+mod tendril;
 mod textures;
 mod things;
 mod title;
 mod vine;
+mod wild;
+mod spine;
+mod abyss;
+mod ants;
+mod fauna;
+mod glow;
+mod buzz;
+mod tiny;
 mod world;
 
 use drive::Ride;
@@ -102,6 +132,68 @@ fn guides(c: &mut Canvas, g: &Game) {
 }
 
 /// Schilder zu Garage, Buggy, Boot und Sprungturm, zur Höhle erst mit einem Spielmodul. Bekannte Orte nur noch in der Nähe.
+/// Nächstes Tor im Boot, Zeit auf der Welle, Zeit und Gleichgewicht auf dem Bullen.
+fn rides(c: &mut Canvas, g: &Game, pad: bool) {
+    const GOLD: [u8; 3] = [255, 226, 96];
+    const WHITE: [u8; 3] = [255, 252, 240];
+    if regatta::sailing(g) && let Some(r) = &g.things.regatta {
+        let k = r.next();
+        let at = r.gates[k].pos;
+        let d = vec2(at.x - g.player.pos.x, at.y - g.player.pos.z).length() as i32;
+        let (q, seen) = render::project(g, vec3(at.x, world::WATER + 4.6, at.y), c.w as f32, c.h as f32);
+        let t = lang::tr(&format!("TOR {} VON {}", k + 1, r.gates.len())).to_string() + &format!(" {d}M");
+        let wide = t.chars().count() as i32 * 4 + 3;
+        let (x, y) = ((q.x as i32).clamp(wide / 2 + 10, c.w - wide / 2 - 10), if seen { (q.y as i32).clamp(24, c.h - 60) } else { c.h / 2 });
+        c.rect(x - wide / 2 - 1, y - 2, wide, 9, [24, 26, 44]);
+        c.raw(x - wide / 2 + 1, y, 1, &t, GOLD);
+        if !seen {
+            let side = if x < c.w / 2 { -1 } else { 1 };
+            for k in 0..4 {
+                c.rect(x + side * (wide / 2 + 2 + k), y - 1 + k, 1, 7 - 2 * k, GOLD);
+            }
+        }
+        if k > 0 {
+            c.text_center(14, 2, &format!("{} SEKUNDEN", r.t as i32), WHITE);
+        }
+    }
+    let (t, best) = match g.player.tour {
+        Some(park::Tour::Surf(q)) => (q.t, g.sports.wave_best),
+        Some(park::Tour::Bull(q)) => (q.t, g.sports.bull_best),
+        _ => return,
+    };
+    c.text_center(14, 3, &format!("{} SEKUNDEN", t as i32), if best > 0.0 && t > best { GOLD } else { WHITE });
+    if best > 0.0 {
+        c.text_center(34, 1, &format!("REKORD: {} SEKUNDEN", best as i32), WHITE);
+    }
+    if let Some(park::Tour::Bull(q)) = g.player.tour {
+        // Übergewicht aus Sicht der Kamera: Der Punkt muss in der Mitte bleiben
+        let (x, y) = (c.w / 2, c.h - 62);
+        for (r, col) in [(25, [24, 26, 44]), (23, [230, 84, 64]), (16, [240, 190, 70]), (8, [110, 200, 90])] {
+            for dy in -r..=r {
+                let w = ((r * r - dy * dy) as f32).sqrt() as i32;
+                c.rect(x - w, y + dy, 2 * w + 1, 1, col);
+            }
+        }
+        let (a, b) = (q.off.dot(g.cam.right()), q.off.dot(g.cam.forward()));
+        let (a, b) = (x + (a * 22.0) as i32, y - (b * 22.0) as i32);
+        c.rect(a - 3, b - 3, 7, 7, [24, 26, 44]);
+        c.rect(a - 2, b - 2, 5, 5, WHITE);
+        // Kraft zum Festklammern
+        c.rect(x + 30, y - 21, 7, 43, [24, 26, 44]);
+        let k = (41.0 * (q.grip / rodeo::GRIP).clamp(0.0, 1.0)) as i32;
+        c.rect(x + 31, y + 21 - k, 5, k, [134, 214, 236]);
+    }
+    if t < 7.0 {
+        let text = match (g.player.tour, pad) {
+            (Some(park::Tour::Surf(_)), true) => "STICK: LENKEN   A: SPRINGEN   X: ENDE",
+            (Some(park::Tour::Surf(_)), false) => "WASD: LENKEN   LEERTASTE: SPRINGEN   F: ENDE",
+            (_, true) => "STICK: GEGENSTEUERN   A HALTEN: FESTKLAMMERN",
+            (_, false) => "WASD: GEGENSTEUERN   LEERTASTE HALTEN: KLAMMERN",
+        };
+        c.text_center(c.h - 26, 1, text, WHITE);
+    }
+}
+
 fn signs(c: &mut Canvas, g: &Game) {
     let p = g.player.pos;
     let q = g.world.places();
@@ -139,6 +231,42 @@ fn signs(c: &mut Canvas, g: &Game) {
     }
     if let Some(q) = g.things.gelato.as_ref().filter(|q| q.pos.distance(p) < 60.0) {
         list.push(("EISAUTOMAT", q.pos + Vec3::Y * 3.0, false));
+    }
+    for (k, q) in g.things.ledges.iter().enumerate().filter(|(_, q)| q.stump.distance(p) < 60.0) {
+        list.push(("SCHLUCHT ZUM ABSEILEN", q.stump + Vec3::Y * 2.2, s.gems.iter().any(|t| t.0 == k)));
+    }
+    if let Some(q) = g.things.surf.as_ref().filter(|q| !matches!(g.player.tour, Some(park::Tour::Surf(_))) && q.spot.pos.distance(p) > 14.0) {
+        list.push(("SURFBECKEN", q.spot.pos + Vec3::Y * 4.0, s.surfed > 0));
+    }
+    if let Some(q) = g.things.rodeo.as_ref().filter(|_| g.player.tour.is_none()) {
+        list.push(("BULLENREITEN", q.spot.pos + Vec3::Y * 4.0, s.tossed > 0));
+    }
+    if let Some(q) = g.things.range.as_ref().filter(|q| g.player.tour.is_none() && q.spot.pos.distance(p) < 130.0) {
+        list.push(("SCHIESSBUDE", q.spot.pos + Vec3::Y * 4.4, s.shot_down > 0));
+    }
+    if let Some(q) = g.things.booth.as_ref().filter(|q| q.spot.pos.distance(p) < 130.0) {
+        list.push(("TORTENWERFEN", q.spot.pos + Vec3::Y * 5.0, s.pied > 0));
+    }
+    if let Some(d) = g.things.dock.as_ref().filter(|_| !matches!(g.player.tour, Some(park::Tour::Sub(_)))) {
+        if let Some((q, _)) = d.sub.filter(|q| q.0.distance(p) < 120.0) {
+            list.push(("U-BOOT", vec3(q.x, world::WATER + 1.4, q.z), false));
+        } else if s.moored && d.hatch.distance(p) < 120.0 {
+            list.push(("U-BOOT-GARAGE", vec3(d.hatch.x, world::WATER + 0.9, d.hatch.z), true));
+        } else if d.switch.distance(p) < 40.0 {
+            list.push(("UNTERWASSERSCHALTER", vec3(d.switch.x, world::WATER + 0.9, d.switch.z), d.open));
+        }
+    }
+    if let Some(c) = &g.things.canal && let Some((q, _)) = c.portals().into_iter().min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p))).filter(|q| q.0.distance(p) < 90.0) {
+        list.push(("FLUSSTUNNEL", q + Vec3::Y * 4.6, false));
+    }
+    if let Some(q) = g.things.cherry.as_ref().filter(|q| q.pos.distance(p) < 60.0) {
+        list.push(("KIRSCHBAUM", q.pos + Vec3::Y * 6.0, s.cherries > 0));
+    }
+    if let Some(q) = g.things.hatch.filter(|q| s.clocked && q.distance(p) < 90.0) {
+        list.push(("GROSSRAUMBÜRO", q + Vec3::Y * 1.8, true));
+    }
+    if let Some(q) = g.things.hens.iter().min_by(|a, b| a.nest.distance(p).total_cmp(&b.nest.distance(p))).filter(|q| q.nest.distance(p) < 100.0) {
+        list.push(("HÜHNER", q.nest + Vec3::Y * 1.8, s.stolen > 0));
     }
     if let Some(v) = g.things.vine.as_ref().filter(|_| !g.player.carpet) {
         list.push(("BOHNENRANKE", v.pos + Vec3::Y * if p.y - v.pos.y > 9.0 { vine::HIGH + 2.0 } else { 3.2 }, false));
@@ -216,6 +344,13 @@ fn palette(c: &mut Canvas, g: &Game, pad: bool) {
     }
 }
 
+/// Der Zettel, auf den gerade geschrieben wird.
+fn paper(c: &mut Canvas, g: &Game, q: &spell::Spell, pad: bool) {
+    q.draw(c, g.time, lang::now(), pad);
+    c.text_center(c.h - 26, 1, if pad { "STICK: BUCHSTABE   A: SCHREIBEN   X: LÖSCHEN" } else { "TIPP DIE ANTWORT EIN" }, [255, 252, 240]);
+    c.text_center(c.h - 14, 1, if pad { "START: FERTIG   B: WEGLEGEN" } else { "ENTER: FERTIG   ESC: WEGLEGEN" }, [255, 226, 96]);
+}
+
 /// Anzeigen im Kinderzimmer: Aktion, und der Zettel, wenn er gelesen wird.
 fn room(c: &mut Canvas, g: &Game, pad: bool) {
     if let Some(q) = g.under() {
@@ -223,15 +358,17 @@ fn room(c: &mut Canvas, g: &Game, pad: bool) {
         if !t.is_empty() {
             c.text_center(c.h - 30, 2, t, [255, 226, 96]);
         }
+        if let Some(q) = g.geode.as_ref().filter(|q| q.chest.reading) {
+            paper(c, g, &q.chest.spell, pad);
+            return;
+        }
         if q.wet() {
             c.text_center(c.h - 13, 1, if pad { "DEM GANG FOLGEN. A: HOCH   B: TIEFER" } else { "DEM GANG FOLGEN. LEERTASTE: HOCH   C: TIEFER" }, [255, 252, 240]);
         }
         return;
     }
     if g.den.writing() {
-        g.den.spell.draw(c, g.time, lang::now(), pad);
-        c.text_center(c.h - 26, 1, if pad { "STICK: BUCHSTABE   A: SCHREIBEN   X: LÖSCHEN" } else { "TIPP DIE ANTWORT EIN" }, [255, 252, 240]);
-        c.text_center(c.h - 14, 1, if pad { "START: FERTIG   B: WEGLEGEN" } else { "ENTER: FERTIG   ESC: WEGLEGEN" }, [255, 226, 96]);
+        paper(c, g, &g.den.spell, pad);
         return;
     }
     if g.den.reading {
@@ -364,7 +501,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         } else if g.sports.bangers > 0 && g.sports.matches == 0 && g.things.pat_near(p, face).is_some() {
             c.text_center(c.h - 90, 1, "FÜR DEN BÖLLER FEHLEN DIR ZÜNDHÖLZER.", WHITE);
         }
-        if let Some(t) = vine::hint(g).or_else(|| milk::hint(g)) {
+        if let Some(t) = vine::hint(g).or_else(|| milk::hint(g)).or_else(|| cherry::hint(g)).or_else(|| plug::hint(g)).or_else(|| rope::hint(g)).or_else(|| sub::hint(g)).or_else(|| glow::hint(g)).or_else(|| ants::hint(g)).or_else(|| range::hint(g)) {
             c.text_center(c.h - 90, 1, t, WHITE);
         }
         if let Some(f) = g.things.forest.as_ref().filter(|f| f.floor(p) == Some(0) && f.sill(p, face).is_none() && !matches!(g.sports.act, sports::Act::Bomb { .. })) {
@@ -373,7 +510,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         }
         inventory::badge(c, &g.sports);
         let camp = sports::Sports::camp_near(&g.player, &g.things).map(|i| &g.things.camps[i]).filter(|q| q.stones == fishing::RING && !matches!(g.sports.act, sports::Act::Camp { .. }));
-        if let Some(Err(t)) = camp.map(|q| q.next(g.sports.wood, g.sports.fish, g.sports.grate || g.sports.sticks > 0)) {
+        if let Some(Err(t)) = camp.map(|q| q.next(g.sports.wood, g.sports.fish, g.sports.grate || g.sports.sticks > 0, g.sports.eggs)) {
             c.text_center(c.h - 42, 1, t, WHITE);
         }
         match g.sports.angling() {
@@ -392,7 +529,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         }
         if let Some(t) = g.player.trip {
             // Restliche Wirkung des Pilzes
-            let (x, k) = (c.w / 2 - 50, t.left / fungus::TRIP);
+            let (x, k) = (c.w / 2 - 50, t.left / t.kind.time());
             let y = if g.player.flight > 0.0 { 26 } else { 8 };
             c.text_center(y, 1, t.kind.name(), WHITE);
             c.rect(x - 1, y + 8, 102, 6, [24, 26, 44]);
@@ -437,7 +574,9 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(Offer::Use(inventory::Tool::Bow)) => "BOGEN SPANNEN",
             Some(Offer::Use(inventory::Tool::Sling)) => "ZWILLE SPANNEN",
             Some(Offer::Use(inventory::Tool::Mud)) => "SCHLAMM WERFEN",
+            Some(Offer::Use(inventory::Tool::Egg)) => "EI WERFEN",
             Some(Offer::Use(inventory::Tool::Fruit)) => "OBST ESSEN",
+            Some(Offer::Use(inventory::Tool::Pits)) => "KIRSCHKERN SPUCKEN",
             Some(Offer::Scoop(_)) => "SCHLAMM AUFNEHMEN",
             Some(Offer::Wallow(_)) => "IM SCHLAMM WÄLZEN",
             Some(Offer::Harvest(..)) => "OBST PFLÜCKEN",
@@ -463,6 +602,8 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
                 fishing::Job::Kindle => "FEUER MACHEN",
                 fishing::Job::Grill => "FISCH GRILLEN",
                 fishing::Job::Eat => "FISCH ESSEN",
+                fishing::Job::Boil => "EIER KOCHEN",
+                fishing::Job::Peel => if g.sports.salt > 0 { "EI MIT SALZ ESSEN" } else { "EI OHNE SALZ ESSEN" },
             },
             Some(Offer::Bail) => "ABSPRINGEN",
             Some(Offer::Use(inventory::Tool::Drink)) => "ENERGYDRINK TRINKEN",
@@ -513,6 +654,8 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             _ => c.text_center(c.h - 30, 1, "LOSLASSEN, WENN DAS KREUZ AUF DER MITTE STEHT", WHITE),
         }
     }
+    rides(c, g, pad);
+    range::draw(c, g, pad);
     if let Some(k) = g.things.forest.as_ref().and_then(|f| f.balance()) {
         // Balance auf dem Drahtseil, aus Sicht der Kamera
         let s = &g.things.forest.as_ref().unwrap().spans[4];
@@ -625,7 +768,7 @@ async fn main() {
         let speed = set.camera as f32 / 5.0 * vec2(1.0, if set.invert { -1.0 } else { 1.0 });
         pad.look *= speed;
         turn *= speed;
-        let typing = game.den.writing() && game.home && game.title.is_none() && game.under().is_none();
+        let typing = game.writing();
         let typed: Vec<char> = std::iter::from_fn(get_char_pressed).collect();
         let was_open = typing || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         let leave = controls.back || controls.pause || is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Left);
@@ -657,9 +800,9 @@ async fn main() {
                 line: if letters { 0 } else { controls.line },
                 tap: controls.confirm && !enter,
             };
-            game.den.write(&q, set.lang, &mut game.sports);
+            game.write(&q, set.lang);
             if controls.back || key(&[KeyCode::Escape]) {
-                game.den.reading = false;
+                game.fold();
             }
         } else if let Some(k) = bag {
             let k = inventory::step(k, if controls.bag { 0 } else { controls.leaf }, controls.line);
@@ -678,13 +821,8 @@ async fn main() {
             if r == setup::NEW {
                 if controls.confirm || controls.west {
                     if sure {
-                        let (song, night) = (game.sports.song, game.night);
-                        game = Game::new(macroquad::miniquad::date::now() as u32);
-                        (game.sports.song, game.night, game.player.girl) = (song, night, set.girl);
-                        game.stream(usize::MAX);
-                        let hill = game.world.places().hill.is_some();
-                        game.hello = Some(if hill { "NEUE WELT, MIT SCHNEEBERG!" } else { "NEUE WELT!" }.to_string());
-                        game.enter_den(true);
+                        game = game.renew(macroquad::miniquad::date::now() as u32);
+                        game.player.girl = set.girl;
                         (acc, paused, hint, bag) = (0.0, false, 14.0, None);
                     }
                     sure = !sure;
@@ -722,7 +860,7 @@ async fn main() {
         } else if controls.bag && !paused && game.title.is_none() {
             bag = inventory::TOOLS.iter().position(|t| *t == game.sports.tool);
         }
-        let open = (typing && game.den.writing()) || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
+        let open = (typing && game.writing()) || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         if was_open && !open {
             controls.hush();
         }
@@ -853,6 +991,8 @@ async fn main() {
         noises.dedup();
         noises.into_iter().for_each(|n| music.effect(n));
         let ride = game.player.ride.filter(|_| !paused && !open).map(|i| &game.things.vehicles[i]);
+        let hush = paused || open || console.is_some();
+        music.nature(if hush { [0.0; 4] } else { buzz::nearby(&game) }, get_frame_time());
         music.engine(ride.map(|v| match v.kind {
             Ride::Buggy => (0, (v.vel.length() / 17.0).min(1.0)),
             Ride::Boat => (1, (v.vel.length() / 12.0).min(1.0)),

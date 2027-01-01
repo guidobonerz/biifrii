@@ -13,6 +13,8 @@ const RAIN: f32 = 0.30;
 
 pub struct Music {
     effects: Vec<(Noise, Sound)>,
+    /// Schleifen der Tiere mit ihrer jetzigen Lautstärke, 0: steht
+    loops: Vec<(Sound, f32)>,
     motors: Vec<Sound>,
     running: bool,
     tracks: Vec<Sound>,
@@ -49,11 +51,19 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     out
 }
 
-const NOISES: [Noise; 21] = [Noise::Rush, Noise::Plosh, Noise::Squeak, Noise::Clang, Noise::Crack, Noise::Crash, Noise::Pop, Noise::Splat, Noise::Hiss, Noise::Saw, Noise::Rustle, Noise::Found, Noise::Door, Noise::Splash, Noise::Fizz, Noise::Whistle, Noise::Bang, Noise::Coin, Noise::Flute, Noise::Bleat, Noise::Moo];
+const NOISES: [Noise; 23] = [Noise::Rush, Noise::Plosh, Noise::Squeak, Noise::Clang, Noise::Crack, Noise::Crash, Noise::Pop, Noise::Splat, Noise::Hiss, Noise::Saw, Noise::Rustle, Noise::Found, Noise::Door, Noise::Splash, Noise::Fizz, Noise::Whistle, Noise::Bang, Noise::Coin, Noise::Flute, Noise::Bleat, Noise::Cluck, Noise::Chirp, Noise::Croak];
+
+/// Aufnahmen; von mehreren einer Art klingt jedes Mal eine andere.
+const TAKES: [(Noise, &[u8]); 3] = [(Noise::Creak, include_bytes!("../assets/creak.wav")), (Noise::Moo, include_bytes!("../assets/moo1.wav")), (Noise::Moo, include_bytes!("../assets/moo2.wav"))];
+
+/// Leise Schleifen: Biene, Hummel, Libelle, grasende Kuh
+const LOOPS: [&[u8]; 4] = [include_bytes!("../assets/bee.wav"), include_bytes!("../assets/bumblebee.wav"), include_bytes!("../assets/dragonfly.wav"), include_bytes!("../assets/graze.wav")];
+/// Lautstärke der Schleifen aus nächster Nähe
+const NEAR: [f32; 4] = [0.26, 0.32, 0.30, 0.34];
 
 /// Alle Geräusche als WAV samt Namen, für den Trailer.
 pub fn sounds() -> Vec<(String, Vec<u8>)> {
-    NOISES.iter().map(|n| (format!("{n:?}"), wav(&effect(*n)))).collect()
+    NOISES.iter().map(|n| (format!("{n:?}"), wav(&effect(*n)))).chain(TAKES.iter().enumerate().map(|(i, (n, b))| (format!("{n:?}{i}"), b.to_vec()))).collect()
 }
 
 /// Berechnet ein Geräusch aus Schwingungen und Rauschen.
@@ -61,6 +71,7 @@ fn effect(kind: Noise) -> Vec<f32> {
     use std::f32::consts::TAU;
     let long = match kind {
         Noise::Squeak => 0.26,
+        Noise::Chirp => 0.45,
         Noise::Clang => 0.55,
         Noise::Crack => 0.22,
         Noise::Crash => 0.90,
@@ -80,7 +91,10 @@ fn effect(kind: Noise) -> Vec<f32> {
         Noise::Coin => 0.70,
         Noise::Flute => 2.60,
         Noise::Bleat => 0.75,
-        Noise::Moo => 1.40,
+        Noise::Cluck => 0.85,
+        Noise::Croak => 0.62,
+        // Kommen als Aufnahme, siehe `TAKES`
+        Noise::Moo | Noise::FarMoo | Noise::Creak => 0.0,
     };
     let n = (long * RATE as f32) as usize;
     let (mut phase, mut soft) = (0.0f32, 0.0f32);
@@ -92,6 +106,20 @@ fn effect(kind: Noise) -> Vec<f32> {
             let mut low = |a: f32| { soft += (white - soft) * a; soft };
             let start = (s * 700.0).min(1.0);
             match kind {
+                Noise::Moo | Noise::FarMoo | Noise::Creak => 0.0,
+                Noise::Croak => {
+                    // Zweimal knarren: schnelle Stöße auf einem tiefen Ton
+                    let u = (t * 2.0).fract();
+                    phase += (330.0 + 130.0 * u) / RATE as f32 * TAU;
+                    let rasp = (0.5 + 0.5 * (s * 46.0 * TAU).sin()).powi(3);
+                    (phase.sin() + 0.5 * (phase * 2.0).sin() + 0.3 * (phase * 3.0).sin()) * 0.34 * rasp * (u * 9.0).min(1.0) * ((1.0 - u) * 4.0).min(1.0)
+                }
+                Noise::Chirp => {
+                    // Vier kurze, fallende Pfiffe
+                    let u = (t * 4.0).fract();
+                    phase += (6200.0 - 2600.0 * u) / RATE as f32 * TAU;
+                    phase.sin() * 0.30 * (u * 12.0).min(1.0) * (1.0 - u).powi(3) * (1.0 - 0.6 * t)
+                }
                 Noise::Squeak => {
                     // Ton steigt schnell und fällt wieder ab
                     let bend = if t < 0.35 { t / 0.35 } else { 1.0 - (t - 0.35) / 0.65 * 0.75 };
@@ -156,13 +184,14 @@ fn effect(kind: Noise) -> Vec<f32> {
                     let shake = 0.45 + 0.55 * (s * 9.5 * TAU).sin().max(-0.6);
                     raw * 0.30 * shake.abs() * (t * 14.0).min(1.0) * (1.0 - t).sqrt()
                 }
-                Noise::Moo => {
-                    // Mmmuuuh: tief, erst geschlossen, dann offen, am Ende abfallend
-                    let f = 128.0 + 46.0 * (t * 4.0).min(1.0) - 52.0 * (t - 0.55).max(0.0);
-                    phase += f / RATE as f32 * TAU;
-                    let open = ((t - 0.12) * 5.0).clamp(0.12, 1.0);
-                    let raw: f32 = (1..8).map(|n| (phase * n as f32).sin() * if n == 1 { 0.8 } else { open / (0.7 + (n as f32 - 3.0).abs()) }).sum();
-                    raw * 0.24 * (1.0 + 0.10 * (s * 23.0).sin()) * (t * 9.0).min(1.0) * ((1.0 - t) * 4.0).min(1.0)
+                Noise::Cluck => {
+                    // Gok gok gok gaaak: drei kurze Laute, der letzte lang und hoch
+                    let (u, f) = if t < 0.54 { ((t / 0.18).fract(), 390.0) } else { ((t - 0.54) / 0.46, 560.0) };
+                    let last = t >= 0.54;
+                    let env = (u * 14.0).min(1.0) * if last { (1.0 - u).powf(0.7) } else { (1.0 - u * 1.7).max(0.0) };
+                    phase += f * (1.0 + 0.30 * (u * TAU * 0.5).sin()) / RATE as f32 * TAU;
+                    let raw: f32 = (1..7).map(|n| (phase * n as f32).sin() / (1.0 + (n as f32 - 2.0).abs())).sum();
+                    (raw * 0.26 + low(0.5) * 0.10) * env
                 }
                 Noise::Bang => {
                     // Tiefer Schlag, danach Knistern
@@ -316,8 +345,29 @@ impl Music {
     }
 
     pub fn effect(&self, kind: Noise) {
-        if let Some((_, s)) = self.effects.iter().find(|(k, _)| *k == kind) {
-            play_sound(s, PlaySoundParams { looped: false, volume: 0.5 * self.sound });
+        let (kind, loud) = match kind { Noise::FarMoo => (Noise::Moo, 0.18), Noise::Moo => (kind, 0.42), _ => (kind, 0.5) };
+        let all: Vec<&Sound> = self.effects.iter().filter(|(k, _)| *k == kind).map(|(_, s)| s).collect();
+        if !all.is_empty() {
+            let k = (macroquad::time::get_time() * 10.0) as usize % all.len();
+            play_sound(all[k], PlaySoundParams { looped: false, volume: loud * self.sound });
+        }
+    }
+
+    /// Summen, Schwirren und Grasen ringsum; `near`: wie nah (0..1). Schwillt weich an und ab.
+    pub fn nature(&mut self, near: [f32; 4], dt: f32) {
+        for (k, (s, now)) in self.loops.iter_mut().enumerate() {
+            let want = near[k] * NEAR[k] * self.sound;
+            let was = *now;
+            *now += (want - *now) * (5.0 * dt).min(1.0);
+            if *now < 0.002 && want <= *now {
+                *now = 0.0;
+            }
+            match (was > 0.0, *now > 0.0) {
+                (false, true) => play_sound(s, PlaySoundParams { looped: true, volume: *now }),
+                (true, true) => set_sound_volume(s, *now),
+                (true, false) => stop_sound(s),
+                _ => {}
+            }
         }
     }
 
@@ -339,10 +389,17 @@ impl Music {
             }
         }
         let mut effects = Vec::new();
-        for kind in NOISES {
-            match load_sound_from_bytes(&wav(&effect(kind))).await {
+        for (kind, bytes) in NOISES.into_iter().map(|n| (n, wav(&effect(n)))).chain(TAKES.map(|(n, b)| (n, b.to_vec()))) {
+            match load_sound_from_bytes(&bytes).await {
                 Ok(s) => effects.push((kind, s)),
                 Err(e) => eprintln!("Geräusch {kind:?} nicht ladbar: {e}"),
+            }
+        }
+        let mut loops = Vec::new();
+        for bytes in LOOPS {
+            match load_sound_from_bytes(bytes).await {
+                Ok(s) => loops.push((s, 0.0)),
+                Err(e) => eprintln!("Schleife nicht ladbar: {e}"),
             }
         }
         let mut motors = Vec::new();
@@ -361,7 +418,7 @@ impl Music {
         }
         let [sad, rain] = extra;
         // Was zuerst spielt, entscheidet der erste Aufruf von `update`
-        Music { effects, motors, running: false, tracks, now: 0, started: f64::MIN, sad, rain, gloomy: false, swell: 0.0, on: true, loud, sound }
+        Music { effects, loops, motors, running: false, tracks, now: 0, started: f64::MIN, sad, rain, gloomy: false, swell: 0.0, on: true, loud, sound }
     }
 
     fn play(&self) {
@@ -466,6 +523,19 @@ mod tests {
             let peak = s.iter().fold(0.0f32, |a, v| a.max(v.abs()));
             assert!((0.12..1.6).contains(&peak) && s.iter().all(|v| v.is_finite()), "{kind:?}: Spitze {peak}");
             assert_eq!(wav(&s).len(), 44 + s.len() * 2);
+        }
+    }
+
+    /// Die Aufnahmen sind einkanalige WAV-Dateien mit unserer Abtastrate, die Schleifen ohne Knacken an der Naht.
+    #[test]
+    fn recordings_are_sound() {
+        for b in TAKES.iter().map(|t| t.1).chain(LOOPS) {
+            assert!(&b[..4] == b"RIFF" && b[22..24] == [1, 0] && b[24..28] == RATE.to_le_bytes());
+        }
+        for b in LOOPS {
+            let v: Vec<f32> = b[44..].chunks_exact(2).map(|q| i16::from_le_bytes([q[0], q[1]]) as f32 / 32768.0).collect();
+            let peak = v.iter().fold(0.0f32, |a, x| a.max(x.abs()));
+            assert!(peak > 0.05 && (v[0] - v[v.len() - 1]).abs() < 0.12, "Naht {} {}", v[0], v[v.len() - 1]);
         }
     }
 }

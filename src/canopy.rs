@@ -25,6 +25,8 @@ const RAIL: f32 = 1.0;
 const HUT: (f32, f32, f32, f32) = (1.9, 0.75, 2.25, 2.3);
 /// Baumstamm (halb) und Höhe der Krone über der Plattform
 const TRUNK: f32 = 0.36;
+/// So hoch über der Plattform beginnt die Krone
+const CROWN: f32 = 5.4;
 /// Halbe Länge eines hängenden Balkens, seine Aufhängung und ihr Ausschlag
 const LOG: f32 = 0.32;
 pub const HANG: f32 = 2.6;
@@ -158,6 +160,49 @@ fn rails(k: usize) -> Vec<(Vec2, Vec2)> {
     out
 }
 
+/// Geländerpfosten einer Plattform
+fn posts(k: usize) -> Vec<Vec2> {
+    rails(k).into_iter().flat_map(|(c, h)| { let along = if h.x > h.y { vec2(h.x, 0.0) } else { vec2(0.0, h.y) } * 0.96; [c - along, c + along] }).collect()
+}
+
+/// Halbmesser des Stamms `y` Meter über der Plattform
+fn girth(y: f32, deep: f32) -> f32 {
+    let k = ((y + deep - 0.6) / (CROWN + deep - 0.6)).clamp(0.0, 1.0);
+    TRUNK * (1.15 - 0.53 * k)
+}
+
+/// Verlängert die Seile eines Übergangs bis an Stamm oder Geländerpfosten, damit keins in der Luft endet:
+/// Anfang, Ende, Dicke, Farbe. Ursprung wie bei `span`; `deep` sind die Stammhöhen beider Plattformen.
+fn ties(link: usize, s: &Span, d: Vec3, deep: [f32; 2]) -> Vec<(Vec3, Vec3, f32, Vec3)> {
+    let (a, b, way) = LINKS[link];
+    let steel = models::STEEL * 0.9;
+    let dir = vec3(d.x, 0.0, d.z).normalize();
+    let side = vec3(-dir.z, 0.0, dir.x);
+    let mut out = Vec::new();
+    for (end, k, sign) in [(Vec3::ZERO, a, -1.0), (d, b, 1.0)] {
+        // Mitte der Plattform: hinter der Kante, an der der Übergang ansetzt
+        let mid = end + vec3(sign * d.x.signum() * NODES[k].3, 0.0, 0.0);
+        let trunk = |y: f32, off: f32| mid + vec3(0.0, y, off * girth(y, deep[(sign > 0.0) as usize]) * 0.8);
+        match way {
+            Way::Path | Way::Wobble => for q in [-1.0, 1.0] {
+                let e = end + side * q * s.half();
+                let p = posts(k).into_iter().map(|p| mid + vec3(p.x, 0.0, p.y)).min_by(|p, r| p.distance(e).total_cmp(&r.distance(e))).unwrap();
+                out.push((e + Vec3::Y * RAIL, p + Vec3::Y * RAIL, 0.028, CORD));
+                out.push((e - Vec3::Y * 0.10, p - Vec3::Y * 0.08, 0.035, if way == Way::Path { PLANK * 0.7 } else { CORD }));
+            },
+            Way::Rope => {
+                out.push((end - Vec3::Y * 0.03, trunk(-0.26, 0.0), 0.035, steel));
+                out.push((end + Vec3::Y * HANG, trunk(HANG + 0.06, 0.0), 0.022, steel));
+            }
+            Way::Logs => for q in [-1.0, 1.0] {
+                let e = end + side * q * 0.40 + Vec3::Y * HANG;
+                out.push((e, trunk(HANG + 0.06, (e.z - mid.z).signum()), 0.022, steel));
+            },
+        }
+    }
+    out
+}
+
 fn segment(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let d = b - a;
     p.distance(a + d * ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0))
@@ -232,7 +277,14 @@ impl Forest {
         let back = self.turn().inverse();
         let put = |p: Vec3| Mat4::from_rotation_translation(self.turn(), p);
         let mut out: Vec<_> = self.floors.iter().enumerate().map(|(k, (p, deep))| (platform(k, *deep), put(*p), deep + 9.0)).collect();
-        out.extend(self.spans.iter().map(|s| (span(s, back * (s.b - s.a)), put(s.a), s.long() + 3.0)));
+        out.extend(self.spans.iter().enumerate().map(|(i, s)| {
+            let d = back * (s.b - s.a);
+            let mut m = span(s, d);
+            for (a, b, r, c) in ties(i, s, d, [self.floors[LINKS[i].0].1, self.floors[LINKS[i].1].1]) {
+                m.rod(a, b, r, r, 5, c, 0.1);
+            }
+            (m, put(s.a), s.long() + 6.0)
+        }));
         let d = back * (self.zip.1 - self.zip.0);
         out.push((models::zipline(d, 2.45, 2.15), put(self.zip.0), d.length() + 3.0));
         out
@@ -472,7 +524,7 @@ pub fn falls(w: &World, mut p: Vec3, face: Vec2, t: f32) -> Vec3 {
 
 impl Things {
     pub fn drop_bomb(&mut self, pos: Vec3, face: Vec2, t: f32) {
-        self.pellets.push(Pellet { pos, vel: vec3(face.x, 0.0, face.y) * reach(t), color: 2, life: 8.0, fill: Fill::Water });
+        self.pellets.push(Pellet { pos, vel: vec3(face.x, 0.0, face.y) * reach(t), color: 2, life: 8.0, fill: Fill::Water, size: 1.0 });
     }
 }
 
@@ -485,7 +537,7 @@ const LEAVES: [Vec3; 3] = [vec3(0.24, 0.50, 0.20), vec3(0.30, 0.58, 0.23), vec3(
 fn platform(k: usize, deep: f32) -> Model {
     let half = NODES[k].3;
     let mut m = Model::default();
-    let up = 5.4;
+    let up = CROWN;
     // Stamm mit Wurzelanlauf
     m.rod(vec3(0.0, -deep - 0.8, 0.0), vec3(0.0, -deep + 0.7, 0.0), TRUNK * 1.75, TRUNK * 1.15, 12, BARK, 0.8);
     m.rod(vec3(0.0, -deep + 0.6, 0.0), vec3(0.0, up, 0.0), TRUNK * 1.15, TRUNK * 0.62, 12, BARK, 0.8);
@@ -514,6 +566,11 @@ fn platform(k: usize, deep: f32) -> Model {
         for t in [-1.0, 1.0] {
             m.rod(vec3(s * TRUNK * 0.8, -1.5, t * TRUNK * 0.8), vec3(s * half * 0.8, -0.18, t * half * 0.8), 0.07, 0.07, 6, PLANK * 0.8, 0.4);
         }
+    }
+    if k >= COURSE {
+        // Schelle, an der die Stahlseile hängen
+        let r = girth(HANG, deep) + 0.03;
+        m.rod(vec3(0.0, HANG - 0.02, 0.0), vec3(0.0, HANG + 0.14, 0.0), r, r, 12, models::STEEL * 0.7, 0.0);
     }
     for (c, h) in rails(k) {
         let along = if h.x > h.y { Vec3::X * h.x } else { Vec3::Z * h.y };
@@ -708,6 +765,33 @@ mod tests {
     }
 
     /// Jede Welt hat einen Kletterwald in Reichweite, frei von Bäumen; alle Leitern führen hinauf, der Pfad bis zum Ausguck.
+    /// Jedes Seil reicht bis an einen Stamm oder einen Pfosten.
+    #[test]
+    fn every_rope_ends_at_a_mast() {
+        for seed in 0..12 {
+            let w = World::new(seed);
+            let f = Forest::new(&w, w.places().forest);
+            let back = f.turn().inverse();
+            for (i, s) in f.spans.iter().enumerate() {
+                let d = back * (s.b - s.a);
+                let (a, b, way) = LINKS[i];
+                let t = ties(i, s, d, [f.floors[a].1, f.floors[b].1]);
+                assert_eq!(t.len(), match way { Way::Path | Way::Wobble => 8, _ => 4 });
+                for (from, to, ..) in t {
+                    // Im Modell eingezeichnete Plattformen, auf die Welt zurückgerechnet
+                    let q = s.a + f.turn() * to;
+                    let near = [a, b].into_iter().any(|k| {
+                        let (mid, deep) = f.floors[k];
+                        let l = back * (q - mid);
+                        flat(l).length() <= girth(l.y, deep) || posts(k).iter().any(|p| p.distance(flat(l)) < 0.06 && (-0.11..RAIL + 0.05).contains(&l.y))
+                    });
+                    assert!(near, "Welt {seed}, Übergang {i}: Seil endet bei {q} in der Luft");
+                    assert!(from.distance(to) < 2.8, "Welt {seed}, Übergang {i}: {from} {to}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn ladders_and_path_lead_to_the_lookout() {
         for seed in 0..10 {

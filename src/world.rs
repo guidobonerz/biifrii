@@ -73,9 +73,15 @@ pub enum PropKind {
     Lily,
     Weed,
     Kelp,
+    /// Am Seegrund: Haufen kleiner Steine, einzelne Felsen
+    Pebbles,
+    Boulder,
     /// Gepflückt, wird nicht gezeichnet.
     Gone,
 }
+
+/// So weit bleibt es vor den Buden frei von Bäumen.
+pub const VIEW: f32 = 18.0;
 
 #[derive(Clone, Copy)]
 pub struct Prop {
@@ -87,7 +93,12 @@ pub struct Prop {
 impl Prop {
     /// Wächst im Wasser.
     pub fn wet(&self) -> bool {
-        matches!(self.kind, PropKind::Lily | PropKind::Weed | PropKind::Kelp)
+        matches!(self.kind, PropKind::Lily | PropKind::Weed | PropKind::Kelp | PropKind::Pebbles | PropKind::Boulder)
+    }
+
+    /// Halbmesser und Oberkante dessen, was im Weg steht: Stämme, unter Wasser auch Felsen.
+    fn bulk(&self) -> (f32, f32) {
+        if self.kind == PropKind::Boulder { let k = crate::models::scale(self); (0.62 * k, 0.55 * k) } else { (self.solid(), 3.0) }
     }
 
     /// Radius des Hindernisses (Baumstämme), 0 = durchlässig.
@@ -231,6 +242,21 @@ pub struct World {
     spawned: HashSet<(i32, i32)>,
     pub spawns: Vec<Spawn>,
     pub river: Option<crate::river::River>,
+    /// Wasserlauf mit Tunnel vom See des Boots in einen anderen
+    pub canal: Option<crate::canal::Canal>,
+    /// Surfbecken und Bullenarena
+    pub surf: Option<Spot>,
+    pub rodeo: Option<Spot>,
+    /// Wurfbude
+    pub booth: Option<Spot>,
+    /// Schießbude
+    pub range: Option<Spot>,
+    /// Seen mit Stöpsel am Grund
+    pub plugs: Vec<crate::plug::Plug>,
+    /// Tiefes Becken mitten in einem See
+    pub deep: Option<crate::abyss::Basin>,
+    /// Hier wächst nichts: Mitte und Halbmesser
+    pub bald: Vec<(Vec2, f32)>,
 }
 
 pub enum Spawn {
@@ -240,6 +266,8 @@ pub enum Spawn {
     Target(Vec2),
     Duck(Vec3),
     Cow(Vec3),
+    /// Henne mit Nest: Ort, Zufall, mit Küken
+    Hen(Vec3, u32, bool),
     /// Schlammloch
     Mud(Vec3),
     Fungus(Vec3, crate::fungus::Magic),
@@ -249,6 +277,30 @@ pub enum Spawn {
     Wreck(Vec3, f32, Vec3, u32),
     Gun(Vec3),
     Bridge(Vec3, Vec3),
+}
+
+/// Seerosen sinken mit dem Wasser, trockene Wasserpflanzen verschwinden. Hat sich etwas geändert?
+fn parch(plugs: &[crate::plug::Plug], c: &mut Chunk, ox: i32, oz: i32) -> bool {
+    if plugs.iter().all(|q| q.sunk == 0.0) {
+        return false;
+    }
+    let mut moved = false;
+    for i in 0..c.props.len() {
+        let q = c.props[i];
+        if !q.wet() {
+            continue;
+        }
+        let level = crate::plug::level(plugs, q.pos.x, q.pos.z);
+        if q.kind == PropKind::Lily {
+            let y = level.max(c.sample(q.pos.x - ox as f32, q.pos.z - oz as f32).0 + 0.02);
+            moved |= y != q.pos.y && level < WATER;
+            c.props[i].pos.y = y;
+        } else if matches!(q.kind, PropKind::Weed | PropKind::Kelp) && level < WATER && level - q.pos.y < 0.4 {
+            c.props[i].kind = PropKind::Gone;
+            moved = true;
+        }
+    }
+    moved
 }
 
 pub fn chunk_of(x: f32, z: f32) -> (i32, i32) {
@@ -272,6 +324,14 @@ impl World {
             spawned: HashSet::new(),
             spawns: Vec::new(),
             river: None,
+            canal: None,
+            surf: None,
+            rodeo: None,
+            booth: None,
+            range: None,
+            plugs: Vec::new(),
+            deep: None,
+            bald: Vec::new(),
         };
         // Von jeder Sportart liegt ein Platz offen vor dem Startpunkt, alle auf einer Höhe.
         let h = w.natural(0, 0).rim.max(2.5);
@@ -288,6 +348,16 @@ impl World {
         if let Some((a, b)) = w.river.as_ref().and_then(|r| r.bridge(&|q| w.height(q.x, q.y))) {
             w.spawns.push(Spawn::Bridge(a, b));
         }
+        w.canal = w.find_canal();
+        w.surf = w.find_yard(1, 48.0, crate::surf::EVEN, crate::surf::BLEND);
+        w.rodeo = w.find_yard(2, 42.0, crate::rodeo::EVEN, crate::rodeo::BLEND);
+        w.booth = w.find_yard(3, 30.0, crate::booth::EVEN, crate::booth::BLEND);
+        w.range = w.find_yard(4, 40.0, crate::range::EVEN, crate::range::BLEND);
+        // Was dort schon geplant war, weicht
+        w.sites.borrow_mut().clear();
+        w.relics.borrow_mut().clear();
+        w.deep = crate::abyss::find(&w);
+        w.plugs = crate::plug::find(&w);
         // Ein Golfball gleich am Start, zum weiten Abschlagen
         let y = w.height(2.5, -1.5);
         w.spawns.push(Spawn::Ball(vec3(2.5, y, -1.5), Kind::Golf));
@@ -295,6 +365,11 @@ impl World {
         let y = w.height(-3.5, -3.0);
         w.spawns.push(Spawn::Duck(vec3(-3.5, y, -3.0)));
         w
+    }
+
+    /// Abstand zum nächsten eingeebneten Platz am Start.
+    pub fn beside_sites(&self, p: Vec2) -> f32 {
+        self.start_sites.iter().map(|s| s.center.distance(p) - SITE_R - 7.0).fold(f32::MAX, f32::min)
     }
 
     /// Die Minigolfbahnen dieser Welt.
@@ -348,9 +423,55 @@ impl World {
         crate::river::River::find(self.seed, &|p| self.natural(p.x.round() as i32, p.y.round() as i32).h, &far)
     }
 
+    /// Ein Wasserlauf vom See des Boots in einen anderen, abseits von allem Übrigen.
+    fn find_canal(&self) -> Option<crate::canal::Canal> {
+        let q = self.places();
+        let free = |p: Vec2| {
+            [q.garage, q.cave, q.falls, q.mine, q.tower].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > 24.0)
+                && vec2(q.boat.pos.x, q.boat.pos.z).distance(p) > 12.0
+                && vec2(q.meadow.pos.x, q.meadow.pos.z).distance(p) > mountain::MEADOW + 10.0
+                && crate::canopy::distance(&q.forest, p) > 14.0
+                && p.length() > 30.0
+                && self.river.as_ref().is_none_or(|r| r.off(p) > 17.0)
+                && self.start_sites.iter().all(|s| s.center.distance(p) > SITE_R + 15.0)
+                && self.start_relics.iter().all(|s| s.center.distance(p) > 20.0)
+                && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 11.0)
+        };
+        crate::canal::Canal::find(self, vec2(q.boat.pos.x, q.boat.pos.z), &free)
+    }
+
+    /// Bauplatz, der eingeebnet wird: bis `even` ganz flach, bis `blend` auslaufend.
+    fn find_yard(&self, turn: i32, from: f32, even: f32, blend: f32) -> Option<Spot> {
+        use std::f32::consts::TAU;
+        let at = |q: Vec2| self.natural(q.x.round() as i32, q.y.round() as i32);
+        let start = unit(hash(turn, 21, self.seed)) * TAU;
+        (0..50).map(|i| from + 4.0 * i as f32).find_map(|r| {
+            let n = (r * TAU / 6.0) as i32;
+            (0..n).find_map(|k| {
+                let p = (Vec2::from_angle(start + k as f32 / n as f32 * TAU) * r).round();
+                let h = at(p).h;
+                if !(2.2..14.0).contains(&h) {
+                    return None;
+                }
+                let level = (0..32).all(|k| { let q = at(p + Vec2::from_angle(k as f32 * 0.7854 + (k / 8) as f32 * 0.3) * blend * ((k / 8 + 1) as f32 / 4.0)); q.h > 0.9 && q.rim - q.h < 0.1 && (q.h - h).abs() < 4.2 });
+                let lane = self.start_sites.iter().take(3).all(|s| { let t = (p.dot(s.center) / s.center.length_squared()).clamp(0.0, 1.0); p.distance(s.center * t) > even + 4.0 });
+                let far = self.start_sites.iter().all(|s| s.center.distance(p) > SITE_R + 4.0 + blend) && self.start_relics.iter().all(|s| s.center.distance(p) > 8.0 + blend);
+                (level && lane && far && self.apart(p, blend + 15.0)).then(|| Spot { pos: vec3(p.x, h, p.y), dir: Vec2::from_angle(unit(hash(turn, 22, self.seed)) * TAU), top: h })
+            })
+        })
+    }
+
+    /// Boden an dieser Stelle, über dem Tunnel dessen Decke: Höhe und Normale.
+    pub fn floor(&self, p: Vec3) -> (f32, Vec3) {
+        match self.canal.as_ref().and_then(|c| c.cover(vec2(p.x, p.z))).filter(|q| p.y > q.0 - 0.6) {
+            Some((h, g)) => (h, vec3(-g.x, 1.0, -g.y).normalize()),
+            None => (self.height(p.x, p.z), self.normal(p.x, p.z)),
+        }
+    }
+
     /// Weit genug weg von Garage, Höhle, Boot und Sprungturm?
     fn apart(&self, p: Vec2, r: f32) -> bool {
-        self.river.as_ref().is_none_or(|q| q.off(p) > r) && self.places.is_none_or(|q| [q.garage, q.cave, q.falls, q.mine, q.boat, q.tower, q.meadow].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > r) && crate::canopy::distance(&q.forest, p) > r && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 20.0))
+        self.river.as_ref().is_none_or(|q| q.off(p) > r) && self.canal.as_ref().is_none_or(|q| q.away(p) > r) && self.surf.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::surf::EVEN) && self.rodeo.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::rodeo::EVEN) && self.booth.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::booth::EVEN) && self.range.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::range::EVEN) && self.places.is_none_or(|q| crate::tarn::middle(&q.falls).distance(p) > r * 0.6 + crate::tarn::BLEND && [q.garage, q.cave, q.falls, q.mine, q.boat, q.tower, q.meadow].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > r) && crate::canopy::distance(&q.forest, p) > r && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 20.0))
     }
 
     /// Geht in wachsenden Ringen um den Start, bis `ok` etwas liefert.
@@ -432,7 +553,7 @@ impl World {
             }
             Some(Spot { pos: ground(p), dir: d, top: 0.0 })
         });
-        let cliff = |taken: &[(Vec3, f32)], ok: &dyn Fn(Vec2) -> bool| self.ring(58.0, 3.0, |p| {
+        let cliff = |taken: &[(Vec3, f32)], ok: &dyn Fn(Vec2, Vec2) -> bool| self.ring(58.0, 3.0, |p| {
             // Kante eines Tafelbergs in der Nähe?
             let (dist, g) = self.line(p.x as i32, p.y as i32, 62.0, 4, 0.16);
             if dist.abs() > 2.5 || g < 0.004 {
@@ -452,10 +573,10 @@ impl World {
             let rock = back.iter().all(|q| q.rim - q.h < 0.1 && (3.3..7.0).contains(&(q.h - floor)));
             let far = taken.iter().all(|(b, r)| vec2(b.x, b.z).distance(door) > *r);
             let top = back.iter().map(|q| q.h).fold(f32::MIN, f32::max) + 0.15;
-            (rock && far && ok(door)).then(|| Spot { pos: vec3(door.x, floor, door.y), dir: d, top })
+            (rock && far && ok(door, d)).then(|| Spot { pos: vec3(door.x, floor, door.y), dir: d, top })
         });
-        let garage = cliff(&[(boat.pos, 26.0), (tower.pos, 26.0)], &|_| true);
-        let cave = cliff(&[(boat.pos, 26.0), (tower.pos, 26.0), (garage.pos, 45.0)], &|_| true);
+        let garage = cliff(&[(boat.pos, 26.0), (tower.pos, 26.0)], &|_, _| true);
+        let cave = cliff(&[(boat.pos, 26.0), (tower.pos, 26.0), (garage.pos, 45.0)], &|_, _| true);
         // Skiberg: weit draußen, der Fuß der Piste zeigt zum Start
         let away = |p: Vec2, s: &[(Vec3, f32)]| s.iter().all(|(q, r)| vec2(q.x, q.z).distance(p) > *r);
         let old = [garage.pos, cave.pos, boat.pos, tower.pos];
@@ -486,9 +607,11 @@ impl World {
         });
         // Wasserfall und Mine halten auch von Berg, Wiese und Kletterwald Abstand
         let taken = [(boat.pos, 26.0), (tower.pos, 26.0), (garage.pos, 45.0), (cave.pos, 45.0), (meadow.pos, 30.0)];
-        let free = |p: Vec2| crate::canopy::distance(&forest, p) > 26.0 && top.is_none_or(|t| t.distance(p) > mountain::FOOT + 16.0);
-        let falls = cliff(&taken, &free);
-        let mine = cliff(&taken, &|p| free(p) && vec2(falls.pos.x, falls.pos.z).distance(p) > 45.0);
+        let free = |p: Vec2, _: Vec2| crate::canopy::distance(&forest, p) > 26.0 && top.is_none_or(|t| t.distance(p) > mountain::FOOT + 16.0);
+        // Hinter der Kante braucht der Wasserfall Platz für seinen See
+        let lake = |c: Vec2| crate::canopy::distance(&forest, c) > crate::tarn::BLEND + 2.0 && top.is_none_or(|t| t.distance(c) > mountain::FOOT + crate::tarn::BLEND) && taken.iter().all(|(q, _)| vec2(q.x, q.z).distance(c) > 27.0) && self.start_sites.iter().all(|s| s.center.distance(c) > SITE_R + 7.0 + crate::tarn::BLEND);
+        let falls = cliff(&taken, &|p, d| free(p, d) && lake(p + d * 16.0));
+        let mine = cliff(&taken, &|p, d| free(p, d) && vec2(falls.pos.x, falls.pos.z).distance(p) > 45.0 && crate::tarn::middle(&falls).distance(p) > 34.0);
         Places { falls, mine, garage, cave, boat, tower, hill, meadow, forest }
     }
 
@@ -556,6 +679,18 @@ impl World {
         ((v - level) / g.max(0.002), g)
     }
 
+    /// Nächste Schlucht bei `p`: ein Punkt auf ihrer Mittellinie und die Richtung quer dazu.
+    pub fn rift(&self, p: Vec2) -> Option<(Vec2, Vec2)> {
+        let (d, g) = self.line(p.x as i32, p.y as i32, 78.0, 6, 0.0);
+        if d.abs() > 3.5 || g < 0.010 {
+            return None;
+        }
+        let p = vec2(p.x.trunc(), p.y.trunc());
+        let v = |x: f32, z: f32| self.n((p.x + x) as i32, (p.y + z) as i32, 78.0, 6);
+        let across = vec2(v(2.0, 0.0) - v(-2.0, 0.0), v(0.0, 2.0) - v(0.0, -2.0)).normalize_or_zero();
+        (across != Vec2::ZERO).then(|| (p - across * d, across))
+    }
+
     /// Gelände mit eingeebneten Sportplätzen.
     fn raw(&self, x: i32, z: i32) -> Point {
         let mut p = self.natural(x, z);
@@ -596,6 +731,12 @@ impl World {
                     p.rim += (floor - p.rim) * k;
                 }
             }
+            if p.rim > p.h {
+                p.h += (p.rim - p.h) * crate::tarn::fill(&q.falls, at);
+            }
+            if let Some(h) = crate::tarn::carve(&q.falls, at, p.h) {
+                (p.h, p.rim) = (h, h);
+            }
             let l = q.tower.local(at);
             // Auf der Seite der Wasserrutsche reicht das tiefe Becken weiter
             let l = vec2(if l.x < 0.0 { l.x / 1.8 } else { l.x }, l.y);
@@ -606,14 +747,42 @@ impl World {
                 p.rim = if k > 0.0 { p.h } else { p.rim };
             }
         }
+        if p.rim > p.h && let Some(r) = &self.river {
+            p.h += (p.rim - p.h) * r.fill(vec2(x as f32, z as f32));
+        }
         if let Some(h) = self.river.as_ref().and_then(|r| r.carve(vec2(x as f32, z as f32), p.h)) {
             (p.h, p.rim) = (h, h);
+        }
+        let at = vec2(x as f32, z as f32);
+        if let Some(c) = &self.canal {
+            p.h += (p.rim - p.h) * c.fill(at);
+            let up = c.mound(at, p.h);
+            (p.h, p.rim) = (p.h + up, p.rim + up);
+            if let Some(h) = c.carve(at, p.h) {
+                (p.h, p.rim) = (h, h);
+            }
+        }
+        if p.rim > p.h && let Some(s) = &self.surf {
+            // Auch das Surfbecken darf keine Schlucht anschneiden
+            p.h += (p.rim - p.h) * (1.0 - smooth(crate::surf::BLEND + 0.5, crate::surf::BLEND + 5.5, vec2(s.pos.x, s.pos.z).distance(at)));
+        }
+        if let Some(h) = self.surf.as_ref().and_then(|s| crate::surf::carve(s, at, p.h)) {
+            (p.h, p.rim) = (h, h);
+        }
+        if let Some(h) = self.deep.as_ref().and_then(|d| d.carve(at, p.h)) {
+            (p.h, p.rim) = (h, h);
+        }
+        for (s, even, blend) in [(self.rodeo, crate::rodeo::EVEN, crate::rodeo::BLEND), (self.booth, crate::booth::EVEN, crate::booth::BLEND), (self.range, crate::range::EVEN, crate::range::BLEND)] {
+            let Some(s) = s.filter(|s| vec2(s.pos.x, s.pos.z).distance(at) < blend) else { continue };
+            let k = 1.0 - smooth(even, blend, vec2(s.pos.x, s.pos.z).distance(at));
+            p.h += (s.pos.y - p.h) * k;
+            p.rim += (s.pos.y - p.rim) * k;
         }
         p
     }
 
     /// Geländeformel am Gitterpunkt.
-    fn natural(&self, x: i32, z: i32) -> Point {
+    pub fn natural(&self, x: i32, z: i32) -> Point {
         let far = ((x as f32).powi(2) + (z as f32).powi(2)).sqrt();
         let start = smooth(10.0, 34.0, far); // flacher Startplatz
         let mut b = 3.5 + 15.0 * (self.n(x, z, 105.0, 1) * 0.75 + self.n(x, z, 48.0, 2) * 0.3);
@@ -735,6 +904,9 @@ impl World {
             let kind = if patch && deep < 2.6 && p < 0.7 {
                 if !room(1.5, true) { continue }
                 PropKind::Lily
+            } else if deep > 9.0 {
+                // So tief unten fehlt das Licht
+                continue;
             } else if deep > 2.7 && p > 0.45 {
                 PropKind::Kelp
             } else if deep > 1.2 {
@@ -744,6 +916,27 @@ impl World {
             };
             let y = if kind == PropKind::Lily { WATER } else { h };
             c.props.push(Prop { pos: vec3(at.x, y, at.y), kind, seed: k2 });
+        }
+        // Steine am Seegrund, im Seichten kleine, in der Tiefe auch große Felsen in Gruppen
+        for i in 0..110 {
+            let k = hash(cx * 211 + i, cz, self.seed ^ 35);
+            let k2 = hash(cx, cz * 223 + i, self.seed ^ 36);
+            let (lx, lz) = (unit(k) * 31.98, unit(k2) * 31.98);
+            let (h, _, s) = c.sample(lx, lz);
+            let rim = c.pts[lz as usize * N + lx as usize].rim;
+            let at = vec2(ox as f32 + lx, oz as f32 + lz);
+            let deep = WATER - h;
+            if deep < 0.5 || rim - h > 0.5 || s.length() > 1.4 || self.cleared(at, false) || self.snow(at) > 0.05 {
+                continue;
+            }
+            let group = self.n(at.x as i32, at.y as i32, 9.0, 37) > 0.0;
+            let q = Prop { pos: vec3(at.x, h, at.y), kind: if deep > 1.3 && unit(k ^ (k2 << 3)) < if group { 0.75 } else { 0.25 } { PropKind::Boulder } else { PropKind::Pebbles }, seed: k2 };
+            let size = crate::models::scale(&q);
+            // Nichts ragt heraus oder kommt Booten in den Weg
+            let (high, wide) = if q.kind == PropKind::Boulder { (1.05 * size + 0.6, 0.9 * size) } else { (0.45, 0.5) };
+            if deep > high && c.props.iter().all(|o| o.kind == PropKind::Lily || vec2(o.pos.x, o.pos.z).distance(at) > wide + if o.kind == PropKind::Boulder { 0.6 } else { 0.25 }) {
+                c.props.push(q);
+            }
         }
         // Gefällte Bäume bleiben gefällt
         for ((x, z, i), n) in &self.chops {
@@ -761,19 +954,57 @@ impl World {
                 c.props[*i].kind = PropKind::Tree;
             }
         }
+        parch(&self.plugs, &mut c, ox, oz);
+        for (at, r) in &self.bald {
+            c.props.iter_mut().filter(|q| vec2(q.pos.x, q.pos.z).distance(*at) < *r).for_each(|q| q.kind = PropKind::Gone);
+        }
         c
     }
 
+    /// Wasserstand bei (x, z): überall gleich, nur wo der Stöpsel gezogen ist, sinkt er.
+    pub fn water(&self, x: f32, z: f32) -> f32 {
+        let tarn = || self.places.as_ref().and_then(|q| crate::tarn::level(&q.falls, vec2(x, z)));
+        self.surf.as_ref().and_then(|s| crate::surf::level(s, vec2(x, z))).or_else(tarn).unwrap_or_else(|| crate::plug::level(&self.plugs, x, z))
+    }
+
+    /// Was im sinkenden See wächst, sinkt mit oder verschwindet.
+    pub fn wither(&mut self) {
+        for (k, c) in &mut self.chunks {
+            c.rev += parch(&self.plugs, c, k.0 * CHUNK, k.1 * CHUNK) as u32;
+        }
+    }
+
     /// Garage, Höhle, Vorplatz und Turm bleiben frei von Gewächsen (`low`: Gras und Blumen).
-    fn cleared(&self, p: Vec2, low: bool) -> bool {
+    pub fn cleared(&self, p: Vec2, low: bool) -> bool {
         let q = self.places();
         let t = q.tower.local(p);
+        if self.plugs.iter().any(|q| vec2(q.pos.x, q.pos.z).distance(p) < 2.2) {
+            return true;
+        }
         if self.river.as_ref().is_some_and(|r| r.off(p) < if low { 5.0 } else { 7.0 }) {
+            return true;
+        }
+        if self.canal.as_ref().is_some_and(|c| { let d = c.off(p); d < if low { 5.0 } else { 7.0 } || (d < 9.0 && c.cover(p).is_some()) }) {
+            return true;
+        }
+        if [(self.surf, crate::surf::EVEN), (self.rodeo, crate::rodeo::EVEN), (self.booth, crate::booth::EVEN), (self.range, crate::range::EVEN)].iter().any(|(s, r)| s.is_some_and(|s| vec2(s.pos.x, s.pos.z).distance(p) < if low { r - 1.0 } else { r + 1.0 })) {
+            return true;
+        }
+        if crate::tarn::cleared(&q.falls, p, low) {
+            return true;
+        }
+        // Vor den Buden stehen keine Bäume, sonst sieht man weder die Ziele noch hat die Kamera Platz
+        if !low && self.stalls(p) {
             return true;
         }
         // Vor der Höhle darf es weiter hinten zuwachsen
         let room = |s: &Spot, yard: f32| { let g = s.local(p); g.x.abs() < 5.2 && (if low { -1.0 } else { yard }..9.2).contains(&g.y) };
         room(&q.garage, -13.0) || q.falls.local(p).distance(vec2(0.0, -2.3)) < 3.3 || room(&q.falls, -13.0) || room(&q.mine, -13.0) || room(&q.cave, -6.0) || q.hill.is_some_and(|s| mountain::cleared(s.local(p))) || q.meadow.local(p).length() < mountain::MEADOW + 0.8 || p.distance(JUKEBOX) < 1.7 || crate::canopy::cleared(&q.forest, p, low) || (!low && t.x.abs() < 4.5 && (-6.0..12.0).contains(&t.y))
+    }
+
+    /// Im Blickfeld vor Schieß- oder Wurfbude, nach vorn hin breiter?
+    fn stalls(&self, p: Vec2) -> bool {
+        [self.booth, self.range].iter().flatten().any(|s| { let l = s.local(p); (-VIEW..4.0).contains(&l.y) && l.x.abs() < 6.5 + 0.2 * (-l.y).max(0.0) })
     }
 
     /// Wie viel Schnee liegt hier (0..1)?
@@ -787,7 +1018,7 @@ impl World {
         let middle = vec2((cx * CHUNK) as f32 + 16.0, (cz * CHUNK) as f32 + 16.0);
         let sites = self.sites_near(middle, 45.0);
         let relics = self.relics_near(middle, 34.0);
-        let clear = |p: Vec3| !self.cleared(vec2(p.x, p.z), false) && relics.iter().all(|r| r.center.distance(vec2(p.x, p.z)) > r.room());
+        let clear = |p: Vec3| !self.cleared(vec2(p.x, p.z), false) && self.bald.iter().all(|(q, r)| q.distance(vec2(p.x, p.z)) > *r) && relics.iter().all(|r| r.center.distance(vec2(p.x, p.z)) > r.room());
         for s in &sites {
             let p = s.spot();
             if chunk_of(p.x, p.y) == (cx, cz) {
@@ -835,6 +1066,19 @@ impl World {
                 (far && at.length() > 62.0).then(|| self.level(at, crate::mess::PIT)).flatten()
             });
             out.extend(spot.map(Spawn::Mud));
+        }
+        // Hier und da eine kleine Schar Hühner; am Start sitzt schon eine
+        let k = hash(cx, cz, self.seed ^ 81);
+        if k.is_multiple_of(6) {
+            let spot = (0..12).find_map(|i| {
+                let q = hash(cx * 13 + i, cz * 41, self.seed ^ 82);
+                let at = vec2((cx * CHUNK) as f32 + 4.0 + unit(q) * 24.0, (cz * CHUNK) as f32 + 4.0 + unit(q >> 7 ^ q << 11) * 24.0);
+                let far = relics.iter().all(|r| r.center.distance(at) > r.room() + 3.0) && sites.iter().all(|s| s.center.distance(at) > SITE_R + 3.0) && out.iter().all(|s| !matches!(s, Spawn::Mud(p) if vec2(p.x, p.z).distance(at) < 6.0));
+                (far && at.length() > 72.0).then(|| self.level(at, 2.2)).flatten()
+            });
+            if let Some(p) = spot {
+                out.extend(crate::hen::flock(self, p, k >> 4, false).into_iter().map(|(p, s, m)| Spawn::Hen(p, s, m)));
+            }
         }
         // Pilze, einzeln verstreut
         let k = hash(cx, cz, self.seed ^ 73);
@@ -909,13 +1153,35 @@ impl World {
     pub fn free_place<T>(&self, turn: u32, from: f32, r: f32, taken: &[Vec3], fit: impl Fn(Vec3) -> Option<T>) -> Option<T> {
         let start = unit(hash(turn as i32, 7, self.seed)) * std::f32::consts::TAU;
         let away = |p: Vec2, a: Vec2, d: f32| p.distance(a) > d + r;
-        (0..24).map(|k| from + k as f32 * 2.0).take_while(|l| *l < 60.0).find_map(|l| {
+        (0..24).map(|k| from + k as f32 * 2.0).take_while(|l| *l < from.max(14.0) + 46.0).find_map(|l| {
             (0..32).find_map(|k| {
                 let p = Vec2::from_angle(start + k as f32 / 32.0 * std::f32::consts::TAU) * l;
                 // Zwischen Start und den ersten Plätzen bleibt der Weg frei
                 let lane = self.start_sites.iter().take(3).all(|s| { let t = (p.dot(s.center) / s.center.length_squared()).clamp(0.0, 1.0); away(p, s.center * t, 3.0) });
                 let ok = lane && self.apart(p, 18.0) && taken.iter().all(|q| away(p, vec2(q.x, q.z), 4.0)) && self.sites_near(p, SITE_R + 2.0 + r).is_empty() && self.relics_near(p, 8.0 + r).is_empty();
                 ok.then(|| self.level(p, r)).flatten().and_then(&fit)
+            })
+        })
+    }
+
+    /// Findet auch in dicht bebauten oder hügeligen Welten noch einen Platz: Die Ansprüche sinken
+    /// Stufe um Stufe. Bäume und Büsche zählen nicht, die muss der Aufrufer roden.
+    pub fn nook(&self, turn: u32, from: f32, r: f32, taken: &[Vec3]) -> Option<Vec3> {
+        let start = unit(hash(turn as i32, 7, self.seed)) * std::f32::consts::TAU;
+        [(12.0, 0.45, 2.5, true), (9.0, 0.8, 2.0, true), (7.0, 1.2, 1.5, false), (5.0, 1.7, 1.0, false)].into_iter().find_map(|(gap, bump, off, lanes)| {
+            (0..30).map(|k| from + k as f32 * 1.6).take_while(|l| *l < 61.0).find_map(|l| {
+                (0..48).find_map(|k| {
+                    let p = Vec2::from_angle(start + k as f32 / 48.0 * std::f32::consts::TAU) * l;
+                    let lane = !lanes || self.start_sites.iter().take(3).all(|s| { let t = (p.dot(s.center) / s.center.length_squared()).clamp(0.0, 1.0); p.distance(s.center * t) > 2.0 + r });
+                    let free = lane && self.apart(p, gap) && taken.iter().all(|q| p.distance(vec2(q.x, q.z)) > off + r) && self.sites_near(p, SITE_R + 1.0 + r).is_empty() && self.relics_near(p, 6.0 + r).is_empty();
+                    let (h, rim, _) = self.sample(p.x, p.y);
+                    let even = || (0..16).all(|k| {
+                        let q = p + Vec2::from_angle(k as f32 * 0.785) * r * if k < 8 { 0.55 } else { 1.1 };
+                        let s = self.sample(q.x, q.y);
+                        s.0 > 0.5 && (s.0 - h).abs() < bump && s.1 - s.0 < 0.08
+                    });
+                    (free && h > 0.6 && rim - h < 0.08 && !self.cleared(p, false) && self.snow(p) < 0.05 && even()).then_some(vec3(p.x, h, p.y))
+                })
             })
         })
     }
@@ -1183,9 +1449,9 @@ impl World {
         }
         for key in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))) {
             let Some(c) = self.chunks.get(&key) else { continue };
-            for t in c.props.iter().filter(|t| t.solid() > 0.0) {
-                if p.y < t.pos.y + 3.0 && p.y > t.pos.y - 1.5 {
-                    push(p, vec2(t.pos.x, t.pos.z), t.solid());
+            for (t, (r, high)) in c.props.iter().map(|t| (t, t.bulk())).filter(|q| q.1.0 > 0.0) {
+                if p.y < t.pos.y + high && p.y > t.pos.y - 1.5 {
+                    push(p, vec2(t.pos.x, t.pos.z), r);
                 }
             }
         }
@@ -1193,7 +1459,7 @@ impl World {
     }
 }
 
-fn interpolate(p: &[Point; 4], fx: f32, fz: f32) -> (f32, f32, Vec2) {
+pub fn interpolate(p: &[Point; 4], fx: f32, fz: f32) -> (f32, f32, Vec2) {
     let lerp = |a: f32, b: f32, c: f32, d: f32| {
         if fx + fz < 1.0 {
             (a + (b - a) * fx + (c - a) * fz, vec2(b - a, c - a))

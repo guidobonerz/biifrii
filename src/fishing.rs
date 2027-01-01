@@ -2,7 +2,7 @@
 
 use crate::models::Model;
 use crate::things::flat;
-use crate::world::{WATER, World, hash, unit};
+use crate::world::{World, hash, unit};
 use macroquad::math::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::TAU;
 
@@ -73,6 +73,9 @@ pub enum Job {
     Kindle,
     Grill,
     Eat,
+    /// Eier kochen, ein gekochtes Ei essen
+    Boil,
+    Peel,
 }
 
 /// Worauf der Fisch gart.
@@ -91,6 +94,8 @@ pub struct Camp {
     /// Fisch am Spieß: so lange gart er schon
     pub fish: Option<f32>,
     pub rack: Rack,
+    /// Kessel über dem Feuer: Eier darin und wie lange sie schon kochen
+    pub pot: Option<(u32, f32)>,
 }
 
 impl Camp {
@@ -100,15 +105,19 @@ impl Camp {
     }
 
     /// Was hier als Nächstes zu tun ist; `Err` sagt, was dafür fehlt.
-    pub fn next(&self, wood: u32, fish: u32, rack: bool) -> Result<Job, &'static str> {
+    pub fn next(&self, wood: u32, fish: u32, rack: bool, eggs: u32) -> Result<Job, &'static str> {
         if self.fish.is_some_and(|t| t >= COOK) {
             Ok(Job::Eat)
+        } else if self.pot.is_some_and(|q| q.1 >= crate::hen::BOIL) {
+            Ok(Job::Peel)
         } else if self.burn > 0.0 {
             match self.fish {
+                _ if self.pot.is_some() => Err("DIE EIER KOCHEN"),
                 Some(_) => Err("DER FISCH BRUTZELT"),
                 None if fish > 0 && rack => Ok(Job::Grill),
+                None if eggs > 0 => Ok(Job::Boil),
                 None if fish > 0 => Err("DIR FEHLT EIN GRILLROST ODER EIN STOCK"),
-                None => Err("FANG EINEN FISCH ZUM GRILLEN"),
+                None => Err("HOL EINEN FISCH ZUM GRILLEN ODER EIER ZUM KOCHEN"),
             }
         } else if self.wood {
             Ok(Job::Kindle)
@@ -146,18 +155,36 @@ impl Shoal {
             .min_by(|a, b| score(a).total_cmp(&score(b)))
     }
 
-    pub fn update(&mut self, w: &World, player: Vec3, scary: bool, dt: f32) {
+    fn hatch(&mut self, pos: Vec3, r: u32) {
+        self.next_id += 1;
+        self.fish.push(Fish { id: self.next_id, pos, yaw: (r % 628) as f32 / 100.0, t: 0.0, hooked: false, speed: 0.8, phase: unit(r) * TAU, beat: 0.5, spin: 0.0, pitch: 0.0, roll: 0.0, kick: (0.5, true), level: unit(hash(self.tick, 5, 32)) });
+    }
+
+    pub fn update(&mut self, w: &World, player: Vec3, scary: bool, baits: &[crate::bait::Bait], dt: f32) {
+        use crate::bait::{SHALLOW, SMELL};
         self.tick += 1;
-        self.fish.retain(|f| f.hooked || flat(f.pos - player).length() < 55.0);
+        // In trockenen Schluchten liegt der Boden unter dem Seespiegel, Wasser ist dort trotzdem keins
+        let bed = |x: f32, z: f32| { let (h, rim, _) = w.sample(x, z); if rim - h < 1.0 && w.surf.is_none_or(|s| flat(s.pos).distance(vec2(x, z)) > crate::surf::EVEN + 1.0) { h } else { rim.max(h) + 9.0 } };
+        // Wird der See zu flach, sind die Fische fort
+        self.fish.retain(|f| f.hooked || (flat(f.pos - player).length() < 55.0 && w.water(f.pos.x, f.pos.z) - bed(f.pos.x, f.pos.z) > if baits.is_empty() { 0.8 } else { SHALLOW - 0.15 }));
+        // Futter lockt von weiter draußen welche an
+        if self.tick % 25 == 0 && let Some(b) = baits.iter().find(|b| b.t > 0.8 && b.t < crate::bait::LASTS * 0.7) && self.fish.iter().filter(|f| f.pos.distance(b.pos) < 9.0).count() < 6 {
+            let r = hash(self.tick, 8, 35);
+            let q = flat(b.pos) + Vec2::from_angle(unit(r) * TAU) * (3.5 + 5.0 * unit(r >> 9));
+            if w.water(q.x, q.y) - bed(q.x, q.y) > 1.25 {
+                self.hatch(vec3(q.x, w.height(q.x, q.y) + 0.45, q.y), r);
+            }
+        }
         if self.tick % 12 == 0 && self.fish.len() < MANY {
             let r = hash(self.tick, player.x as i32, 31);
             let d = Vec2::from_angle((r % 6283) as f32 / 1000.0) * (7.0 + (r >> 13) as f32 % 32.0);
             let q = flat(player) + d;
-            let h = w.height(q.x, q.y);
-            if h < WATER - 1.7 {
-                let y = h + 0.5 + (WATER - 0.6 - h - 0.5) * ((r >> 7) % 100) as f32 / 100.0;
-                self.next_id += 1;
-                self.fish.push(Fish { id: self.next_id, pos: vec3(q.x, y, q.y), yaw: (r % 628) as f32 / 100.0, t: 0.0, hooked: false, speed: 0.8, phase: unit(r) * TAU, beat: 0.5, spin: 0.0, pitch: 0.0, roll: 0.0, kick: (0.5, true), level: unit(hash(self.tick, 5, 32)) });
+            let h = bed(q.x, q.y);
+            // Auch der Wildfluss ist tief genug
+            if h < w.water(q.x, q.y) - 1.5 {
+                let h = h.max(w.water(q.x, q.y) - 7.0);
+                let y = h + 0.5 + (w.water(q.x, q.y) - 0.6 - h - 0.5) * ((r >> 7) % 100) as f32 / 100.0;
+                self.hatch(vec3(q.x, y, q.y), r);
             }
         }
         let head = |yaw: f32| vec2(yaw.sin(), yaw.cos());
@@ -172,6 +199,7 @@ impl Shoal {
             let carp = f.carp();
             let away = f.pos - player;
             let flee = scary && away.length() < 3.0;
+            let food = baits.iter().map(|b| (b.pos - f.pos, b)).filter(|q| !flee && q.1.t > 0.6 && flat(q.0).length() < SMELL).min_by(|a, b| a.0.length().total_cmp(&b.0.length())).map(|q| flat(q.0));
             let ease = |rate: f32| (rate * dt).min(1.0);
             // Umherziehen, dem Schwarm folgen, niemanden anrempeln
             let dir = head(f.yaw);
@@ -197,10 +225,16 @@ impl Shoal {
             if flee {
                 want = flat(away).normalize_or(dir);
             }
+            if let Some(d) = food {
+                // Jeder umkreist das Futter auf seiner eigenen Bahn
+                let orbit = Vec2::from_angle(f.t * 0.9 + f.id as f32 * 2.1) * (0.25 + 0.5 * f.level);
+                want = (d + orbit).normalize_or(dir) + tight * 0.8;
+            }
             // Vor dem Ufer rechtzeitig zur tieferen Seite abdrehen
-            let shallow = |a: f32, l: f32| { let q = flat(f.pos) + head(f.yaw + a) * l; w.height(q.x, q.y) };
-            let wall = (WATER - 1.3).min(f.pos.y - 0.2);
-            let look = 1.2 + f.speed * 0.6;
+            let shallow = |a: f32, l: f32| { let q = flat(f.pos) + head(f.yaw + a) * l; bed(q.x, q.y) };
+            let wall = w.water(f.pos.x, f.pos.z) - 1.3;
+            let wall = if food.is_some() { w.water(f.pos.x, f.pos.z) - SHALLOW - 0.05 } else { wall.min(f.pos.y - 0.2) };
+            let look = if food.is_some() { 0.6 } else { 1.2 + f.speed * 0.6 };
             let blocked = shallow(0.0, look) > wall || shallow(0.0, look * 0.5) > wall;
             let bend = if blocked {
                 let (a, b) = (shallow(0.9, look), shallow(-0.9, look));
@@ -209,9 +243,9 @@ impl Shoal {
             } else {
                 let a = dir.angle_between(want);
                 // `yaw` läuft andersherum als der Winkel der Ebene
-                -a * if flee { 7.0 } else { 1.6 }
+                -a * if flee { 7.0 } else if food.is_some() { 3.5 } else { 1.6 }
             };
-            let most = if flee { 8.0 } else if blocked { 3.4 } else { 1.5 };
+            let most = if flee { 8.0 } else if blocked || food.is_some() { 3.4 } else { 1.5 };
             f.spin += (bend.clamp(-most, most) - f.spin) * ease(if flee { 16.0 } else { 5.0 });
             f.yaw += f.spin * dt;
             // Ein paar kräftige Schläge, dann gleiten
@@ -223,20 +257,21 @@ impl Shoal {
                     f.level = unit(hash(self.tick, f.id as i32, 34));
                 }
             }
-            let (goal, rate) = if flee { (3.6, 9.0) } else if f.kick.1 { (if carp { 0.9 } else { 1.3 }, 3.0) } else { (0.35, 0.8) };
+            let (goal, rate) = if flee { (3.6, 9.0) } else if let Some(d) = food { (if d.length() > 1.5 { 1.9 } else { 0.5 }, 3.0) } else if f.kick.1 { (if carp { 0.9 } else { 1.3 }, 3.0) } else { (0.35, 0.8) };
             f.speed += (goal - f.speed) * ease(rate);
             let beat: f32 = if flee { 1.0 } else if f.kick.1 { 0.7 } else { 0.08 };
             let beat = beat.max(f.spin.abs() * 0.18).min(1.0);
             f.beat += (beat - f.beat) * ease(6.0);
             f.phase = (f.phase + TAU * (0.7 + 1.3 * f.beat + 0.7 * f.speed) * dt) % TAU;
             let v = head(f.yaw) * f.speed * dt;
-            if w.height(f.pos.x + v.x, f.pos.z + v.y) < WATER - 0.9 {
+            if bed(f.pos.x + v.x, f.pos.z + v.y) < w.water(f.pos.x, f.pos.z) - if food.is_some() { SHALLOW } else { 0.9 } {
                 f.pos += vec3(v.x, 0.0, v.y);
             }
-            let low = w.height(f.pos.x, f.pos.z) + 0.3;
-            let high = WATER - 0.45;
+            // In die Tiefsee trauen sie sich nicht
+            let low = (w.height(f.pos.x, f.pos.z) + 0.3).max(w.water(f.pos.x, f.pos.z) - 7.0);
+            let high = w.water(f.pos.x, f.pos.z) - 0.45;
             // Steigen und Sinken nur aus der Fahrt heraus, die Nase zeigt den Weg
-            let aim = low + (high - low) * if carp { 0.25 * f.level } else { 0.15 + 0.8 * f.level };
+            let aim = if food.is_some_and(|d| d.length() < 3.0) { high } else { low + (high - low) * if carp { 0.25 * f.level } else { 0.15 + 0.8 * f.level } };
             let climb = ((aim - f.pos.y) * 0.6).clamp(-0.45, 0.45) * f.speed.min(1.5);
             f.pos.y = (f.pos.y + climb * dt).max(low).min(high);
             f.pitch += (climb.atan2(f.speed.max(0.3)) - f.pitch) * ease(3.0);
@@ -248,6 +283,7 @@ impl Shoal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::WATER;
 
     /// Fische schwimmen dorthin, wohin sie zeigen, drehen sich weich, bilden Schwärme und bleiben im Wasser.
     #[test]
@@ -261,7 +297,7 @@ mod tests {
             let (mut fast, mut slow, mut jerk, mut stuck, mut all) = (0, 0, 0.0f32, 0, 0);
             for i in 0..120 * 60 {
                 let old: Vec<(u32, Vec3, f32)> = s.fish.iter().map(|f| (f.id, f.pos, f.yaw)).collect();
-                s.update(&g.world, at, i > 120 * 40, 1.0 / 120.0);
+                s.update(&g.world, at, i > 120 * 40, &[], 1.0 / 120.0);
                 for f in &s.fish {
                     let Some((_, pos, yaw)) = old.iter().find(|o| o.0 == f.id) else { continue };
                     let step = flat(f.pos - *pos);
@@ -277,5 +313,51 @@ mod tests {
             println!("Welt {seed}: {} Fische, schnell {fast}, gleitend {slow}, fest {stuck} von {all}, Drehung bis {jerk:.1}", s.fish.len());
             assert!(fast * 20 > all && slow * 20 > all && stuck * 10 < all && jerk < 8.5, "Welt {seed}");
         }
+    }
+
+    /// An trockenen Schluchten gibt es keine Fische, auch nicht wenn nebenan ein See liegt.
+    #[test]
+    fn no_fish_in_dry_gorges() {
+        let mut low = 0;
+        for seed in 0..6 {
+            let g = crate::game::Game::new(seed);
+            for l in &g.things.ledges {
+                let at = l.mouth;
+                low += (0..400).filter(|k| { let q = flat(at) + Vec2::from_angle(*k as f32 * 2.4) * (*k as f32 * 0.08); let (h, rim, _) = g.world.sample(q.x, q.y); rim - h >= 1.0 && h < WATER - 1.7 }).count();
+                let mut s = Shoal::default();
+                for _ in 0..120 * 20 {
+                    s.update(&g.world, at, false, &[], 1.0 / 120.0);
+                    for f in &s.fish {
+                        let (h, rim, _) = g.world.sample(f.pos.x, f.pos.z);
+                        assert!(rim - h < 1.0 && f.pos.y > h, "Welt {seed}: Fisch in der Schlucht bei {}", f.pos);
+                    }
+                }
+            }
+        }
+        assert!(low > 100, "keine Schlucht reicht unter den Seespiegel: {low}");
+    }
+
+    /// In der Schlucht des Wildflusses und im Bergsee ist Wasser, also gibt es dort auch Fische.
+    #[test]
+    fn fish_live_in_the_river_and_the_tarn() {
+        let (mut river, mut tarn) = (0, 0);
+        for seed in 0..6 {
+            let w = crate::world::World::new(seed);
+            let falls = w.places().falls;
+            let mid = crate::tarn::middle(&falls);
+            let spots = [w.river.as_ref().map(|r| r.place(r.line.len() as f32 * 0.5, 0.0)), Some({ let q = mid + falls.dir * 11.0; vec3(q.x, falls.top, q.y) })];
+            for (k, at) in spots.into_iter().enumerate().filter_map(|(k, q)| q.map(|q| (k, q))) {
+                let (mut s, mut seen) = (Shoal::default(), false);
+                for _ in 0..120 * 25 {
+                    s.update(&w, at, false, &[], 1.0 / 120.0);
+                    for f in &s.fish {
+                        assert!(f.pos.y < w.water(f.pos.x, f.pos.z) && f.pos.y > w.height(f.pos.x, f.pos.z), "Welt {seed}: Fisch an Land");
+                        seen |= if k == 0 { w.river.as_ref().unwrap().off(flat(f.pos)) < 3.5 } else { flat(f.pos).distance(mid) < 7.0 };
+                    }
+                }
+                if k == 0 { river += seen as u32 } else { tarn += seen as u32 }
+            }
+        }
+        assert!(river >= 4 && tarn >= 4, "Fluss {river}, Bergsee {tarn}");
     }
 }

@@ -131,6 +131,15 @@ impl River {
         self.line.iter().map(|q| q.distance_squared(p)).fold(f32::MAX, f32::min).sqrt()
     }
 
+    /// Schluchten reichen nicht bis an den Fluss, sonst stünde sein Wasser als Stufe über dem Abgrund:
+    /// So weit (0..1) ist der Spalt hier verfüllt.
+    pub fn fill(&self, p: Vec2) -> f32 {
+        if p.cmplt(self.lo - BANK - 7.0).any() || p.cmpgt(self.hi + BANK + 7.0).any() {
+            return 0.0;
+        }
+        1.0 - smooth(BANK + 1.5, BANK + 6.5, self.off(p))
+    }
+
     /// Höhe nach dem Aushub, wenn der Fluss hier etwas ändert.
     pub fn carve(&self, p: Vec2, h: f32) -> Option<f32> {
         if p.cmplt(self.lo - BANK).any() || p.cmpgt(self.hi + BANK).any() {
@@ -150,7 +159,7 @@ impl River {
         (self.line[i].lerp(self.line[i + 1], k.fract()), way(i).normalize().lerp(way(i + 1).normalize(), k.fract()).normalize())
     }
 
-    fn place(&self, s: f32, x: f32) -> Vec3 {
+    pub fn place(&self, s: f32, x: f32) -> Vec3 {
         let (q, d) = self.at(s);
         let q = q + vec2(-d.y, d.x) * x;
         vec3(q.x, WATER, q.y)
@@ -206,7 +215,47 @@ pub struct Run {
     /// Bis dahin sind Kurven und Stromschnellen angesagt; Ruhe nach einem Stoß an die Wand
     ahead: f32,
     wall: f32,
+    /// Wohin gelenkt wird (-1 links .. 1 rechts), weich
+    steer: f32,
 }
+
+/// Paddelschlag: Takt, Neigung beim Eintauchen, Länge bis zur Blattspitze, Höhe der Hände
+const ROW: f32 = 3.6;
+const DIP: f32 = 0.50;
+const REACH: f32 = 2.05;
+const HANDS: f32 = 0.82;
+/// Die Figur sitzt so im Boot.
+const SEAT: Vec3 = vec3(0.0, 0.20, -0.25);
+/// Abstand der Hände von der Bootsmitte
+const GRIP: f32 = 0.33;
+
+impl Run {
+    /// Wie tief das Blatt gerade auf welcher Seite eintaucht: 1 links, -1 rechts, 0 liegt das Paddel waagerecht.
+    fn dip(&self, t: f32) -> f32 {
+        let a = (t * ROW).sin();
+        let s = a.signum();
+        // Wer nach rechts will, zieht links kräftig durch und umgekehrt
+        let k = 1.0 - 0.85 * (-s * self.steer).clamp(0.0, 1.0);
+        s * k * smooth(0.15, 0.75, a.abs())
+    }
+
+    /// Paddel im Boot: quer vor der Brust, mal links, mal rechts im Wasser, dort von vorn nach hinten gezogen.
+    fn paddle(&self) -> Mat4 {
+        let k = self.dip(self.t);
+        let turn = Quat::from_rotation_y(-0.42 * (self.t * ROW).cos()) * Quat::from_rotation_z(-DIP * k);
+        Mat4::from_rotation_translation(turn, vec3(0.20 * k, HANDS, -0.04))
+    }
+
+    /// Griffe links und rechts, von den Füßen der sitzenden Figur aus.
+    pub fn grips(&self) -> [Vec3; 2] {
+        let m = self.paddle();
+        let mid = m.w_axis.x;
+        [1.0, -1.0].map(|s| m.transform_point3(vec3(s * GRIP - mid, 0.0, 0.0)) - SEAT)
+    }
+}
+
+/// So tief reicht der Sockel der Felsen, als Vielfaches ihrer Größe.
+const FOOT: f32 = 9.0;
 
 const BERTH: (f32, f32) = (2.0, 1.4);
 
@@ -271,7 +320,7 @@ pub fn board(p: &mut Player, things: &mut Things) {
         r.coins.iter_mut().for_each(|c| c.2 = false);
     }
     p.enter(State::Tour);
-    p.tour = Some(Tour::Raft(Run { s: BERTH.0, v: 1.0, x: BERTH.1, side: 0.0, spin: 0.0, t: 0.0, coins: 0, bumps: 0, last: usize::MAX, ahead: BERTH.0, wall: 0.0 }));
+    p.tour = Some(Tour::Raft(Run { s: BERTH.0, v: 1.0, x: BERTH.1, side: 0.0, spin: 0.0, t: 0.0, coins: 0, bumps: 0, last: usize::MAX, ahead: BERTH.0, wall: 0.0, steer: 0.0 }));
 }
 
 /// Wellen stehen fast auf der Stelle, das Boot reitet darüber.
@@ -298,7 +347,12 @@ pub fn run(g: &mut Game, mut q: Run) {
     let p = &mut g.player;
     let (_, d) = r.at(q.s);
     let right = vec2(-d.y, d.x);
+    let old = q.dip(q.t);
     q.t += DT;
+    q.steer += (p.helm.dot(right).clamp(-1.0, 1.0) - q.steer) * (5.0 * DT);
+    let now = q.dip(q.t);
+    // Das Blatt taucht gerade ein
+    let stroke = (old.abs() < 0.6 && now.abs() >= 0.6).then_some(now.signum());
     let mut splash = 0;
     // Paddeln hilft ein wenig, die Strömung bestimmt das Tempo
     let want = 5.6 + 5.4 * r.wild(q.s) + 1.8 * p.helm.dot(d);
@@ -348,7 +402,7 @@ pub fn run(g: &mut Game, mut q: Run) {
     }
     let m = pose(r, &q);
     let (_, turn, pos) = m.to_scale_rotation_translation();
-    p.pos = pos + turn * vec3(0.0, 0.20, -0.25);
+    p.pos = pos + turn * SEAT;
     p.vel = vec3(d.x, 0.0, d.y) * q.v;
     let f = turn * Vec3::Z;
     p.face = vec2(f.x, f.z).normalize_or(d);
@@ -390,6 +444,10 @@ pub fn run(g: &mut Game, mut q: Run) {
         g.sports.message = Some((if clean { "GANZ OHNE KRATZER! +60".to_string() } else { format!("DURCH DIE SCHLUCHT! {} VON {total} MÜNZEN +30", q.coins) }, 3.5));
         g.sports.noises.push(Noise::Found);
     }
+    if let Some(s) = stroke {
+        let tip = (m * q.paddle()).transform_point3(Vec3::X * s * (REACH - 0.2));
+        g.burst(5, vec3(tip.x, WATER + 0.08, tip.z), 0.5, 1.2, Bits::Drop);
+    }
     if splash > 0 {
         g.burst(splash, at + vec3(d.x, 0.2, d.y), 1.5, 1.9, Bits::Drop);
     }
@@ -403,14 +461,10 @@ pub fn props(g: &Game, out: &mut Vec<(Item, Mat4)>) {
         Some(Tour::Raft(q)) => {
             let m = pose(r, &q);
             out.push((Item::Raft, m));
-            // Paddel taucht abwechselnd links und rechts ein
-            let a = q.t * 4.2;
-            let s = if a.sin() > 0.0 { 1.0 } else { -1.0 };
-            let turn = Quat::from_rotation_y(0.6 * a.cos() * s) * Quat::from_rotation_z(-s * (0.95 + 0.25 * (2.0 * a).cos()));
-            out.push((Item::Paddle, m * Mat4::from_rotation_translation(turn, vec3(0.0, 0.72, 0.15))));
+            out.push((Item::Paddle, m * q.paddle()));
         }
         _ => {
-            let run = Run { s: BERTH.0, v: 0.0, x: BERTH.1, side: 0.0, spin: 0.3, t: g.time, coins: 0, bumps: 0, last: 0, ahead: 0.0, wall: 0.0 };
+            let run = Run { s: BERTH.0, v: 0.0, x: BERTH.1, side: 0.0, spin: 0.3, t: g.time, coins: 0, bumps: 0, last: 0, ahead: 0.0, wall: 0.0, steer: 0.0 };
             out.push((Item::Raft, pose(r, &run) * Mat4::from_translation(Vec3::Y * 0.03 * (g.time * 1.7).sin())));
         }
     }
@@ -502,14 +556,20 @@ pub fn model(i: Item) -> Model {
             }
         }
         Item::RiverRock => {
-            m.blob(vec3(0.0, -0.15, 0.0), vec3(1.0, 0.95, 0.9), 0.30, 2, true, vec3(0.42, 0.40, 0.44), 1.0, 4);
-            m.blob(vec3(0.5, -0.3, 0.45), vec3(0.6, 0.6, 0.55), 0.30, 1, true, vec3(0.36, 0.35, 0.40), 1.0, 8);
+            // Ragt deutlich heraus und steht mit breitem Sockel auf dem Grund, auch der kleinste
+            let c = vec3(0.42, 0.40, 0.44);
+            m.blob(vec3(0.0, -0.10, 0.0), vec3(1.0, 1.15, 0.9), 0.22, 2, true, c, 1.0, 4);
+            m.blob(vec3(0.5, -0.45, 0.45), vec3(0.65, 0.85, 0.6), 0.25, 2, true, c * 0.88, 1.0, 8);
+            m.blob(vec3(-0.5, -0.9, -0.35), vec3(0.7, 0.9, 0.7), 0.25, 2, true, c * 0.92, 1.0, 11);
+            m.blob(vec3(0.0, -1.9, 0.0), vec3(1.35, 1.7, 1.25), 0.20, 2, true, c * 0.84, 1.0, 15);
+            m.rod(Vec3::Y * -FOOT, Vec3::Y * -1.0, 1.55, 0.95, 9, c * 0.80, 1.0);
         }
         Item::Paddle => {
             // Doppelpaddel quer vor dem Bauch
-            m.rod(vec3(-0.95, 0.0, 0.0), vec3(0.95, 0.0, 0.0), 0.022, 0.022, 6, vec3(0.92, 0.90, 0.84), 0.0);
+            m.rod(vec3(0.44 - REACH, 0.0, 0.0), vec3(REACH - 0.44, 0.0, 0.0), 0.026, 0.026, 6, vec3(0.92, 0.90, 0.84), 0.0);
             for s in [-1.0, 1.0] {
-                m.cuboid(vec3(s * 1.08, 0.0, 0.0), vec3(0.20, 0.012, 0.09), vec3(0.98, 0.82, 0.20));
+                // Die Fläche steht quer zum Zug
+                m.cuboid(vec3(s * (REACH - 0.24), 0.0, 0.0), vec3(0.24, 0.115, 0.014), vec3(0.98, 0.82, 0.20));
             }
         }
         _ => {
@@ -558,6 +618,56 @@ mod tests {
             println!("Welt {seed}: {} Rempler in {:.0} s", last.bumps, last.t);
             assert!(last.s > len - 5.0 && last.bumps >= 1 && walls > 0.0, "Welt {seed}: {last:?}");
             assert!(said.iter().any(|m| m.starts_with("STROMSCHNELLEN")) && said.iter().any(|m| m.starts_with("SCHARFE KURVE")), "Welt {seed}: {said:?}");
+        }
+    }
+
+    /// Kein Fels schwimmt: Jeder Sockel steckt ringsum im Flussgrund.
+    #[test]
+    fn rocks_stand_on_the_bed() {
+        let mut count = 0;
+        for seed in 0..12 {
+            let w = World::new(seed);
+            let (Some(r), Some(raft)) = (&w.river, Raft::new(&w)) else { continue };
+            for k in &raft.rocks {
+                count += 1;
+                let at = r.place(k.x, k.y);
+                for a in 0..8 {
+                    let q = flat(at) + Vec2::from_angle(a as f32 * TAU / 8.0) * 1.3 * k.z;
+                    assert!(w.height(q.x, q.y) > at.y - FOOT * k.z + 0.05, "Welt {seed}: Fels bei {at} schwebt");
+                }
+            }
+        }
+        assert!(count > 60, "nur {count} Felsen");
+    }
+
+    /// Das Paddel liegt waagerecht, taucht abwechselnd links und rechts ein und geht nie durch den Schlauch.
+    #[test]
+    fn the_paddle_dips_on_both_sides() {
+        let mut q = Run { s: 0.0, v: 0.0, x: 0.0, side: 0.0, spin: 0.0, t: 0.0, coins: 0, bumps: 0, last: 0, ahead: 0.0, wall: 0.0, steer: 0.0 };
+        for steer in [0.0, 1.0, -1.0] {
+            q.steer = steer;
+            let (mut low, mut flat_for, mut pulled) = ([f32::MAX; 2], 0, [0.0f32; 2]);
+            let n = (TAU / ROW / DT) as i32;
+            let mut old = [None::<Vec3>; 2];
+            for i in 0..n {
+                q.t = i as f32 * DT;
+                let m = q.paddle();
+                flat_for += (m.x_axis.y.abs() < 0.05) as i32;
+                for (k, s) in [1.0, -1.0].into_iter().enumerate() {
+                    let tip = m.transform_point3(Vec3::X * s * REACH);
+                    low[k] = low[k].min(tip.y);
+                    if let Some(o) = old[k].filter(|o| o.y < -0.10 && tip.y < -0.10) {
+                        pulled[k] += tip.z - o.z;
+                    }
+                    old[k] = Some(tip);
+                    let side = (0..60).map(|j| m.transform_point3(Vec3::X * s * REACH * j as f32 / 60.0)).find(|p| p.x.abs() > 0.94).unwrap();
+                    assert!(side.y > 0.39, "Schaft im Schlauch: {side}");
+                }
+            }
+            assert!(flat_for > n / 12, "nur {flat_for} von {n} waagerecht");
+            // Geradeaus beide Seiten, in der Kurve nur die äußere
+            assert!((low[0] < -0.14) == (steer >= 0.0) && (low[1] < -0.14) == (steer <= 0.0), "{steer}: {low:?}");
+            assert!(pulled.iter().zip(low).all(|(z, l)| l > -0.14 || *z < -0.3), "{steer}: zieht nicht nach hinten {pulled:?}");
         }
     }
 

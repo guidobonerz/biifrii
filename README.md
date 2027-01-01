@@ -31,6 +31,7 @@ Die Tasten gelten nach ihrer Beschriftung. Bei 8BitDo- und Nintendo-Controllern 
 | Gegenstand schnell wechseln | Steuerkreuz links/rechts | Mausrad |
 | Buggy und Boot: ein- und aussteigen | X | F |
 | Buggy und Boot: Gas, Bremse/Rückwärts, Lenken | linker Stick oder RT / LT | W, S, A, D |
+| Im Sprung aus dem Lauf: Salto vorwärts / rückwärts / seitwärts, Beine auseinander | A / X / Y, B halten | Leertaste / F / G, C halten |
 | Salto beim Sprung vom Turm | A in der Luft | Leertaste in der Luft |
 | Tauchen | B | C oder Strg |
 | Hilfe öffnen und schließen (Blättern: LB/RB, Pfeile) | rechten Stick drücken | H oder F1 |
@@ -60,7 +61,8 @@ Die Version übernimmt der Workflow aus dem Tag, `Cargo.toml` muss dafür nicht 
 - `title.rs` Hauptseite · `spell.rs` Rätsel auf dem Zettel · `pick.rs` Figurenauswahl · `den.rs` Kinderzimmer · `fun.rs` Kisten, Nüsse, Skulpturen · `park.rs` Trampolin, Torwand, Wasserrutsche, Bungee
 - `ice.rs` Eis · `bird.rs` Vogelturm, Ringe, Flügelschlag · `river.rs` Fluss und Rafting · `grotto.rs` Tauchhöhle und Minenachterbahn · `mine.rs` Zwergenmine, Wasserfall, Labyrinth · `minigolf.rs` fünf Minigolfbahnen · `vine.rs` Eisautomat, Bohnenranke, fliegender Teppich
 - `lang.rs` Übersetzung beim Zeichnen; die Tabellen liegen in `assets/lang/`. Neue Texte dort ergänzen, ein Test meldet fehlende.
-- `goat.rs` Ziege · `cow.rs` Kühe · `milk.rs` Melken
+- `goat.rs` Ziege · `cow.rs` Kühe · `hen.rs` Hühner, Nester, Eier · `castle.rs` Sandburgen · `bait.rs` Fischfutter und Kescher · `wild.rs` Kaninchen, Rehe, Krokodil, Süßwasserhai · `office.rs` geheimes Großraumbüro · `milk.rs` Melken · `cherry.rs` Kirschbaum, Schüssel, Kirschkernspucken · `plug.rs` Stöpsel im See · `rope.rs` Abseilen an Schluchten · `booth.rs` Wurfbude · `sub.rs` U-Boot, Luke und Garage · `range.rs` Schießbude · `chest.rs` Patronenkiste mit Rätsel · `geode.rs` Edelsteinhöhle · `mummy.rs` Sarkophag und Mumie · `tendril.rs` Ranken an den Schluchten · `abyss.rs` Tiefseebecken · `fauna.rs` Leuchttiere und Kraken · `glow.rs` Leuchthöhle · `spine.rs` schlängelnde Körper · `tiny.rs` Krabben, Krebse, Schnecken, Frösche · `buzz.rs` Bienen, Hummeln, Libellen · `ants.rs` Ameisenhaufen
+- `canal.rs` Wasserlauf mit Tunnel zwischen zwei Seen · `regatta.rs` Tore für das Motorboot · `surf.rs` Surfbecken · `rodeo.rs` Bullenreiten
 - `mountain.rs` Skiberg, Sessellift, Gänseblümchenwiese
 - `fishing.rs` Fische und Feuerstellen
 - `inventory.rs` Gegenstände, Auswahl und ihre Bilder

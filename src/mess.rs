@@ -67,7 +67,7 @@ impl Things {
             for k in 0..18 {
                 let h = hash(k, (at.x * 10.0) as i32, 71);
                 let d = Vec2::from_angle((k as f32 + unit(h)) / 18.0 * std::f32::consts::TAU) * (1.5 + 5.0 * unit(h >> 5));
-                self.pellets.push(Pellet { pos: *at + Vec3::Y * 0.25, vel: vec3(d.x, 4.0 + 5.0 * unit(h >> 9), d.y), color: 0, life: 4.0, fill: Fill::Mud });
+                self.pellets.push(Pellet { pos: *at + Vec3::Y * 0.25, vel: vec3(d.x, 4.0 + 5.0 * unit(h >> 9), d.y), color: 0, life: 4.0, fill: Fill::Mud, size: 1.0 });
             }
             self.cows.iter_mut().filter(|c| (c.pos - *at).length() < 14.0).for_each(|c| c.flee());
         }
@@ -76,7 +76,7 @@ impl Things {
 
     pub fn fling_mud(&mut self, pos: Vec3, vel: Vec3) {
         if self.pellets.len() < 60 {
-            self.pellets.push(Pellet { pos, vel, color: 0, life: 6.0, fill: Fill::Mud });
+            self.pellets.push(Pellet { pos, vel, color: 0, life: 6.0, fill: Fill::Mud, size: 1.0 });
         }
     }
 }

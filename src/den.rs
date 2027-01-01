@@ -16,6 +16,8 @@ const BODY: f32 = 0.27;
 const DESK: (Vec3, Vec3) = (vec3(0.35, 0.76, -2.22), vec3(0.95, 0.025, 0.36));
 /// Bett: Mitte, halbe Breite und Länge, Höhe der Matratze
 const BED: (Vec3, f32, f32, f32) = (vec3(2.42, 0.0, 0.35), 0.52, 1.12, 0.50);
+/// So schnell gehen die Schranktüren auf: langsam, solange sie quietschen
+const SWING: f32 = 0.23;
 /// Schrank: Mitte der Rückwand, Tiefe, halbe Breite, Höhe
 const CLOSET: (Vec3, f32, f32, f32) = (vec3(-3.0, 0.0, -0.45), 0.72, 0.72, 2.15);
 /// Fenster: Mitte, halbe Breite und Höhe
@@ -113,6 +115,7 @@ impl Den {
             return "AUFSTEHEN";
         }
         match self.now {
+            Some(Thing::Closet) if self.opened && self.closet < 0.6 => "",
             Some(Thing::Closet) if self.opened => "IN DEN SCHRANK STEIGEN",
             Some(Thing::Closet) => "KLEIDERSCHRANK ÖFFNEN",
             Some(Thing::Switch) if self.light => "LICHT AUS",
@@ -154,7 +157,7 @@ impl Den {
 
     pub fn unlock(&mut self, s: &mut Sports) {
         (self.solved, self.opened) = (true, true);
-        s.noises.extend([Noise::Found, Noise::Door]);
+        s.noises.push(Noise::Creak);
         s.message = Some(("WAS IST DAS FÜR EIN LICHT?".to_string(), 2.8));
     }
 
@@ -213,7 +216,7 @@ impl Den {
             self.open[k] += (to - self.open[k]).clamp(-2.6 * DT, 2.6 * DT);
         }
         let to = self.opened as i32 as f32;
-        self.closet += (to - self.closet).clamp(-1.4 * DT, 1.4 * DT);
+        self.closet += (to - self.closet).clamp(-SWING * DT, SWING * DT);
         if let Some((_, t)) = &mut s.message {
             *t -= DT;
             if *t <= 0.0 {
@@ -312,6 +315,8 @@ impl Den {
     fn use_it(&mut self, t: Thing, p: &mut Player, s: &mut Sports) {
         let say = |s: &mut Sports, m: &str| s.message = Some((m.to_string(), 2.8));
         match t {
+            // Erst müssen die Türen weit genug offen stehen
+            Thing::Closet if self.opened && self.closet < 0.6 => {}
             Thing::Closet if self.opened => {
                 self.leaving = Some(0.0);
                 s.noises.push(Noise::Whistle);
@@ -733,6 +738,22 @@ fn straight(s: &[Vec2], out: &mut Vec<(Vec2, Vec2)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nach dem ersten Gang durch den Schrank führt eine neue Welt gleich ins Freie, vorher beginnt sie im Zimmer.
+    #[test]
+    fn a_new_world_goes_on_outside() {
+        let mut g = crate::game::Game::new(1);
+        g.enter_den(true);
+        let fresh = g.renew(2);
+        assert!(fresh.home && !fresh.den.solved);
+        g.den.unlock(&mut g.sports);
+        assert!(g.sports.noises.contains(&Noise::Creak));
+        let mut next = g.renew(2);
+        assert!(!next.home && next.den.solved && next.world.seed == 2);
+        let from = next.player.pos;
+        (0..240).for_each(|_| next.step(&Pad { mv: vec2(0.0, -1.0), ..Default::default() }));
+        assert!(!next.home && next.player.pos.distance(from) > 2.0, "kommt nicht vom Fleck");
+    }
     use crate::lang::Lang;
     use crate::spell::Quill;
     use crate::game::Game;
@@ -831,6 +852,8 @@ mod tests {
         word(&mut g, "Sesam öffne dich");
         assert!(!g.den.reading);
         wait(&mut g, 100, Pad::default());
+        assert!((0.1..0.5).contains(&g.den.closet), "die Türen gehen langsam auf");
+        wait(&mut g, 500, Pad::default());
         assert!(g.den.closet == 1.0);
         assert!(g.home);
         touch(&mut g, Thing::Closet);

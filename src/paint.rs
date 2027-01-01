@@ -147,7 +147,7 @@ fn hit_wall(w: &Wall, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {
 }
 
 fn hit_ground(w: &World, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {
-    let above = |t: f32| { let p = a.lerp(b, t); p.y - w.height(p.x, p.z) };
+    let above = |t: f32| { let p = a.lerp(b, t); p.y - w.floor(p).0 };
     if above(0.0) < 0.0 {
         return None;
     }
@@ -159,8 +159,7 @@ fn hit_ground(w: &World, a: Vec3, b: Vec3) -> Option<(f32, Vec3)> {
         if above(m) < 0.0 { hi = m } else { lo = m }
     }
     let p = a.lerp(b, lo);
-    let g = w.sample(p.x, p.z).2;
-    Some((lo, vec3(-g.x, 1.0, -g.y).normalize()))
+    Some((lo, w.floor(p).1))
 }
 
 impl Things {

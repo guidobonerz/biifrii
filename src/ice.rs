@@ -76,7 +76,7 @@ fn lake(w: &World, p: Vec2, r: f32) -> bool {
     [Vec2::ZERO, vec2(r, 0.0), vec2(-r, 0.0), vec2(0.0, r), vec2(0.0, -r)].into_iter().any(|d| {
         let (h, rim, _) = w.sample(p.x + d.x, p.y + d.y);
         h < WATER && rim - h < 1.0
-    }) && { let (h, rim, _) = w.sample(p.x, p.y); rim - h < 1.0 }
+    }) && { let (h, rim, _) = w.sample(p.x, p.y); rim - h < 1.0 } && w.water(p.x, p.y) == WATER
 }
 
 impl Things {

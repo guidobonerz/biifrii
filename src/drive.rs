@@ -382,11 +382,11 @@ impl Things {
         // Sichere Stelle merken; aus Schlucht und Wasser dorthin zurück
         let (h, rim, _) = w.sample(v.pos.x, v.pos.z);
         v.since += dt;
-        if v.since > 0.4 && v.grounded && held.len() == 4 && rim - h < 0.3 && wheels.iter().all(|h| *h > WATER + 0.3) {
+        if v.since > 0.4 && v.grounded && held.len() == 4 && rim - h < 0.3 && wheels.iter().all(|h| *h > w.water(v.pos.x, v.pos.z) + 0.3) {
             v.safe = (v.pos, v.yaw);
             v.since = 0.0;
         }
-        if (rim - v.pos.y > 2.6 && rim - h > 3.0) || (v.pos.y < WATER - 0.1 && h < WATER) {
+        if (rim - v.pos.y > 2.6 && rim - h > 3.0) || (v.pos.y < w.water(v.pos.x, v.pos.z) - 0.1 && h < w.water(v.pos.x, v.pos.z)) {
             (v.pos, v.yaw) = v.safe;
             v.vel = Vec2::ZERO;
             v.vy = 0.0;
@@ -434,6 +434,18 @@ impl Things {
             }
             v.pos.x += q.x - c.x;
             v.pos.z += q.z - c.y;
+        }
+        if let Some(tunnel) = &w.canal {
+            for z in [1.3, -1.2] {
+                let c = v.at(0.0, z);
+                let mut q = vec3(c.x, WATER, c.y);
+                if tunnel.keep(&mut q, 0.9, 1.7) {
+                    let d = vec2(q.x - c.x, q.z - c.y);
+                    v.pos.x += d.x;
+                    v.pos.z += d.y;
+                    hardest = hardest.max(v.bounce(d.normalize_or(-f)));
+                }
+            }
         }
         if hardest > 4.0 {
             bumps.push(Bump::Hit(vec3(v.pos.x + f.x * 1.8, WATER + 0.3, v.pos.z + f.y * 1.8)));
@@ -636,11 +648,11 @@ mod tests {
                     g.things.caches.remove(0);
                     continue;
                 }
-                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled, g.sports.picker, g.sports.band, g.sports.bangers, (g.sports.nuts, g.sports.icicles, g.sports.chisel, g.sports.cord, (g.sports.walkman, g.sports.pot, g.sports.pail, g.sports.stool)));
+                let before = (g.sports.points, g.sports.spray, g.sports.salt, g.sports.knife, g.sports.machete, g.sports.bow, g.sports.ski, g.sports.sled, g.sports.picker, g.sports.band, g.sports.bangers, (g.sports.nuts, g.sports.icicles, g.sports.chisel, g.sports.cord, (g.sports.walkman, g.sports.pot, g.sports.pail, g.sports.stool, g.sports.bowl, g.sports.rope, g.sports.net, g.sports.feed)));
                 press(&mut g);
                 hold(&mut g, Input::default(), 240, |_| false);
                 let s = &g.sports;
-                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled, s.picker, s.band, s.bangers, (s.nuts, s.icicles, s.chisel, s.cord, (s.walkman, s.pot, s.pail, s.stool))), "seed {seed}: Loch war leer");
+                assert!(before != (s.points, s.spray, s.salt, s.knife, s.machete, s.bow, s.ski, s.sled, s.picker, s.band, s.bangers, (s.nuts, s.icicles, s.chisel, s.cord, (s.walkman, s.pot, s.pail, s.stool, s.bowl, s.rope, s.net, s.feed))), "seed {seed}: Loch war leer");
                 found += 1;
             }
         }

@@ -31,6 +31,8 @@ pub enum Fun {
     Raft,
     /// In die Höhle am Seegrund tauchen.
     Cave,
+    Glow,
+    Nest,
     /// In die Lore der Zwergenmine, hinter dem Wasserfall ins Labyrinth.
     Mine,
     Maze,
@@ -41,6 +43,36 @@ pub enum Fun {
     Rug,
     /// Diese Kuh melken.
     Milk(usize),
+    /// Schüssel aufs Wasser setzen, wieder einsammeln, Kirschkerne spucken.
+    Dish,
+    Regain,
+    Spit,
+    /// Stöpsel im See ziehen
+    Pull(usize),
+    /// Am Baumstumpf abseilen, vom Seil in die Edelsteinhöhle
+    Abseil(usize),
+    Spelunk(usize),
+    /// Aufs Surfbrett, auf den Bullen
+    Surf,
+    Bull,
+    /// Ei aus diesem Nest stehlen, Ei werfen
+    Steal(usize),
+    Lob,
+    /// Durch den Gullydeckel ins Büro
+    Office,
+    /// Hier eine Sandburg anfangen, an dieser weiterbauen
+    Castle(Vec3),
+    Heap(usize),
+    /// Fischfutter hierher streuen, diesen Fisch keschern
+    Strew(Vec3),
+    Scoop(u32),
+    /// Torte (true) oder Schokokuss werfen
+    Pie(bool),
+    /// Schalter am Seegrund, ins U-Boot
+    Lever,
+    Sub,
+    /// Schießbude: Tierfiguren (true) oder Tontauben
+    Shoot(bool),
 }
 
 impl Fun {
@@ -56,6 +88,8 @@ impl Fun {
             Fun::Chip(_) => "LOCH INS EIS SCHLAGEN",
             Fun::Raft => "INS SCHLAUCHBOOT STEIGEN",
             Fun::Cave => "IN DIE HÖHLE TAUCHEN",
+            Fun::Glow => "IN DIE LEUCHTHÖHLE TAUCHEN",
+            Fun::Nest => "IN DEN AMEISENBAU KRIECHEN",
             Fun::Mine => "IN DIE LORE STEIGEN",
             Fun::Maze => "TIEFER IN DIE HÖHLE GEHEN",
             Fun::Cone(_) => "SOFTEIS KAUFEN",
@@ -63,15 +97,43 @@ impl Fun {
             Fun::Water => "BOHNE GIESSEN",
             Fun::Rug => "AUF DEN TEPPICH SETZEN",
             Fun::Milk(_) => "KUH MELKEN",
+            Fun::Dish => "SCHÜSSEL AUFS WASSER SETZEN",
+            Fun::Regain => "SCHÜSSEL MITNEHMEN",
+            Fun::Spit => "KIRSCHKERN SPUCKEN",
+            Fun::Pull(_) => "STÖPSEL ZIEHEN",
+            Fun::Abseil(_) => "ABSEILEN",
+            Fun::Spelunk(_) => "IN DIE HÖHLE KLETTERN",
+            Fun::Surf => "SURFEN",
+            Fun::Bull => "AUF DEN BULLEN STEIGEN",
+            Fun::Steal(_) => "EI STEHLEN",
+            Fun::Lob => "EI WERFEN",
+            Fun::Office => "GULLYDECKEL ÖFFNEN",
+            Fun::Castle(_) => "SANDBURG BAUEN",
+            Fun::Heap(_) => "WEITERBAUEN",
+            Fun::Strew(_) => "FISCHFUTTER STREUEN",
+            Fun::Scoop(_) => "FISCH KESCHERN",
+            Fun::Pie(true) => "TORTE WERFEN",
+            Fun::Pie(false) => "SCHOKOKUSS WERFEN",
+            Fun::Lever => "SCHALTER UMLEGEN",
+            Fun::Sub => "INS U-BOOT STEIGEN",
+            Fun::Shoot(true) => "AUF BLECHTIERE SCHIESSEN",
+            Fun::Shoot(false) => "AUF TONTAUBEN SCHIESSEN",
         }
     }
 
     pub fn gesture(self, t: f32) -> Gesture {
         match self {
             Fun::Nuts(_) => Gesture::Work((t / LAY).min(1.0)),
-            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave | Fun::Mine | Fun::Maze => Gesture::None,
+            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave | Fun::Glow | Fun::Nest | Fun::Mine | Fun::Maze => Gesture::None,
             Fun::Cone(_) | Fun::Sow(_) | Fun::Water | Fun::Rug => crate::vine::gesture(self, t),
             Fun::Milk(_) => crate::milk::gesture(t),
+            Fun::Dish | Fun::Regain | Fun::Spit => crate::cherry::gesture(self, t),
+            Fun::Pull(_) => Gesture::Tug(t),
+            Fun::Strew(_) | Fun::Scoop(_) => crate::bait::gesture(self, t, false),
+            Fun::Castle(_) | Fun::Heap(_) => crate::castle::gesture(t),
+            Fun::Steal(_) | Fun::Lob => crate::hen::gesture(self, t),
+            Fun::Abseil(_) | Fun::Spelunk(_) | Fun::Surf | Fun::Bull | Fun::Office | Fun::Lever | Fun::Sub | Fun::Shoot(_) => Gesture::None,
+            Fun::Pie(pie) => crate::booth::gesture(t, pie),
             Fun::Freeze(_) => Gesture::Toss((t / THROW).min(1.0)),
             Fun::Chip(_) => Gesture::Hammer((t / PICK).fract()),
             Fun::Rock(..) | Fun::Sculpt(_) => Gesture::Chisel((t / BLOW).fract()),
@@ -357,9 +419,24 @@ impl Sports {
                 }
                 (input.act || b > a).then_some(fun)
             }
-            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave | Fun::Mine | Fun::Maze => self.ride(fun, t, p, things, w, input),
+            Fun::Kick(_) | Fun::Slide | Fun::Leap(_) | Fun::Raft | Fun::Cave | Fun::Glow | Fun::Nest | Fun::Mine | Fun::Maze => self.ride(fun, t, p, things, w, input),
             Fun::Cone(_) | Fun::Sow(_) | Fun::Water | Fun::Rug => self.garden(fun, t, p, things, w),
             Fun::Milk(i) => self.milking(i, t, p, things, w),
+            Fun::Dish | Fun::Regain | Fun::Spit => self.spitting(fun, t, p, things, w, input),
+            Fun::Pull(i) => self.unplug(i, t, p),
+            Fun::Abseil(_) | Fun::Spelunk(_) => self.abseil(fun, p),
+            Fun::Surf => self.paddle_out(p, things),
+            Fun::Bull => self.saddle(p, things),
+            Fun::Pie(_) => self.pieing(fun, t, p, things, input),
+            Fun::Lever | Fun::Sub => self.boarding(fun, p, things),
+            Fun::Shoot(tins) => self.aiming(tins, p, things),
+            Fun::Office => {
+                self.descend = true;
+                None
+            }
+            Fun::Strew(_) | Fun::Scoop(_) => self.feeding(fun, t, p, things),
+            Fun::Castle(_) | Fun::Heap(_) => self.heap(fun, t, p, things, w, input),
+            Fun::Steal(_) | Fun::Lob => self.egging(fun, t, p, things),
         }
     }
 
@@ -367,6 +444,7 @@ impl Sports {
     pub fn motif(&self, things: &Things) -> Option<&'static str> {
         match self.act {
             crate::sports::Act::Fun { fun: Fun::Sculpt(i), .. } => things.statues.get(i).filter(|q| q.blows <= SKETCH).map(|q| NAMES[q.motif]),
+            crate::sports::Act::Fun { fun, .. } => crate::castle::motif(fun, things),
             _ => None,
         }
     }
@@ -426,6 +504,15 @@ pub fn update(g: &mut Game) {
     }
 }
 
+/// Was sich schlängelt
+pub fn waves(g: &Game) -> Vec<crate::spine::Wavy> {
+    let mut out = Vec::new();
+    crate::wild::waves(g, &mut out);
+    crate::abyss::waves(g, &mut out);
+    crate::tiny::waves(g, &mut out);
+    out
+}
+
 /// Bewegliche Dinge aus diesem Modul und `park`.
 pub fn props(g: &Game) -> Vec<(Item, Mat4)> {
     let mut out = Vec::new();
@@ -435,6 +522,23 @@ pub fn props(g: &Game) -> Vec<(Item, Mat4)> {
     crate::mine::props(g, &mut out);
     crate::vine::props(g, &mut out);
     crate::milk::props(g, &mut out);
+    crate::cherry::props(g, &mut out);
+    crate::hen::props(g, &mut out);
+    crate::castle::props(g, &mut out);
+    crate::bait::props(g, &mut out);
+    crate::wild::props(g, &mut out);
+    crate::plug::props(g, &mut out);
+    crate::rope::props(g, &mut out);
+    crate::regatta::props(g, &mut out);
+    crate::surf::props(g, &mut out);
+    crate::rodeo::props(g, &mut out);
+    crate::booth::props(g, &mut out);
+    crate::range::props(g, &mut out);
+    crate::sub::props(g, &mut out);
+    crate::abyss::props(g, &mut out);
+    crate::tiny::props(g, &mut out);
+    crate::buzz::props(g, &mut out);
+    crate::ants::props(g, &mut out);
     crate::minigolf::props(&g.things.golf, g.time, &mut out);
     if let Some(q) = &g.things.slalom {
         q.props(&g.world, &mut out);
@@ -595,7 +699,7 @@ mod tests {
             put(&mut g, c, 0.0, 1.35);
             g.sports.tool = tool;
             assert!(matches!(g.sports.offer(&g.player, &g.things, &g.world), Some(Offer::Smash(On::Crate(_), _))), "{tool:?}: {:?}", g.sports.offer(&g.player, &g.things, &g.world));
-            let bag = |s: &Sports| (s.points, s.nuts, s.icicles, s.chisel, s.cord || s.walkman, s.matches) != (0, 0, 0, false, false, 0) || s.knife || s.machete || s.bow || s.picker || s.band || s.spray + s.salt + s.drinks + s.bangers + s.coins + s.beans > 0 || s.pot || s.pail || s.stool;
+            let bag = |s: &Sports| (s.points, s.nuts, s.icicles, s.chisel, s.cord || s.walkman, s.matches) != (0, 0, 0, false, false, 0) || s.knife || s.machete || s.bow || s.picker || s.band || s.spray + s.salt + s.drinks + s.bangers + s.coins + s.beans > 0 || s.pot || s.pail || s.stool || s.bowl || s.rope || s.net || s.feed > 0;
             assert!(!bag(&g.sports));
             hold(&mut g, 260, Input { act: true, ..Default::default() });
             assert_eq!((g.things.crates.len(), g.sports.smashed), (n - 1, 1));
