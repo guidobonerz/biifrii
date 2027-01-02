@@ -12,4 +12,9 @@ Ideen für später. Neue Wünsche kommen unten dazu.
 
 ## Fertig
 
+- [x] Versunkenes Dorf in einem Süßwassersee, der Kirchturm ragt heraus, Häuser betauchbar
+- [x] Salz- und Süßwasser mit jeweils eigenen Tieren und Pflanzen
+- [x] Versteckte Höhle zum Mond mit Flagge, Mondhöhle und Portal in die Waldhütte
+- [x] Freundlicher Drache, der läuft und fliegt
+- [x] Urwald mit Eichen, Mammutbäumen, Bach, See, Hütte und Waldbewohnern
 - [x] Wasserfall mit zufälliger Höhle dahinter

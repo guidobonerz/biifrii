@@ -277,6 +277,9 @@ pub struct Things {
     pub statues: Vec<crate::fun::Statue>,
     pub park: crate::park::Park,
     /// Turm mit Wendeltreppe
+    /// Bewohner des Urwalds und was dort fest im Weg liegt
+    pub band: crate::folk::Band,
+    pub timber: Vec<Solid>,
     pub spire: Option<crate::bird::Spire>,
     /// Fußballtore in der Nähe, ihr Dachnetz trägt
     pub goals: Vec<crate::world::Site>,
@@ -305,6 +308,11 @@ pub struct Things {
     pub dock: Option<crate::sub::Dock>,
     /// Eingang der Leuchthöhle
     pub glow: Option<crate::glow::Mouth>,
+    /// Spalt im Fels, der zum Mond führt, und die versteckte Flagge
+    pub crag: Option<crate::moon::Crag>,
+    pub drift: crate::sea::Drift,
+    pub sunken: crate::village::Finds,
+    pub flag: Option<Vec3>,
     /// So lange muht keine Kuh mehr
     pub hush: f32,
     /// Ameisenhaufen, Kleintiere und Insekten
@@ -391,6 +399,7 @@ impl Things {
         self.solids.extend(self.rooms.get(1).filter(|g| near(g.spot.pos)).map(|g| g.spot.solid(0.0, crate::mine::CART, vec2(0.62, 0.95), g.spot.pos.y - 0.5, g.spot.pos.y + 1.05, false)));
         self.solids.extend(self.gelato.iter().filter(|q| near(q.pos)).map(|q| q.solid()));
         self.solids.extend(self.cherry.iter().filter(|q| near(q.pos)).map(|q| q.solid()));
+        self.solids.extend(self.timber.iter().filter(|s| s.mid.distance(center) < 75.0));
         self.solids.extend(self.surf.iter().filter(|q| near(q.spot.pos)).flat_map(|q| q.solids()));
         self.solids.extend(self.rodeo.iter().filter(|q| near(q.spot.pos)).flat_map(|q| q.solids()));
         self.solids.extend(self.range.iter().filter(|q| near(q.spot.pos)).flat_map(|q| q.solids()));

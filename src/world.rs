@@ -34,7 +34,7 @@ pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// Gradientenrauschen, ungefähr im Bereich -1..1.
-fn noise(x: f64, z: f64, s: u32) -> f32 {
+pub fn noise(x: f64, z: f64, s: u32) -> f32 {
     let (ix, iz) = (x.floor(), z.floor());
     let (fx, fz) = ((x - ix) as f32, (z - iz) as f32);
     let (ix, iz) = (ix as i32, iz as i32);
@@ -76,6 +76,16 @@ pub enum PropKind {
     /// Am Seegrund: Haufen kleiner Steine, einzelne Felsen
     Pebbles,
     Boulder,
+    /// Nur im und am Salzwasser
+    Coral,
+    Anemone,
+    Shells,
+    /// Nur im Urwald
+    Oak,
+    Sequoia,
+    Fern,
+    /// Bemooster Stein
+    Moss,
     /// Gepflückt, wird nicht gezeichnet.
     Gone,
 }
@@ -93,11 +103,14 @@ pub struct Prop {
 impl Prop {
     /// Wächst im Wasser.
     pub fn wet(&self) -> bool {
-        matches!(self.kind, PropKind::Lily | PropKind::Weed | PropKind::Kelp | PropKind::Pebbles | PropKind::Boulder)
+        matches!(self.kind, PropKind::Lily | PropKind::Weed | PropKind::Kelp | PropKind::Pebbles | PropKind::Boulder | PropKind::Coral | PropKind::Anemone | PropKind::Shells)
     }
 
     /// Halbmesser und Oberkante dessen, was im Weg steht: Stämme, unter Wasser auch Felsen.
     fn bulk(&self) -> (f32, f32) {
+        if let Some(q) = crate::grove::bulk(self) {
+            return q;
+        }
         if self.kind == PropKind::Boulder { let k = crate::models::scale(self); (0.62 * k, 0.55 * k) } else { (self.solid(), 3.0) }
     }
 
@@ -106,6 +119,7 @@ impl Prop {
         match self.kind {
             PropKind::Tree | PropKind::Fruit | PropKind::Autumn => 0.28,
             PropKind::Pine => 0.22,
+            PropKind::Oak | PropKind::Sequoia => crate::grove::bulk(self).map_or(0.0, |q| q.0),
             _ => 0.0,
         }
     }
@@ -255,8 +269,14 @@ pub struct World {
     pub plugs: Vec<crate::plug::Plug>,
     /// Tiefes Becken mitten in einem See
     pub deep: Option<crate::abyss::Basin>,
+    /// Urwald mit Bach, See und Hütte
+    pub grove: Option<crate::grove::Grove>,
     /// Hier wächst nichts: Mitte und Halbmesser
     pub bald: Vec<(Vec2, f32)>,
+    /// Welcher See salzig ist und welcher süß
+    pub waters: RefCell<crate::sea::Waters>,
+    /// Dorf am Grund eines Süßwassersees
+    pub village: Option<crate::village::Village>,
 }
 
 pub enum Spawn {
@@ -331,7 +351,10 @@ impl World {
             range: None,
             plugs: Vec::new(),
             deep: None,
+            grove: None,
             bald: Vec::new(),
+            waters: RefCell::default(),
+            village: None,
         };
         // Von jeder Sportart liegt ein Platz offen vor dem Startpunkt, alle auf einer Höhe.
         let h = w.natural(0, 0).rim.max(2.5);
@@ -343,21 +366,42 @@ impl World {
         let r = w.natural(21, -34).h.max(2.5);
         w.start_relics.push(Relic { center: vec2(21.0, -34.0), h: r, yaw: -0.55, ruin: true, seed: seed ^ 5 });
         w.places = Some(w.find_places());
+        // Das Motorboot fährt auf dem Meer, der Sprungturm steht am Badesee
+        let q = *w.places();
+        w.pin(vec2(q.boat.pos.x, q.boat.pos.z), true);
+        w.pin(q.tower.place(0.0, 11.0), false);
         w.lay_courses();
         w.river = w.find_river();
         if let Some((a, b)) = w.river.as_ref().and_then(|r| r.bridge(&|q| w.height(q.x, q.y))) {
             w.spawns.push(Spawn::Bridge(a, b));
         }
+        if let Some(p) = w.river.as_ref().map(|r| r.line[0]) {
+            w.pin(p, false);
+        }
         w.canal = w.find_canal();
+        if let Some(p) = w.canal.as_ref().and_then(|c| c.line.last().copied()) {
+            w.pin(p, true);
+        }
         w.surf = w.find_yard(1, 48.0, crate::surf::EVEN, crate::surf::BLEND);
         w.rodeo = w.find_yard(2, 42.0, crate::rodeo::EVEN, crate::rodeo::BLEND);
         w.booth = w.find_yard(3, 30.0, crate::booth::EVEN, crate::booth::BLEND);
         w.range = w.find_yard(4, 40.0, crate::range::EVEN, crate::range::BLEND);
+        w.grove = w.find_grove();
         // Was dort schon geplant war, weicht
         w.sites.borrow_mut().clear();
         w.relics.borrow_mut().clear();
         w.deep = crate::abyss::find(&w);
+        if let Some(d) = w.deep {
+            w.pin(d.mid, true);
+        }
+        w.village = crate::village::find(&w);
+        if let Some(v) = &w.village {
+            w.pin(v.mid, false);
+        }
+        w.sites.borrow_mut().clear();
+        w.relics.borrow_mut().clear();
         w.plugs = crate::plug::find(&w);
+        w.plugs.iter().for_each(|q| { w.pin(vec2(q.pos.x, q.pos.z), false); });
         // Ein Golfball gleich am Start, zum weiten Abschlagen
         let y = w.height(2.5, -1.5);
         w.spawns.push(Spawn::Ball(vec3(2.5, y, -1.5), Kind::Golf));
@@ -440,6 +484,26 @@ impl World {
         crate::canal::Canal::find(self, vec2(q.boat.pos.x, q.boat.pos.z), &free)
     }
 
+    /// Ein Urwald weit draußen, der keinem besonderen Ort zu nahe kommt.
+    fn find_grove(&self) -> Option<crate::grove::Grove> {
+        let q = self.places();
+        let free = |p: Vec2| {
+            let spots = [q.garage, q.cave, q.falls, q.mine, q.boat, q.tower].iter().map(|s| vec2(s.pos.x, s.pos.z).distance(p) - 14.0).fold(f32::MAX, f32::min);
+            let yards = [(self.surf, crate::surf::BLEND), (self.rodeo, crate::rodeo::BLEND), (self.booth, VIEW + 4.0), (self.range, VIEW + 4.0)].iter().filter_map(|(s, r)| s.map(|s| vec2(s.pos.x, s.pos.z).distance(p) - r)).fold(f32::MAX, f32::min);
+            let start = self.start_sites.iter().map(|s| s.center.distance(p) - SITE_R - 6.0).chain(self.start_relics.iter().map(|s| s.center.distance(p) - RUIN_R - 4.0)).fold(f32::MAX, f32::min);
+            let hill = q.hill.map_or(f32::MAX, |s| s.place(0.0, mountain::LONG).distance(p) - mountain::FOOT);
+            let water = self.river.as_ref().map_or(f32::MAX, |r| r.off(p) - 12.0).min(self.canal.as_ref().map_or(f32::MAX, |c| c.away(p) - 15.0));
+            let green = (vec2(q.meadow.pos.x, q.meadow.pos.z).distance(p) - mountain::MEADOW - 2.0).min(crate::canopy::distance(&q.forest, p) - 8.0).min(crate::tarn::middle(&q.falls).distance(p) - crate::tarn::BLEND - 6.0);
+            spots.min(yards).min(start).min(hill).min(water).min(green)
+        };
+        crate::grove::Grove::find(self.seed, &|p| { let q = self.natural(p.x.round() as i32, p.y.round() as i32); (q.h, q.rim) }, &free)
+    }
+
+    /// Gehört diese Stelle samt Rand zum Urwald?
+    pub fn wooded(&self, p: Vec2) -> bool {
+        self.grove.as_ref().is_some_and(|g| g.off(p) < 6.0)
+    }
+
     /// Bauplatz, der eingeebnet wird: bis `even` ganz flach, bis `blend` auslaufend.
     fn find_yard(&self, turn: i32, from: f32, even: f32, blend: f32) -> Option<Spot> {
         use std::f32::consts::TAU;
@@ -469,8 +533,13 @@ impl World {
         }
     }
 
-    /// Weit genug weg von Garage, Höhle, Boot und Sprungturm?
+    /// Weit genug weg von allen besonderen Orten und vom Urwald?
     fn apart(&self, p: Vec2, r: f32) -> bool {
+        self.grove.as_ref().is_none_or(|g| g.off(p) > r) && self.village.as_ref().is_none_or(|v| v.off(p) > r) && self.clear_of(p, r)
+    }
+
+    /// Weit genug weg von Garage, Höhle, Boot und Sprungturm?
+    fn clear_of(&self, p: Vec2, r: f32) -> bool {
         self.river.as_ref().is_none_or(|q| q.off(p) > r) && self.canal.as_ref().is_none_or(|q| q.away(p) > r) && self.surf.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::surf::EVEN) && self.rodeo.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::rodeo::EVEN) && self.booth.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::booth::EVEN) && self.range.is_none_or(|s| vec2(s.pos.x, s.pos.z).distance(p) > r * 0.6 + crate::range::EVEN) && self.places.is_none_or(|q| crate::tarn::middle(&q.falls).distance(p) > r * 0.6 + crate::tarn::BLEND && [q.garage, q.cave, q.falls, q.mine, q.boat, q.tower, q.meadow].iter().all(|s| vec2(s.pos.x, s.pos.z).distance(p) > r) && crate::canopy::distance(&q.forest, p) > r && q.hill.is_none_or(|s| s.place(0.0, mountain::LONG).distance(p) > mountain::FOOT + 20.0))
     }
 
@@ -667,7 +736,7 @@ impl World {
         out
     }
 
-    fn n(&self, x: i32, z: i32, scale: f64, s: u32) -> f32 {
+    pub fn n(&self, x: i32, z: i32, scale: f64, s: u32) -> f32 {
         // Versatz, damit der Ursprung nicht auf einem Gitterpunkt aller Ebenen liegt.
         noise((x as f64 + 0.37 * scale) / scale, (z as f64 + 0.61 * scale) / scale, self.seed ^ s)
     }
@@ -772,11 +841,17 @@ impl World {
         if let Some(h) = self.deep.as_ref().and_then(|d| d.carve(at, p.h)) {
             (p.h, p.rim) = (h, h);
         }
+        if let Some(h) = self.village.as_ref().and_then(|v| v.carve(at, p.h)) {
+            (p.h, p.rim) = (h, h);
+        }
         for (s, even, blend) in [(self.rodeo, crate::rodeo::EVEN, crate::rodeo::BLEND), (self.booth, crate::booth::EVEN, crate::booth::BLEND), (self.range, crate::range::EVEN, crate::range::BLEND)] {
             let Some(s) = s.filter(|s| vec2(s.pos.x, s.pos.z).distance(at) < blend) else { continue };
             let k = 1.0 - smooth(even, blend, vec2(s.pos.x, s.pos.z).distance(at));
             p.h += (s.pos.y - p.h) * k;
             p.rim += (s.pos.y - p.rim) * k;
+        }
+        if let Some(q) = self.grove.as_ref().and_then(|g| g.carve(at, p.h, p.rim)) {
+            (p.h, p.rim) = q;
         }
         p
     }
@@ -849,9 +924,14 @@ impl World {
             let tree_room = !near_start && !meadow && c.props.iter().all(|p: &Prop| p.solid() == 0.0 || (p.pos - vec3(wx, h, wz)).length() > 2.6);
             let p = unit(k ^ (k2 << 3));
             let kind = if h < 0.15 {
-                if h > -0.7 && p < 0.6 { PropKind::Reed } else { continue }
+                // Am Salzwasser wächst kein Schilf, dort liegen Muscheln
+                match h > -0.7 && p < 0.6 {
+                    true if !self.salty(vec2(wx, wz)) => PropKind::Reed,
+                    true if p < 0.2 => PropKind::Shells,
+                    _ => continue,
+                }
             } else if h < 0.7 {
-                continue;
+                if p < 0.10 && self.salty(vec2(wx, wz)) { PropKind::Shells } else { continue }
             } else if p < 0.05 + 0.22 * smooth(0.0, 0.4, forest) && tree_room {
                 match k2 >> 27 {
                     0..=12 => PropKind::Pine,
@@ -868,6 +948,10 @@ impl World {
             } else {
                 PropKind::Grass
             };
+            // Im Urwald wächst anderes
+            if !matches!(kind, PropKind::Reed | PropKind::Shells) && self.grove.as_ref().is_some_and(|g| g.holds(vec2(wx, wz))) {
+                continue;
+            }
             // Im Schnee stehen nur Tannen und Felsen
             let kind = match kind {
                 k if self.snow(vec2(wx, wz)) < 0.4 => k,
@@ -901,7 +985,12 @@ impl World {
             let patch = self.n(at.x as i32, at.y as i32, 13.0, 33) > 0.12;
             let p = unit(k ^ (k2 << 3));
             let room = |r: f32, lily: bool| c.props.iter().all(|q| (q.kind == PropKind::Lily) != lily || vec2(q.pos.x, q.pos.z).distance(at) > r);
-            let kind = if patch && deep < 2.6 && p < 0.7 {
+            let kind = if self.salty(at) {
+                match crate::sea::growth(self, at, deep, p) {
+                    Some(k) if room(0.7, false) => k,
+                    _ => continue,
+                }
+            } else if patch && deep < 2.6 && p < 0.7 {
                 if !room(1.5, true) { continue }
                 PropKind::Lily
             } else if deep > 9.0 {
@@ -930,13 +1019,18 @@ impl World {
                 continue;
             }
             let group = self.n(at.x as i32, at.y as i32, 9.0, 37) > 0.0;
-            let q = Prop { pos: vec3(at.x, h, at.y), kind: if deep > 1.3 && unit(k ^ (k2 << 3)) < if group { 0.75 } else { 0.25 } { PropKind::Boulder } else { PropKind::Pebbles }, seed: k2 };
+            let q = Prop { pos: vec3(at.x, h, at.y), kind: if deep > 1.3 && unit(k ^ (k2 << 3)) < if group { 0.75 } else { 0.25 } { PropKind::Boulder } else if k2 & 64 == 0 && self.salty(at) { PropKind::Shells } else { PropKind::Pebbles }, seed: k2 };
             let size = crate::models::scale(&q);
             // Nichts ragt heraus oder kommt Booten in den Weg
             let (high, wide) = if q.kind == PropKind::Boulder { (1.05 * size + 0.6, 0.9 * size) } else { (0.45, 0.5) };
             if deep > high && c.props.iter().all(|o| o.kind == PropKind::Lily || vec2(o.pos.x, o.pos.z).distance(at) > wide + if o.kind == PropKind::Boulder { 0.6 } else { 0.25 }) {
                 c.props.push(q);
             }
+        }
+        if let Some(g) = &self.grove {
+            let mut out = Vec::new();
+            g.plants(self, (cx, cz), &|p| c.sample((p.x - ox as f32).clamp(0.0, 31.98), (p.y - oz as f32).clamp(0.0, 31.98)).0, &mut out);
+            c.props.extend(out);
         }
         // Gefällte Bäume bleiben gefällt
         for ((x, z, i), n) in &self.chops {
@@ -964,7 +1058,7 @@ impl World {
     /// Wasserstand bei (x, z): überall gleich, nur wo der Stöpsel gezogen ist, sinkt er.
     pub fn water(&self, x: f32, z: f32) -> f32 {
         let tarn = || self.places.as_ref().and_then(|q| crate::tarn::level(&q.falls, vec2(x, z)));
-        self.surf.as_ref().and_then(|s| crate::surf::level(s, vec2(x, z))).or_else(tarn).unwrap_or_else(|| crate::plug::level(&self.plugs, x, z))
+        self.surf.as_ref().and_then(|s| crate::surf::level(s, vec2(x, z))).or_else(tarn).or_else(|| self.grove.as_ref().and_then(|g| g.level(vec2(x, z)))).unwrap_or_else(|| crate::plug::level(&self.plugs, x, z))
     }
 
     /// Was im sinkenden See wächst, sinkt mit oder verschwindet.
@@ -1126,6 +1220,11 @@ impl World {
                 out.push(Spawn::Wreck(vec3(r.center.x, h, r.center.y), r.yaw, self.normal(r.center.x, r.center.y), r.seed));
             }
         }
+        // Im Urwald liegt kein Spielzeug herum, und dort leben andere Tiere
+        out.retain(|s| match s {
+            Spawn::Ball(p, _) | Spawn::Crate(p) | Spawn::Duck(p) | Spawn::Cow(p) | Spawn::Hen(p, ..) | Spawn::Mud(p) => !self.wooded(vec2(p.x, p.z)),
+            _ => true,
+        });
         out.extend(self.find_bridge(cx, cz));
         self.spawns.extend(out);
     }
@@ -1139,7 +1238,7 @@ impl World {
             (s.0 - h).abs() < 0.28 && s.1 - s.0 < 0.05
         });
         let (cx, cz) = chunk_of(p.x, p.y);
-        let free = |q: &Prop| q.wet() || matches!(q.kind, PropKind::Grass | PropKind::Flower | PropKind::Gone) || vec2(q.pos.x, q.pos.z).distance(p) > r + 1.2;
+        let free = |q: &Prop| q.wet() || matches!(q.kind, PropKind::Grass | PropKind::Flower | PropKind::Fern | PropKind::Gone) || vec2(q.pos.x, q.pos.z).distance(p) > r + 1.2;
         let open = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))).filter_map(|k| self.chunks.get(&k)).all(|c| c.props.iter().all(free));
         (h > 0.6 && rim - h < 0.05 && even && open && !self.cleared(p, false) && self.snow(p) < 0.05).then_some(vec3(p.x, h, p.y))
     }
@@ -1189,7 +1288,9 @@ impl World {
     /// Kein Sportplatz, keine Ruine und kein besonderer Ort im Umkreis `r`.
     pub fn vacant(&self, p: Vec2, r: f32) -> bool {
         let lane = self.start_sites.iter().take(3).all(|s| { let t = (p.dot(s.center) / s.center.length_squared()).clamp(0.0, 1.0); p.distance(s.center * t) > r + 3.0 });
-        lane && self.apart(p, 15.0 + r) && self.sites_near(p, SITE_R + 2.0 + r).is_empty() && self.relics_near(p, 8.0 + r).is_empty() && !self.cleared(p, false) && self.snow(p) < 0.05
+        // Tiere (`r` negativ) dürfen in den Urwald, Bauten nicht
+        let wood = r < 0.0 || self.grove.as_ref().is_none_or(|g| g.off(p) > 15.0 + r);
+        lane && wood && self.clear_of(p, 15.0 + r) && self.sites_near(p, SITE_R + 2.0 + r).is_empty() && self.relics_near(p, 8.0 + r).is_empty() && !self.cleared(p, false) && self.snow(p) < 0.05
     }
 
     /// Entfernt Gras und Blumen um `at`.
@@ -1309,7 +1410,7 @@ impl World {
         let mut best = None;
         for key in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (cx + i, cz + j))) {
             let Some(c) = self.chunks.get(&key) else { continue };
-            for (i, t) in c.props.iter().enumerate().filter(|(_, t)| t.solid() > 0.0) {
+            for (i, t) in c.props.iter().enumerate().filter(|(_, t)| t.solid() > 0.0 && !matches!(t.kind, PropKind::Oak | PropKind::Sequoia)) {
                 let d = vec2(t.pos.x - p.x, t.pos.z - p.z);
                 let l = d.length();
                 if l < 1.5 && d.dot(face) > 0.2 * l && (t.pos.y - p.y).abs() < 1.2 && best.is_none_or(|(b, _, _)| l < b) {

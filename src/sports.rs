@@ -479,6 +479,15 @@ pub struct Sports {
     pub gleam: bool,
     pub gleamed: bool,
     pub pearl: bool,
+    /// Mond: gleich hinein, schon dort gewesen, Flagge dabei, gehisst (Ort, Drehung), durchs Portal zurück
+    pub launch: bool,
+    pub mooned: bool,
+    /// Das versunkene Dorf besucht, seine Glocke geläutet
+    pub sunken: bool,
+    pub tolled: bool,
+    pub flag: bool,
+    pub planted: Option<(Vec2, f32)>,
+    pub returned: bool,
     /// Ameisenhaufen: gleich hinein, schon besucht, Mahlzeiten der Königin
     pub crawl: bool,
     pub nested: bool,
@@ -492,6 +501,8 @@ pub struct Sports {
     pub castles: u32,
     /// So oft an ein wildes Tier herangeschlichen
     pub stalked: u32,
+    /// Schon im Urwald gewesen
+    pub wooded: bool,
     pub pranks: u32,
     pub bribed: u32,
     /// Die Mumie ist schon abgewickelt

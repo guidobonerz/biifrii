@@ -107,6 +107,10 @@ pub trait Under {
     fn abyss(&self) -> f32 {
         0.0
     }
+    /// Ohne Luft verliert sich nichts im Dunst.
+    fn vacuum(&self) -> bool {
+        false
+    }
     fn glows(&self) -> Vec<([Vec3; 4], Glow, f32)>;
 }
 
@@ -208,6 +212,9 @@ pub enum Exit {
     Glow,
     /// Aus dem Ameisenbau, noch immer winzig
     Nest,
+    /// Vom Gang zum Mond zurück durch den Spalt, aus der Waldhütte vor die Tür
+    Crag,
+    Hut,
 }
 
 impl Grotto {

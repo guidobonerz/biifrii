@@ -186,8 +186,47 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("crabzoom", start, Pad::default(), -1, &[2]),
         ("frogzoom", start, Pad::default(), -1, &[2]),
         ("snailzoom", start, Pad::default(), -1, &[2]),
+        ("woodrim", start, Pad::default(), -1, &[30]),
+        ("woodbrook", start, Pad::default(), -1, &[30]),
+        ("woodlog", start, Pad::default(), -1, &[30]),
+        ("woodhut", start, Pad::default(), -1, &[30]),
+        ("wooddoor", start, Pad::default(), -1, &[30]),
+        ("woodgloom", start, Pad::default(), -1, &[30]),
+        ("woodnight", start, Pad::default(), -30, &[30]),
+        ("woodeyes", start, Pad::default(), -1, &[30, 150]),
+        ("woodfox", start, Pad::default(), -1, &[30, 150, 210, 250]),
+        ("woodbadger", start, Pad::default(), -1, &[30]),
+        ("woodhog", start, Pad::default(), -1, &[30]),
+        ("woodowl", start, Pad::default(), -1, &[30]),
+        ("woodcrawl", start, Pad::default(), -1, &[30]),
         ("beezoom", start, Pad::default(), -1, &[2, 40]),
         ("dragonzoom", start, Pad::default(), -1, &[2, 300]),
+        ("moonin", start, Pad::default(), -1, &[60]),
+        ("moonhall", start, Pad::default(), -1, &[60]),
+        ("moonland", start, Pad::default(), -1, &[30, 200]),
+        ("moonrun", start, Pad { run: true, jump_held: false, ..fwd }, -1, &[150, 330]),
+        ("moonflag", start, Pad { act: true, ..Pad::default() }, -1, &[60, 150, 330]),
+        ("moondoor", start, Pad::default(), -1, &[60]),
+        ("mooncave", start, Pad::default(), -1, &[60]),
+        ("moongate", start, Pad::default(), -1, &[60]),
+        ("moonhut", start, Pad::default(), -1, &[40, 400]),
+        ("moonbed", start, Pad::default(), -1, &[400]),
+        ("moonfire", start, Pad::default(), -1, &[400]),
+        ("reef", start, Pad::default(), -1, &[300]),
+        ("seabed", start, Pad::default(), -1, &[700]),
+        ("beach", start, Pad::default(), -1, &[30]),
+        ("freshshore", start, Pad::default(), -1, &[30]),
+        ("steeple", start, Pad::default(), -1, &[30]),
+        ("sunken", start, Pad::default(), -1, &[200]),
+        ("sunktop", start, Pad::default(), -1, &[30]),
+        ("sunkchurch", start, Pad::default(), -1, &[30]),
+        ("sunknave", start, Pad::default(), -1, &[60]),
+        ("sunkhouse", start, Pad::default(), -1, &[30]),
+        ("sunkroom", start, Pad::default(), -1, &[60]),
+        ("sunkbell", start, Pad::default(), -1, &[60]),
+        ("fishes", start, Pad::default(), -1, &[2]),
+        ("crag", start, Pad::default(), -1, &[30]),
+        ("flagroll", start, Pad::default(), -1, &[30]),
         ("glowlake", start, Pad::default(), -1, &[60]),
         ("glowin", start, Pad::default(), -1, &[30]),
         ("glowa", start, Pad::default(), -1, &[90, 300]),
@@ -227,6 +266,13 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("cowgraze", start, Pad::default(), -1, &[400]),
         ("shrooms", start, Pad::default(), -1, &[5]),
         ("dragon", start, act, -1, &[60, 100]),
+        ("drakestand", start, Pad::default(), -1, &[60, 200]),
+        ("drakeback", start, Pad::default(), -1, &[200]),
+        ("drakewalk", start, Pad { mv: vec2(1.0, 0.0), ..Pad::default() }, -1, &[100, 112, 124, 136]),
+        ("drakerun", start, Pad { mv: vec2(1.0, 0.0), run: true, ..Pad::default() }, -1, &[140, 150, 160, 170]),
+        ("drakefly", start, Pad { mv: vec2(1.0, 0.0), jump_held: true, ..Pad::default() }, 10, &[20, 40, 120, 135, 150, 165, 180, 195]),
+        ("drakeaway", start, Pad { jump_held: true, run: true, ..fwd }, 10, &[100, 200, 300]),
+        ("drakeflame", start, Pad { act: true, mv: vec2(0.7, -0.7), run: true, ..Pad::default() }, -1, &[200, 260]),
         ("nose", start, Pad::default(), -1, &[100]),
         ("eyes", start, Pad::default(), -1, &[200]),
         ("mouth", start, Pad::default(), -1, &[8]),
@@ -269,7 +315,7 @@ pub fn run(r: &mut Renderer, dir: &str) {
         ("dena", start, Pad::default(), -1, &[10]),
         ("denb", start, Pad::default(), -1, &[10]),
         ("denc", start, Pad::default(), -1, &[90]),
-        ("dend", start, Pad::default(), -1, &[100]),
+        ("dend", start, Pad::default(), -1, &[100, 180, 300, 420, 560, 660, 820, 960]),
         ("denn", start, Pad::default(), -1, &[10]),
         ("dene", start, Pad::default(), -1, &[60]),
         ("denf", start, Pad::default(), -1, &[60]),
@@ -425,6 +471,15 @@ pub fn run(r: &mut Renderer, dir: &str) {
             crate::inventory::draw(&mut c, &some, n, n == 11);
             let px: Vec<u8> = c.px.chunks(W as usize * 4).rev().flatten().copied().collect();
             std::fs::write(format!("{dir}/bag_{n}.rgba"), &px).expect("Bild schreiben");
+        }
+    }
+    if only.split(',').any(|o| o == "info") {
+        use crate::version::News;
+        for (n, news) in [News::Current, News::Newer("0.1.7".into()), News::Failed, News::Newer("0.1.7".into())].into_iter().enumerate() {
+            let mut c = crate::textures::Canvas::new(W as i32, H as i32);
+            if n == 3 { c.clear(); c.shade(200); crate::title::draw(&mut c, crate::title::INFO, Some(news), false) } else { crate::version::draw(&mut c, Some(news), n == 1) }
+            let px: Vec<u8> = c.px.chunks(W as usize * 4).rev().flatten().copied().collect();
+            std::fs::write(format!("{dir}/info_{n}.rgba"), &px).expect("Bild schreiben");
         }
     }
     if only.split(',').any(|o| o == "setup") {
@@ -705,6 +760,9 @@ pub fn run(r: &mut Renderer, dir: &str) {
                 p.act = i < 138;
             }
             g.step(&p);
+            if g.player.magic(crate::fungus::Magic::Dragon) {
+                r.pose(&g);
+            }
             close(name, &mut g);
             if i % 20 == 0 {
                 g.stream(usize::MAX);
@@ -818,6 +876,11 @@ fn stage(name: &str, g: &mut Game) {
                 g.things.add(Spawn::Fungus(vec3(q.x, g.world.height(q.x, q.y), q.y), kind));
             }
             look(g, 0.0, 0.5);
+        }
+        n if n.starts_with("drake") => {
+            let kind = crate::fungus::Magic::Dragon;
+            g.player.trip = Some(crate::fungus::Trip { kind, left: kind.time() });
+            look(g, if n == "drakestand" { 2.5 } else if n == "drakeback" { 0.3 } else { 0.0 }, 0.12);
         }
         "dragon" | "nose" | "eyes" | "tiny" => {
             let kind = crate::fungus::Magic::ALL[["dragon", "nose", "eyes", "tiny"].iter().position(|n| *n == name).unwrap()];
@@ -1263,6 +1326,37 @@ fn stage(name: &str, g: &mut Game) {
                 (g.cam.yaw, g.cam.pitch) = (0.0, 0.35);
             }
         }
+        "woodrim" | "woodbrook" | "woodlog" | "woodhut" | "wooddoor" | "woodgloom" | "woodeyes" | "woodnight" | "woodfox" | "woodbadger" | "woodhog" | "woodowl" | "woodcrawl" => {
+            let q = g.world.grove.as_ref().expect("Urwald");
+            let hut = q.hut();
+            let log = q.logs[0];
+            let mid = q.line[q.line.len() / 2 + 10];
+            let (at, to) = match name {
+                "woodrim" => (q.at(vec2(6.0, -72.0)), q.at(Vec2::ZERO)),
+                "woodbrook" => (q.at(mid + vec2(3.0, 9.0)), q.at(mid - vec2(0.0, 6.0))),
+                "woodlog" => (flat(log.pos) + flat(log.dir).perp() * 6.5, flat(log.pos)),
+                "woodhut" | "woodnight" => (q.at(vec2(11.5, 25.0)), flat(hut.pos)),
+                "woodeyes" => {
+                    // Vor einem Augenpaar, das gerade offen ist
+                    let p = (0..400).map(|k| q.at(Vec2::from_angle(k as f32 * 2.4) * 2.0 * (k as f32).sqrt())).filter(|p| q.open(*p, 1.5));
+                    p.flat_map(|p| q.eyes(&g.world, p, g.time + 0.5).into_iter().map(move |e| (p, flat(e.0)))).min_by(|a, b| (a.0.distance(a.1) - 9.0).abs().total_cmp(&(b.0.distance(b.1) - 9.0).abs())).expect("Augen")
+                }
+                "wooddoor" => (hut.place(3.0, 7.5), flat(hut.pos)),
+                _ => {
+                    let dark = (0..400).map(|k| q.at(Vec2::from_angle(k as f32 * 2.4) * 2.0 * (k as f32).sqrt())).filter(|p| q.open(*p, 2.5)).max_by(|a, b| q.gloom(*a).total_cmp(&q.gloom(*b))).expect("dunkle Stelle");
+                    (dark, flat(q.spot.pos))
+                }
+            };
+            g.player.enter(crate::player::State::Ground);
+            (g.player.pos, g.player.face) = (vec3(at.x, g.world.height(at.x, at.y), at.y), (to - at).normalize());
+            g.stream(usize::MAX);
+            g.sports.wooded = true;
+            look(g, if name == "woodrim" { 0.0 } else { 0.15 }, if name == "woodrim" { 0.05 } else { 0.12 });
+            if name == "woodcrawl" {
+                let p = g.player.pos + vec3(0.0, 0.0, -1.7);
+                crate::tiny::show(g, p, true);
+            }
+        }
         "snails" => {
             crate::tiny::show(g, g.player.pos + vec3(0.0, 0.0, -1.7), true);
             look(g, 0.0, 0.7);
@@ -1303,6 +1397,86 @@ fn stage(name: &str, g: &mut Game) {
             let base = match name { "crabzoom" => "crabs", "frogzoom" => "toad", "beezoom" => "bees", "dragonzoom" => "dragonfly", _ => "snails" };
             stage(base, g);
             (0..150).for_each(|_| g.step_world(&Input::default()));
+        }
+        "steeple" | "sunken" | "sunktop" | "sunkchurch" | "sunknave" | "sunkhouse" | "sunkroom" | "sunkbell" => {
+            use crate::world::WATER;
+            let v = g.world.village.clone().expect("Dorf");
+            let (at, d) = crate::village::porch(g, if name == "sunkhouse" || name == "sunkroom" { 1 } else { 0 });
+            let go = |l: f32, y: f32| vec3(at.x + d.x * l, y, at.z + d.y * l);
+            let (pos, turn, pitch) = match name {
+                "steeple" => (go(-v.r, WATER - 1.15), 0.0, 0.10),
+                "sunken" => (go(-3.0, -3.6), 0.35, 0.25),
+                "sunktop" => (go(-4.0, WATER - 1.15), 0.5, 0.7),
+                "sunkchurch" => (go(-1.0, at.y), 0.1, 0.0),
+                "sunknave" => (go(7.0, at.y + 0.3), 0.0, 0.12),
+                "sunkhouse" => (at, 0.25, 0.1),
+                "sunkroom" => (go(4.2, at.y), 0.5, 0.15),
+                _ => (go(3.4, WATER - 1.15), 0.7, -0.45),
+            };
+            (g.player.pos, g.player.face) = (pos, d);
+            g.player.enter(crate::player::State::Swim);
+            g.player.deep = pos.y < WATER - 1.5;
+            g.stream(usize::MAX);
+            look(g, turn, pitch);
+        }
+        "fishes" => {
+            // Die drei Süßwasserarten nebeneinander
+            let q = g.world.places().tower.place(0.0, 9.0);
+            g.player.pos = vec3(q.x, -2.4, q.y);
+            g.player.enter(crate::player::State::Swim);
+            (g.player.face, g.player.deep) = (-Vec2::Y, true);
+            g.stream(usize::MAX);
+            look(g, 0.0, 0.1);
+            g.things.shoal.show(&g.world, g.player.pos + vec3(0.0, 1.95, 2.6));
+        }
+        "reef" | "seabed" => {
+            use crate::world::WATER;
+            let boat = g.world.places().boat.pos;
+            g.player.pos = boat;
+            g.stream(usize::MAX);
+            let all: Vec<Vec3> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| matches!(p.kind, PropKind::Coral | PropKind::Anemone) && p.pos.y < WATER - 2.6).map(|p| p.pos).collect();
+            let crowd = |p: &Vec3| all.iter().filter(|q| q.distance(*p) < 5.0).count();
+            let at = *all.iter().max_by_key(|p| crowd(p)).expect("Riff");
+            let back = if name == "reef" { 2.6 } else { 5.0 };
+            g.player.pos = vec3(at.x, WATER - 2.2, at.z + back);
+            g.player.enter(crate::player::State::Swim);
+            (g.player.face, g.player.deep) = (-Vec2::Y, true);
+            g.stream(usize::MAX);
+            look(g, 0.3, 0.25);
+        }
+        "beach" | "freshshore" => {
+            let q = *g.world.places();
+            let at = if name == "beach" { q.boat.pos } else { q.tower.pos };
+            g.player.pos = at;
+            g.stream(usize::MAX);
+            let want = if name == "beach" { PropKind::Shells } else { PropKind::Reed };
+            let all: Vec<Vec3> = g.world.chunks.values().flat_map(|c| &c.props).filter(|p| p.kind == want && p.pos.y > -0.1).map(|p| p.pos).collect();
+            let crowd = |p: &Vec3| all.iter().filter(|q| q.distance(*p) < 5.0).count();
+            let at = *all.iter().max_by_key(|p| crowd(p)).expect("Ufer");
+            let d = (0..16).map(|k| Vec2::from_angle(k as f32 * 0.3927)).min_by(|a, b| { let h = |d: &Vec2| g.world.height(at.x + d.x * 7.0, at.z + d.y * 7.0); h(a).total_cmp(&h(b)) }).unwrap();
+            let p = flat(at) - d * 2.0;
+            (g.player.pos, g.player.face) = (vec3(p.x, g.world.height(p.x, p.y), p.y), d);
+            g.stream(usize::MAX);
+            look(g, 0.35, 0.35);
+        }
+        "crag" => {
+            let c = g.things.crag.expect("Felsspalt");
+            let q = flat(c.pos) + c.dir * 5.0;
+            (g.player.pos, g.player.face) = (vec3(q.x, g.world.height(q.x, q.y), q.y), -c.dir);
+            g.stream(usize::MAX);
+            look(g, 0.25, 0.1);
+        }
+        "flagroll" => {
+            let f = g.things.flag.expect("Flagge");
+            (g.player.pos, g.player.face) = (vec3(f.x, g.world.height(f.x, f.z + 2.4), f.z + 2.4), vec2(0.0, -1.0));
+            g.stream(usize::MAX);
+            look(g, 0.5, 0.15);
+        }
+        n if n.starts_with("moon") => {
+            g.enter_moon();
+            g.fade = 0.0;
+            g.sports.message = None;
+            g.moon.as_mut().expect("Mond").pose(n, &mut g.player, &mut g.cam, &mut g.sports);
         }
         "glowlake" => {
             let m = g.things.glow.as_ref().expect("Leuchthöhle");
@@ -1450,8 +1624,15 @@ fn close(name: &str, g: &mut Game) {
     let t = &g.things;
     let (at, back) = match name {
         "krakenzoom" => (crate::abyss::lair(g), { let d = (g.world.deep.map_or(Vec2::Y, |b| b.mid) - crate::abyss::lair(g).map_or(Vec2::ZERO, flat)).normalize_or(Vec2::Y) * 4.5; vec3(d.x, 4.5, d.y) }),
+        "split" if g.player.pos.y > g.world.height(me.x, me.z) + 2.0 => (Some(me + Vec3::Y * 0.75), vec3(g.player.face.x, 0.15, g.player.face.y) * 2.3),
         "crabzoom" => (t.tiny.crawlers.iter().map(|c| c.pos).min_by(near), vec3(0.5, 0.45, 1.0)),
         "snailzoom" => (t.tiny.crawlers.iter().filter(|c| c.kind == crate::tiny::Kind::Snail).map(|c| c.pos).min_by(near), vec3(0.3, 0.30, 0.6)),
+        "woodcrawl" => (t.tiny.crawlers.iter().filter(|c| c.kind == crate::tiny::Kind::Millipede).map(|c| c.pos).min_by(near), vec3(0.4, 0.65, 0.8)),
+        "woodfox" | "woodbadger" | "woodhog" => {
+            let kind = match name { "woodfox" => crate::folk::Kind::Fox, "woodbadger" => crate::folk::Kind::Badger, _ => crate::folk::Kind::Hedgehog };
+            (t.band.folk.iter().filter(|c| c.kind == kind).map(|c| c.pos() + Vec3::Y * 0.25).min_by(near), vec3(1.0, 0.5, 1.3))
+        }
+        "woodowl" => (g.world.grove.as_ref().and_then(|q| q.perches().into_iter().nth(1)).map(|q| q.0 + Vec3::Y * 0.25), vec3(0.9, 0.3, 1.1)),
         "frogzoom" => (t.tiny.frogs.iter().filter(|f| f.mood == crate::tiny::Mood::Sit).map(|c| c.pos).min_by(near), vec3(0.4, 0.35, 0.7)),
         "beezoom" => (t.buzz.bees.iter().filter(|b| b.fat).map(|c| c.pos).min_by(near), vec3(0.3, 0.25, 0.5)),
         "dragonzoom" => (t.buzz.dragons.iter().map(|c| c.pos).min_by(near), vec3(0.5, 0.35, 0.8)),

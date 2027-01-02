@@ -43,7 +43,7 @@ pub fn find(w: &World, dock: Option<Vec3>) -> Option<Mouth> {
     let q = w.places();
     let (other, _) = crate::grotto::mouth(w);
     let (boat, tower) = (flat(q.boat.pos), q.tower.place(0.0, 6.0));
-    let clear = |p: Vec2| w.deep.is_none_or(|d| d.off(p) > 4.5) && boat.distance(p) > 9.0 && tower.distance(p) > 17.0 && flat(other).distance(p) > 16.0 && dock.is_none_or(|d| flat(d).distance(p) > 13.0) && w.river.as_ref().is_none_or(|r| r.off(p) > 9.0) && w.canal.as_ref().is_none_or(|c| c.off(p) > 9.0) && w.surf.is_none_or(|s| flat(s.pos).distance(p) > 24.0);
+    let clear = |p: Vec2| w.salty(p) && w.deep.is_none_or(|d| d.off(p) > 4.5) && boat.distance(p) > 9.0 && tower.distance(p) > 17.0 && flat(other).distance(p) > 16.0 && dock.is_none_or(|d| flat(d).distance(p) > 13.0) && w.river.as_ref().is_none_or(|r| r.off(p) > 9.0) && w.canal.as_ref().is_none_or(|c| c.off(p) > 9.0) && w.surf.is_none_or(|s| flat(s.pos).distance(p) > 24.0);
     let bed = |p: Vec2| { let q = w.point(p.x.round() as i32, p.y.round() as i32); if q.rim - q.h > 1.0 || w.plugs.iter().any(|k| k.covers(p.x, p.y)) { 9.0 } else { q.h } };
     let ring = |p: Vec2, r: f32, n: i32| (0..n).map(move |k| p + Vec2::from_angle(k as f32 * TAU / n as f32) * r);
     let fit = |p: Vec2, deep: f32| {

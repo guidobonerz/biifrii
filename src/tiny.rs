@@ -1,5 +1,5 @@
-//! Kleine Tiere: Krabben, Flusskrebse und Schnecken im flachen Wasser, Schnecken an Land und
-//! Frösche auf den Seerosen.
+//! Kleine Tiere: Krabben und Flusskrebse im flachen Wasser, Frösche auf den Seerosen.
+//! Schnecken, Tausendfüßler und Asseln gibt es nur im Urwald.
 
 use crate::game::{Bits, DT, Game};
 use crate::models::{self, Item, Model};
@@ -9,6 +9,7 @@ use crate::sports::Noise;
 use crate::things::flat;
 use crate::world::{CHUNK, Prop, PropKind, WATER, World, hash, smooth, unit};
 use macroquad::math::{Mat4, Quat, Vec2, Vec3, vec3};
+use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,10 +20,19 @@ pub enum Kind {
     Pond,
     /// Landschnecke
     Snail,
+    Millipede,
+    /// Assel
+    Louse,
 }
 
 /// So viele von jeder Art leben höchstens um die Figur.
-const MANY: [(Kind, usize); 4] = [(Kind::Crab, 5), (Kind::Crayfish, 3), (Kind::Pond, 4), (Kind::Snail, 4)];
+const MANY: [(Kind, usize); 6] = [(Kind::Crab, 5), (Kind::Crayfish, 3), (Kind::Pond, 4), (Kind::Snail, 6), (Kind::Millipede, 3), (Kind::Louse, 8)];
+/// Tausendfüßler: Ringe hinter dem Kopf, ihr Abstand und der Abstand der Spurpunkte
+const RINGS: usize = 17;
+const PITCH: f32 = 0.030;
+const TRACE: f32 = 0.02;
+/// So nah muss die Figur sein, um eine Assel zu berühren
+const TOUCH: f32 = 0.45;
 const COMES: (f32, f32) = (3.5, 20.0);
 const LEAVES: f32 = 28.0;
 
@@ -40,6 +50,8 @@ pub struct Crawler {
     /// Erschrocken (0..1): Scheren hoch oder ins Haus zurückgezogen
     fear: f32,
     seed: u32,
+    /// Spur des Kopfs, neueste zuerst: Der Körper des Tausendfüßlers folgt ihr
+    trail: VecDeque<Vec2>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -71,6 +83,10 @@ pub struct Tiny {
 
 /// Darf ein Tier dieser Art hier sein?
 fn fits(w: &World, kind: Kind, q: Vec2) -> bool {
+    // Diese hier leben nur im Urwald
+    if !matches!(kind, Kind::Crab | Kind::Crayfish) && !w.grove.as_ref().is_some_and(|g| g.holds(q) && g.open(q, 0.1)) {
+        return false;
+    }
     let (h, rim, _) = w.sample(q.x, q.y);
     if rim - h > 0.3 {
         return false;
@@ -81,22 +97,25 @@ fn fits(w: &World, kind: Kind, q: Vec2) -> bool {
         Kind::Crab => wet && (WATER - 1.9..WATER + 0.35).contains(&h),
         Kind::Crayfish => wet && (WATER - 2.6..WATER - 0.45).contains(&h),
         Kind::Pond => wet && (WATER - 2.4..WATER - 0.30).contains(&h),
-        Kind::Snail => h > WATER + 0.8 && w.snow(q) < 0.05,
+        Kind::Snail | Kind::Millipede | Kind::Louse => h > WATER + 0.8 && h > w.water(q.x, q.y) + 0.05,
     }
 }
 
 impl Crawler {
     fn new(w: &World, kind: Kind, q: Vec2, seed: u32) -> Self {
         let face = Vec2::from_angle(unit(seed) * TAU);
-        Crawler { kind, pos: vec3(q.x, w.height(q.x, q.y), q.y), face, way: face, v: 0.0, walk: 0.0, t: 2.0 * unit(seed >> 4), n: 0, age: 0.0, fear: 0.0, seed }
+        let trail = if kind == Kind::Millipede { (0..50).map(|k| q - face * TRACE * k as f32).collect() } else { VecDeque::new() };
+        Crawler { trail, kind, pos: vec3(q.x, w.height(q.x, q.y), q.y), face, way: face, v: 0.0, walk: 0.0, t: 2.0 * unit(seed >> 4), n: 0, age: 0.0, fear: 0.0, seed }
     }
 
     fn step(&mut self, w: &World, me: Vec3, rush: bool, dt: f32) {
         (self.t, self.age) = (self.t - dt, self.age + dt);
         let to = flat(self.pos - me);
-        let near = to.length() < if rush { 2.6 } else { 1.3 } && (me.y - self.pos.y).abs() < 2.6;
-        let snail = matches!(self.kind, Kind::Pond | Kind::Snail);
-        self.fear += ((near as i32 as f32) - self.fear) * (if near { 9.0 } else { 0.9 } * dt).min(1.0);
+        let wood = matches!(self.kind, Kind::Millipede | Kind::Louse);
+        // Wer langsam geht, kann den Krabblern im Laub aus der Nähe zusehen
+        let near = to.length() < if self.kind == Kind::Louse { TOUCH } else if rush { 2.6 } else if wood { 0.6 } else { 1.3 } && (me.y - self.pos.y).abs() < 2.6;
+        let snail = wood || matches!(self.kind, Kind::Pond | Kind::Snail);
+        self.fear += ((near as i32 as f32) - self.fear) * (if near { 9.0 } else if self.kind == Kind::Louse { 0.2 } else { 0.9 } * dt).min(1.0);
         if near && !snail && self.t < 0.6 {
             // Die Krabbe rennt quer davon, der Krebs schnellt rückwärts
             self.way = if self.kind == Kind::Crab { let s = self.face.perp(); if s.dot(to) < 0.0 { -s } else { s } } else { -self.face };
@@ -119,13 +138,29 @@ impl Crawler {
             _ if pause => 0.0,
             Kind::Crab => if fast { 1.7 } else { 0.32 },
             Kind::Crayfish => if fast && self.way.dot(self.face) < 0.0 { 2.4 * (0.4 + 0.6 * (self.t * 13.0).sin().abs()) } else { 0.16 },
+            Kind::Millipede => 0.15 * (1.0 - 1.5 * self.fear).max(0.0),
+            Kind::Louse => 0.10 * (1.0 - 1.5 * self.fear).max(0.0),
             _ => 0.045 * (1.0 - self.fear).max(0.0) * (1.0 + 0.3 * (self.walk * 40.0).sin()),
         };
         self.v += (want - self.v) * (8.0 * dt).min(1.0);
-        let q = flat(self.pos) + self.way * self.v * dt;
-        if fits(w, self.kind, flat(self.pos) + self.way * 0.25) && fits(w, self.kind, q) {
+        let long = self.kind == Kind::Millipede;
+        if long {
+            // Er biegt in weiten Bögen ab, dabei schlängelt er etwas
+            let a = self.face.angle_between(self.way) + 0.5 * (self.walk * 9.0).sin();
+            self.face = Vec2::from_angle(a.clamp(-1.3, 1.3) * dt * (1.0 - self.fear)).rotate(self.face).normalize_or(Vec2::Y);
+        }
+        let go = if long { self.face } else { self.way };
+        let q = flat(self.pos) + go * self.v * dt;
+        if fits(w, self.kind, flat(self.pos) + go * 0.25) && fits(w, self.kind, q) {
             self.pos = vec3(q.x, w.height(q.x, q.y), q.y);
             self.walk += self.v * dt;
+            if long && self.trail.front().is_none_or(|t| t.distance(q) >= TRACE) {
+                self.trail.push_front(q);
+                self.trail.truncate(64);
+            }
+        } else if long {
+            self.way = Vec2::from_angle(2.0).rotate(self.face);
+            self.v = 0.0;
         } else {
             self.way = -self.way;
             if self.kind != Kind::Crab {
@@ -161,6 +196,44 @@ impl Crawler {
                 let dart = self.fear * (self.v / 2.0).min(1.0);
                 let m = base * Mat4::from_translation(Vec3::Y * (0.055 + 0.16 * dart)) * Mat4::from_rotation_x(-0.25 * dart);
                 out.push((Item::Crayfish, m, wave(0.030, self.walk * 22.0 + self.age, 0.0, 0.20)));
+            }
+            Kind::Millipede => {
+                // Jeder Ring sitzt auf der Spur des Kopfs; im Schreck rollt er sich zur Spirale ein
+                let curl = smooth(0.25, 0.9, self.fear);
+                let here = flat(self.pos);
+                let ahead = self.trail.front().map_or(0.0, |t| t.distance(here)) / TRACE;
+                let at = |s: f32| {
+                    let k = s / TRACE - ahead;
+                    if k <= 0.0 {
+                        return here.lerp(self.trail.front().copied().unwrap_or(here), if ahead > 0.0 { s / TRACE / ahead } else { 0.0 });
+                    }
+                    let i = (k as usize).min(self.trail.len().saturating_sub(2));
+                    self.trail[i].lerp(self.trail[i + 1], (k - i as f32).min(1.0))
+                };
+                let size = size * 0.9;
+                let coil = |k: f32| { let a = 0.9 + 0.47 * k; here - self.face * 0.10 * size + Vec2::from_angle(a).rotate(self.face) * (0.022 + 0.0052 * k) * size };
+                for k in (0..=RINGS).rev() {
+                    let s = k as f32;
+                    let spot = |s: f32| at(s * PITCH * size).lerp(coil(RINGS as f32 - s), curl);
+                    let (p, d) = (spot(s), (spot((s - 0.5).max(0.0)) - spot(s + 0.5)).normalize_or(self.face));
+                    // Die Beine laufen in Wellen von hinten nach vorn
+                    let gait = (self.walk * 75.0 + s * 1.15).sin() * (self.v * 12.0).min(1.0);
+                    let n = w.normal(p.x, p.y);
+                    let turn = Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(d.x.atan2(d.y) + 0.20 * gait) * Quat::from_rotation_z(0.10 * gait);
+                    let thin = if k == RINGS { 0.75 } else { 1.0 };
+                    let m = Mat4::from_scale_rotation_translation(vec3(thin, thin, 1.0) * size, turn, vec3(p.x, w.height(p.x, p.y), p.y));
+                    put(if k == 0 { Item::MilliHead } else { Item::MilliRing }, m);
+                }
+            }
+            Kind::Louse => {
+                // Rollt sich bei Berührung zur Kugel
+                let (size, curl) = (1.0, smooth(0.3, 0.8, self.fear));
+                let hop = Mat4::from_scale(Vec3::splat(size)) * Mat4::from_rotation_y(0.07 * (self.walk * 130.0).sin());
+                if curl < 0.5 {
+                    put(Item::Louse, base * hop * Mat4::from_scale(vec3(1.0, 1.0 + 0.5 * curl, 1.0 - 0.6 * curl)));
+                } else {
+                    put(Item::LouseBall, base * hop);
+                }
             }
             Kind::Pond | Kind::Snail => {
                 // Im Schreck zieht sich die Schnecke ins Haus zurück
@@ -280,11 +353,15 @@ pub fn update(g: &mut Game) {
     q.crawlers.retain(|c| c.pos.distance(me) < LEAVES);
     if q.tick % 5 == 0 {
         let k = hash(q.tick as i32, me.x as i32, g.world.seed ^ 97);
-        let (kind, most) = MANY[(k >> 3) as usize % 4];
+        let (kind, most) = MANY[(k >> 3) as usize % MANY.len()];
         // Am Anfang dürfen sie überall auftauchen, später nur in einiger Entfernung
         let near = if q.tick < 400 { COMES.0 } else { 9.0 };
-        let at = flat(me) + Vec2::from_angle(unit(k >> 5) * TAU) * (near + (COMES.1 - near) * unit(k >> 13));
-        if q.crawlers.iter().filter(|c| c.kind == kind).count() < most && fits(&g.world, kind, at) && (kind != Kind::Snail || g.world.vacant(at, -5.0)) {
+        let mut at = flat(me) + Vec2::from_angle(unit(k >> 5) * TAU) * (near + (COMES.1 - near) * unit(k >> 13));
+        // Asseln leben gesellig
+        if kind == Kind::Louse && let Some(c) = q.crawlers.iter().find(|c| c.kind == kind && c.pos.distance(me) > near) && k & 3 != 0 {
+            at = flat(c.pos) + Vec2::from_angle(unit(k >> 5) * TAU) * (0.25 + 0.5 * unit(k >> 13));
+        }
+        if q.crawlers.iter().filter(|c| c.kind == kind).count() < most && fits(&g.world, kind, at) && (matches!(kind, Kind::Crab | Kind::Crayfish | Kind::Pond) || g.world.vacant(at, -5.0)) {
             q.crawlers.push(Crawler::new(&g.world, kind, at, k));
         }
     }
@@ -328,7 +405,7 @@ pub fn props(g: &Game, out: &mut Vec<(Item, Mat4)>) {
 
 /// Für Prüfbilder: von jeder Art eines nebeneinander um `at`.
 pub fn show(g: &mut Game, at: Vec3, land: bool) {
-    let all: &[Kind] = if land { &[Kind::Snail, Kind::Snail] } else { &[Kind::Crab, Kind::Crayfish, Kind::Pond, Kind::Crab] };
+    let all: &[Kind] = if land { &[Kind::Snail, Kind::Millipede, Kind::Louse, Kind::Snail, Kind::Louse, Kind::Louse] } else { &[Kind::Crab, Kind::Crayfish, Kind::Pond, Kind::Crab] };
     g.things.tiny.crawlers = all.iter().enumerate().map(|(k, kind)| {
         let q = flat(at) + Vec2::from_angle(k as f32 * 1.7) * 0.45;
         let mut c = Crawler::new(&g.world, *kind, q, 5 + k as u32 * 977);
@@ -418,6 +495,54 @@ pub fn model(i: Item) -> Model {
                 }
             }
         }
+        Item::MilliHead | Item::MilliRing => {
+            // Glänzende dunkle Ringe mit hellem Saum, darunter zwei Beinpaare
+            let (shell, rim, leg) = (vec3(0.34, 0.16, 0.11), vec3(0.78, 0.44, 0.20), vec3(0.86, 0.56, 0.30));
+            let head = i == Item::MilliHead;
+            let c = vec3(0.0, 0.028, 0.0);
+            if head {
+                ball(&mut m, c, vec3(0.022, 0.021, 0.024), rim * 0.9);
+                for s in [-1.0, 1.0] {
+                    ball(&mut m, c + vec3(0.013 * s, 0.009, 0.014), Vec3::splat(0.006), black);
+                    m.rod(c + vec3(0.008 * s, 0.006, 0.020), vec3(0.026 * s, 0.040, 0.050), 0.004, 0.003, 5, leg, 0.0);
+                    m.rod(vec3(0.026 * s, 0.040, 0.050), vec3(0.034 * s, 0.018, 0.068), 0.003, 0.002, 5, leg, 0.0);
+                }
+            } else {
+                ball(&mut m, c, vec3(0.025, 0.024, 0.019), shell);
+                ball(&mut m, c - Vec3::Z * 0.010, vec3(0.0235, 0.0225, 0.009), rim);
+                for s in [-1.0, 1.0] {
+                    for z in [-0.008, 0.008] {
+                        m.rod(vec3(0.014 * s, 0.020, z), vec3(0.036 * s, 0.022, z), 0.0035, 0.003, 4, leg, 0.0);
+                        m.rod(vec3(0.036 * s, 0.022, z), vec3(0.047 * s, 0.0, z * 1.3), 0.003, 0.0015, 4, leg, 0.0);
+                    }
+                }
+            }
+        }
+        Item::Louse => {
+            // Sieben überlappende Schilde auf ovalem Umriss
+            let skin = vec3(0.43, 0.45, 0.50);
+            for k in 0..8 {
+                let z = 0.072 - 0.020 * k as f32;
+                let w = 0.050 * (1.0 - ((z / 0.100) * (z / 0.100))).max(0.05).sqrt();
+                ball(&mut m, vec3(0.0, 0.016, z), vec3(w, w * 0.72, 0.017), skin * if k % 2 == 0 { 1.0 } else { 0.74 });
+            }
+            for s in [-1.0, 1.0] {
+                ball(&mut m, vec3(0.020 * s, 0.030, 0.082), Vec3::splat(0.005), black);
+                m.rod(vec3(0.010 * s, 0.018, 0.084), vec3(0.030 * s, 0.026, 0.112), 0.004, 0.003, 5, skin * 0.8, 0.0);
+                m.rod(vec3(0.030 * s, 0.026, 0.112), vec3(0.052 * s, 0.010, 0.126), 0.003, 0.0015, 5, skin * 0.8, 0.0);
+                for k in 0..6 {
+                    let z = 0.050 - 0.021 * k as f32;
+                    m.rod(vec3(0.030 * s, 0.014, z), vec3(0.062 * s, 0.0, z * 1.15), 0.004, 0.002, 4, skin * 1.25, 0.0);
+                }
+            }
+        }
+        Item::LouseBall => {
+            let skin = vec3(0.43, 0.45, 0.50);
+            for k in 0..9 {
+                let a = k as f32 / 9.0 * TAU;
+                ball(&mut m, vec3(0.0, 0.046 + 0.016 * a.sin(), 0.016 * a.cos()), vec3(0.043, 0.031, 0.031), skin * if k % 2 == 0 { 1.0 } else { 0.74 });
+            }
+        }
         Item::Frog | Item::FrogLeap => {
             let (green, pale) = (vec3(0.36, 0.68, 0.22), vec3(0.90, 0.92, 0.66));
             let leap = i == Item::FrogLeap;
@@ -468,6 +593,57 @@ mod tests {
     use super::*;
     use crate::player::Input;
 
+    /// Wer eine Assel berührt, bekommt eine Kugel zu sehen; nach ein paar Sekunden läuft sie weiter.
+    #[test]
+    fn woodlice_curl_up_when_touched() {
+        let mut g = Game::new(4);
+        let q = g.world.grove.as_ref().expect("Urwald").hut().place(4.0, 4.5);
+        g.player.pos = vec3(q.x, g.world.height(q.x, q.y), q.y);
+        g.stream(usize::MAX);
+        let me = g.player.pos;
+        let ball = |c: &Crawler, w: &World| { let mut out = Vec::new(); c.draw(w, &mut out); out[0].0 == Item::LouseBall };
+        let mut c = Crawler::new(&g.world, Kind::Louse, q + Vec2::X * 1.2, 7);
+        (0..60).for_each(|_| c.step(&g.world, me, true, DT));
+        assert!(!ball(&c, &g.world), "rollt sich schon ohne Berührung ein");
+        let at = c.pos;
+        (0..60).for_each(|_| c.step(&g.world, at + Vec3::X * 0.3, false, DT));
+        assert!(ball(&c, &g.world));
+        let at = c.pos;
+        (0..120).for_each(|_| c.step(&g.world, at + Vec3::X * 5.0, false, DT));
+        assert!(ball(&c, &g.world) && c.pos.distance(at) < 0.05, "bleibt nicht liegen");
+        (0..120 * 8).for_each(|_| c.step(&g.world, at + Vec3::X * 5.0, false, DT));
+        assert!(!ball(&c, &g.world));
+    }
+
+    /// Im Urwald leben Schnecken, Tausendfüßler und Asseln; draußen am See gibt es keine davon.
+    #[test]
+    fn woodland_crawlers_stay_in_the_forest() {
+        let mut seen = std::collections::BTreeMap::new();
+        for seed in 0..4 {
+            let mut g = Game::new(seed);
+            let Some(q) = g.world.grove.as_ref().map(|q| q.hut().place(4.0, 4.5)) else { continue };
+            g.player.pos = vec3(q.x, g.world.height(q.x, q.y), q.y);
+            g.stream(usize::MAX);
+            for i in 0..120 * 40 {
+                g.step_world(&Input::default());
+                if i % 20 == 0 {
+                    for c in &g.things.tiny.crawlers {
+                        *seen.entry(format!("{:?}", c.kind)).or_insert(0) += 1;
+                        assert!(c.pos.is_finite() && fits(&g.world, c.kind, flat(c.pos)), "Welt {seed}: {:?} bei {}", c.kind, c.pos);
+                    }
+                    // Der Körper des Tausendfüßlers hängt zusammen
+                    for c in g.things.tiny.crawlers.iter().filter(|c| c.kind == Kind::Millipede) {
+                        assert!(c.trail.iter().zip(c.trail.iter().skip(1)).all(|(a, b)| a.distance(*b) < TRACE * 1.5));
+                    }
+                }
+            }
+        }
+        println!("{seen:?}");
+        for k in [Kind::Pond, Kind::Snail, Kind::Millipede, Kind::Louse] {
+            assert!(seen.contains_key(&format!("{k:?}")), "{k:?} fehlt: {seen:?}");
+        }
+    }
+
     /// Am See leben bald alle Arten, jede bleibt in ihrem Revier auf dem Boden.
     #[test]
     fn crawlers_keep_to_their_ground() {
@@ -491,7 +667,7 @@ mod tests {
             }
         }
         println!("{seen:?}");
-        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert_eq!(seen.keys().collect::<Vec<_>>(), ["Crab", "Crayfish"], "{seen:?}");
     }
 
     /// Frösche sitzen auf Seerosen; wer ihnen zu nahe kommt, verscheucht sie ins Wasser.

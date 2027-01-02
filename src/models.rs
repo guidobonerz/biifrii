@@ -1,6 +1,7 @@
 //! Dreidimensionale Körper für Pflanzen, Felsen und Steine, vollständig berechnet.
 //! Maße in Metern, Fußpunkt im Ursprung. Die Pixelstruktur entsteht im Shader.
 
+use crate::grove::Part;
 use crate::relics::{BRIDGE_HALF, Bridge, Wall, Wreck};
 use crate::world::{Chunk, Prop, PropKind, hash, unit};
 use macroquad::math::{Mat4, Quat, Vec2, Vec3, vec3};
@@ -376,6 +377,11 @@ fn build(kind: PropKind, v: i32, fine: u32) -> Model {
             }
             sway(&mut m);
         }
+        PropKind::Oak => return crate::grove::part(match (v, fine > 1) { (1, true) => Part::OakB, (1, false) => Part::OakBFar, (_, true) => Part::OakA, _ => Part::OakAFar }),
+        PropKind::Sequoia => return crate::grove::part(if fine > 1 { Part::Sequoia } else { Part::SequoiaFar }),
+        PropKind::Fern => return crate::grove::fern(v),
+        PropKind::Moss => return crate::grove::moss(v, fine),
+        PropKind::Coral | PropKind::Anemone | PropKind::Shells => return crate::sea::model(kind, v, fine),
         PropKind::Gone => {}
     }
     m
@@ -488,11 +494,7 @@ pub enum Item {
     ShroomBit,
     Nose,
     Eyes,
-    DragonBody,
     DragonHead,
-    DragonTail,
-    DragonWing,
-    DragonLeg,
     /// Zopf mit Schleife, Rock
     Pigtail,
     Skirt,
@@ -768,9 +770,35 @@ pub enum Item {
     DragonflyWing,
     Midge,
     ShroomViolet,
+    /// Aus `folk`
+    Fox,
+    FoxFore,
+    FoxHind,
+    Badger,
+    BadgerFore,
+    BadgerHind,
+    Hedgehog,
+    Owl,
+    OwlHead,
+    /// Aus `tiny`
+    MilliHead,
+    MilliRing,
+    Louse,
+    LouseBall,
+    /// Aus `moon`
+    Flag,
+    FlagRoll,
+    Footprint,
+    /// Meeresfische: Clownfisch und Doktorfisch
+    Clown,
+    Tang,
+    ChurchBell,
+    /// Rotfeder und Forelle
+    Rudd,
+    Trout,
 }
 
-pub const ITEMS: [Item; 340] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::WingArm, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg, Item::Mudball, Item::Picker, Item::Apple, Item::Fork, Item::Band, Item::Sling, Item::SlingDrawn, Item::Tin, Item::TinBlue, Item::Pat, Item::Banger, Item::Beam, Item::Grip, Item::CowHind, Item::Balloon, Item::ShroomGreen, Item::ShroomBrown, Item::ShroomFly, Item::ShroomBit, Item::Nose, Item::Eyes, Item::DragonBody, Item::DragonHead, Item::DragonTail, Item::DragonWing, Item::DragonLeg, Item::Pigtail, Item::Skirt, Item::Nut, Item::Nuts, Item::Icicle, Item::Cord, Item::Chisel, Item::Mallet, Item::Squirrel, Item::Finch, Item::FinchWing, Item::StatueSquirrel, Item::StatueDuck, Item::StatueCow, Item::StatueDragon, Item::Block, Item::Bed, Item::Football, Item::Rope, Item::Chute2, Item::IceHole, Item::Skate, Item::WingHand, Item::Bird, Item::BirdTail, Item::BirdArm, Item::BirdHand, Item::Hoop, Item::HoopNext, Item::Raft, Item::Paddle, Item::RiverRock, Item::Foam, Item::CowShin, Item::CowHindShin, Item::Walkman, Item::Wave, Item::Fall, Item::Dwarf, Item::DwarfGreen, Item::DwarfPick, Item::DwarfHand, Item::DwarfArm, Item::DwarfFist, Item::Olm, Item::OlmTail, Item::Cone, Item::ConePink, Item::ConeBrown, Item::Beans, Item::Pot, Item::Mound, Item::VineStem, Item::VineLeaf, Item::VinePad, Item::RugStrip, Item::RugGold, Item::RugEnd, Item::RugFringe, Item::GateRed, Item::GateBlue, Item::GateGreen, Item::Mill, Item::Pail, Item::Stool, Item::Milk, Item::Squirt, Item::Cherry, Item::Pit, Item::Bowl, Item::Plug, Item::Drain, Item::Swirl, Item::Coil, Item::Ruby, Item::Sapphire, Item::Emerald, Item::Amethyst, Item::MummyTrunk, Item::MummyHead, Item::MummyLimb, Item::Bandage, Item::Ribs, Item::Skull, Item::BoneLimb, Item::Tomb, Item::TombLid, Item::BuoyRed, Item::BuoyGreen, Item::Bunting, Item::BuntingNext, Item::BuntingDone, Item::GateArrow, Item::SurfWave, Item::Surfboard, Item::SurfCrate, Item::SurfRing, Item::SurfLog, Item::Bull, Item::Hen, Item::HenBrown, Item::HenHead, Item::HenHeadBrown, Item::HenWing, Item::HenWingBrown, Item::HenLeg, Item::Chick, Item::Nest, Item::Egg, Item::Kettle, Item::ShirtWhite, Item::ShirtBlue, Item::Blazer, Item::SleeveWhite, Item::SleeveBlue, Item::SleeveDark, Item::Trouser, Item::Shoe, Item::Palm, Item::HeadBald, Item::HeadParted, Item::HeadGrey, Item::HeadBun, Item::SwivelChair, Item::Form, Item::Forms, Item::BinderBlue, Item::BinderRed, Item::BinderGreen, Item::BinderPile, Item::Cable, Item::MainsPlug, Item::Keyboard, Item::DeskNeat, Item::DeskMess, Item::SandBase, Item::SandTower, Item::SandWall, Item::SandGate, Item::SandTier, Item::SandShell, Item::SandHead, Item::SandFoot, Item::SandShells, Item::SandFlag, Item::SandHeap, Item::Rabbit, Item::RabbitGrey, Item::RabbitHead, Item::RabbitHeadGrey, Item::RabbitLeg, Item::RabbitLegGrey, Item::Deer, Item::DeerHead, Item::DeerBuck, Item::DeerLeg, Item::Hoof, Item::Shark, Item::SharkJaw, Item::Croc, Item::CrocHead, Item::CrocJaw, Item::Flake, Item::FeedTin, Item::Net, Item::NetFull, Item::MuskHead, Item::MuskBody, Item::MuskHand, Item::ChocoKiss, Item::CreamPie, Item::Splat, Item::SplatDark, Item::Sub, Item::SubScrew, Item::HatchLid, Item::SwitchArm, Item::LampRed, Item::LampGreen, Item::ZuckHead, Item::ZuckBody, Item::BezosHead, Item::BezosBody, Item::Chest, Item::ChestLid, Item::NailedNote, Item::Shell, Item::TinHare, Item::TinDuck, Item::TinStag, Item::TinBear, Item::ClayDisc, Item::Shotgun, Item::SignElon, Item::SignMark, Item::SignJeff, Item::PalEye, Item::PalLid, Item::PalBrow, Item::PalBrowFair, Item::PalLips, Item::PalMouth, Item::PalFore, Item::PalSleeveBlack, Item::PalSleeveGrey, Item::PalSleeveWhite, Item::Flitter, Item::FlitterLeft, Item::FlitterRight, Item::Lantern, Item::NeonFish, Item::Angler, Item::Viper, Item::GlowEel, Item::JellyBlue, Item::JellyPink, Item::JellyGreen, Item::JellyTail, Item::OctoHead, Item::OctoArm, Item::Motes, Item::Vent, Item::TubeWorm, Item::GlowCoral, Item::Clam, Item::Pearl, Item::Crab, Item::CrabLegs, Item::CrabClaw, Item::Crayfish, Item::SnailBody, Item::PondBody, Item::SnailShell, Item::PondShell, Item::Frog, Item::FrogLeap, Item::FrogThroat, Item::Ant, Item::AntStep, Item::AntBody, Item::AntLegs, Item::AntQueen, Item::Larva, Item::AppleBit, Item::LeafBit, Item::Bee, Item::Bumble, Item::BeeWing, Item::Dragonfly, Item::DragonflyRed, Item::DragonflyWing, Item::Midge, Item::ShroomViolet];
+pub const ITEMS: [Item; 357] = [Item::Hole, Item::Coin, Item::Hand, Item::Drink, Item::WingArm, Item::Goggles, Item::Chute, Item::Perch, Item::Carp, Item::Roast, Item::Harpoon, Item::Arrow, Item::Rod, Item::Float, Item::Log, Item::Stick, Item::Grate, Item::Ring, Item::Jukebox, Item::Spade, Item::Axe, Item::Putter, Item::Driver, Item::Pebble, Item::Bloom, Item::Duck, Item::Hammer, Item::Bat, Item::Saw, Item::Can, Item::Gun, Item::Brick, Item::Plank, Item::Buggy, Item::Wheel, Item::Boat, Item::Gate, Item::Remote, Item::Rockets, Item::Match, Item::Ski, Item::Pole, Item::Sled, Item::Chair, Item::Bobble, Item::Knife, Item::Machete, Item::Bow, Item::BowDrawn, Item::Shaft, Item::Target, Item::Flute, Item::Salt, Item::Goat, Item::GoatHead, Item::GoatLeg, Item::Cow, Item::CowBrown, Item::CowHead, Item::CowHeadBrown, Item::CowLeg, Item::Mudball, Item::Picker, Item::Apple, Item::Fork, Item::Band, Item::Sling, Item::SlingDrawn, Item::Tin, Item::TinBlue, Item::Pat, Item::Banger, Item::Beam, Item::Grip, Item::CowHind, Item::Balloon, Item::ShroomGreen, Item::ShroomBrown, Item::ShroomFly, Item::ShroomBit, Item::Nose, Item::Eyes, Item::DragonHead, Item::Pigtail, Item::Skirt, Item::Nut, Item::Nuts, Item::Icicle, Item::Cord, Item::Chisel, Item::Mallet, Item::Squirrel, Item::Finch, Item::FinchWing, Item::StatueSquirrel, Item::StatueDuck, Item::StatueCow, Item::StatueDragon, Item::Block, Item::Bed, Item::Football, Item::Rope, Item::Chute2, Item::IceHole, Item::Skate, Item::WingHand, Item::Bird, Item::BirdTail, Item::BirdArm, Item::BirdHand, Item::Hoop, Item::HoopNext, Item::Raft, Item::Paddle, Item::RiverRock, Item::Foam, Item::CowShin, Item::CowHindShin, Item::Walkman, Item::Wave, Item::Fall, Item::Dwarf, Item::DwarfGreen, Item::DwarfPick, Item::DwarfHand, Item::DwarfArm, Item::DwarfFist, Item::Olm, Item::OlmTail, Item::Cone, Item::ConePink, Item::ConeBrown, Item::Beans, Item::Pot, Item::Mound, Item::VineStem, Item::VineLeaf, Item::VinePad, Item::RugStrip, Item::RugGold, Item::RugEnd, Item::RugFringe, Item::GateRed, Item::GateBlue, Item::GateGreen, Item::Mill, Item::Pail, Item::Stool, Item::Milk, Item::Squirt, Item::Cherry, Item::Pit, Item::Bowl, Item::Plug, Item::Drain, Item::Swirl, Item::Coil, Item::Ruby, Item::Sapphire, Item::Emerald, Item::Amethyst, Item::MummyTrunk, Item::MummyHead, Item::MummyLimb, Item::Bandage, Item::Ribs, Item::Skull, Item::BoneLimb, Item::Tomb, Item::TombLid, Item::BuoyRed, Item::BuoyGreen, Item::Bunting, Item::BuntingNext, Item::BuntingDone, Item::GateArrow, Item::SurfWave, Item::Surfboard, Item::SurfCrate, Item::SurfRing, Item::SurfLog, Item::Bull, Item::Hen, Item::HenBrown, Item::HenHead, Item::HenHeadBrown, Item::HenWing, Item::HenWingBrown, Item::HenLeg, Item::Chick, Item::Nest, Item::Egg, Item::Kettle, Item::ShirtWhite, Item::ShirtBlue, Item::Blazer, Item::SleeveWhite, Item::SleeveBlue, Item::SleeveDark, Item::Trouser, Item::Shoe, Item::Palm, Item::HeadBald, Item::HeadParted, Item::HeadGrey, Item::HeadBun, Item::SwivelChair, Item::Form, Item::Forms, Item::BinderBlue, Item::BinderRed, Item::BinderGreen, Item::BinderPile, Item::Cable, Item::MainsPlug, Item::Keyboard, Item::DeskNeat, Item::DeskMess, Item::SandBase, Item::SandTower, Item::SandWall, Item::SandGate, Item::SandTier, Item::SandShell, Item::SandHead, Item::SandFoot, Item::SandShells, Item::SandFlag, Item::SandHeap, Item::Rabbit, Item::RabbitGrey, Item::RabbitHead, Item::RabbitHeadGrey, Item::RabbitLeg, Item::RabbitLegGrey, Item::Deer, Item::DeerHead, Item::DeerBuck, Item::DeerLeg, Item::Hoof, Item::Shark, Item::SharkJaw, Item::Croc, Item::CrocHead, Item::CrocJaw, Item::Flake, Item::FeedTin, Item::Net, Item::NetFull, Item::MuskHead, Item::MuskBody, Item::MuskHand, Item::ChocoKiss, Item::CreamPie, Item::Splat, Item::SplatDark, Item::Sub, Item::SubScrew, Item::HatchLid, Item::SwitchArm, Item::LampRed, Item::LampGreen, Item::ZuckHead, Item::ZuckBody, Item::BezosHead, Item::BezosBody, Item::Chest, Item::ChestLid, Item::NailedNote, Item::Shell, Item::TinHare, Item::TinDuck, Item::TinStag, Item::TinBear, Item::ClayDisc, Item::Shotgun, Item::SignElon, Item::SignMark, Item::SignJeff, Item::PalEye, Item::PalLid, Item::PalBrow, Item::PalBrowFair, Item::PalLips, Item::PalMouth, Item::PalFore, Item::PalSleeveBlack, Item::PalSleeveGrey, Item::PalSleeveWhite, Item::Flitter, Item::FlitterLeft, Item::FlitterRight, Item::Lantern, Item::NeonFish, Item::Angler, Item::Viper, Item::GlowEel, Item::JellyBlue, Item::JellyPink, Item::JellyGreen, Item::JellyTail, Item::OctoHead, Item::OctoArm, Item::Motes, Item::Vent, Item::TubeWorm, Item::GlowCoral, Item::Clam, Item::Pearl, Item::Crab, Item::CrabLegs, Item::CrabClaw, Item::Crayfish, Item::SnailBody, Item::PondBody, Item::SnailShell, Item::PondShell, Item::Frog, Item::FrogLeap, Item::FrogThroat, Item::Ant, Item::AntStep, Item::AntBody, Item::AntLegs, Item::AntQueen, Item::Larva, Item::AppleBit, Item::LeafBit, Item::Bee, Item::Bumble, Item::BeeWing, Item::Dragonfly, Item::DragonflyRed, Item::DragonflyWing, Item::Midge, Item::ShroomViolet, Item::Fox, Item::FoxFore, Item::FoxHind, Item::Badger, Item::BadgerFore, Item::BadgerHind, Item::Hedgehog, Item::Owl, Item::OwlHead, Item::MilliHead, Item::MilliRing, Item::Louse, Item::LouseBall, Item::Flag, Item::FlagRoll, Item::Footprint, Item::Clown, Item::Tang, Item::ChurchBell, Item::Rudd, Item::Trout];
 
 const EARTH: Vec3 = vec3(0.42, 0.28, 0.18);
 const WOOD: Vec3 = vec3(0.52, 0.32, 0.17);
@@ -1332,7 +1360,11 @@ pub fn item(i: Item) -> Model {
                 m.blob(at + vec3(0.022, 0.030, 0.088), Vec3::splat(0.011), 0.0, 1, false, Vec3::ONE, 0.0, 2);
             }
         }
-        Item::DragonBody | Item::DragonHead | Item::DragonTail | Item::DragonWing | Item::DragonLeg => dragon(&mut m, i),
+        Item::DragonHead => return crate::dragon::bust(),
+        Item::Rudd | Item::Trout => return crate::fishing::model(i == Item::Trout),
+        Item::ChurchBell => return crate::village::bell(),
+        Item::Clown | Item::Tang => return crate::sea::fish(i == Item::Tang),
+        Item::Flag | Item::FlagRoll | Item::Footprint => return crate::moon::model(i),
         Item::Balloon => {
             m.blob(Vec3::ZERO, vec3(0.105, 0.125, 0.105), 0.0, 2, false, vec3(0.26, 0.56, 0.94), 0.0, 5);
             m.blob(vec3(0.05, 0.05, 0.06), Vec3::splat(0.022), 0.0, 1, false, vec3(0.90, 0.96, 1.0), 0.0, 6);
@@ -1368,9 +1400,10 @@ pub fn item(i: Item) -> Model {
         Item::Sub | Item::SubScrew | Item::HatchLid | Item::SwitchArm | Item::LampRed | Item::LampGreen => return crate::sub::model(i),
         Item::Chest | Item::ChestLid | Item::NailedNote | Item::Shell => return crate::chest::model(i),
         Item::Lantern | Item::NeonFish | Item::Angler | Item::Viper | Item::GlowEel | Item::JellyBlue | Item::JellyPink | Item::JellyGreen | Item::JellyTail | Item::OctoHead | Item::OctoArm | Item::Motes | Item::Vent | Item::TubeWorm | Item::GlowCoral | Item::Clam | Item::Pearl => return crate::fauna::model(i),
-        Item::Crab | Item::CrabLegs | Item::CrabClaw | Item::Crayfish | Item::SnailBody | Item::PondBody | Item::SnailShell | Item::PondShell | Item::Frog | Item::FrogLeap | Item::FrogThroat => return crate::tiny::model(i),
+        Item::Crab | Item::CrabLegs | Item::CrabClaw | Item::Crayfish | Item::SnailBody | Item::PondBody | Item::SnailShell | Item::PondShell | Item::Frog | Item::FrogLeap | Item::FrogThroat | Item::MilliHead | Item::MilliRing | Item::Louse | Item::LouseBall => return crate::tiny::model(i),
         Item::Ant | Item::AntStep | Item::AntBody | Item::AntLegs | Item::AntQueen | Item::Larva | Item::AppleBit | Item::LeafBit => return crate::ants::model(i),
         Item::Bee | Item::Bumble | Item::BeeWing | Item::Dragonfly | Item::DragonflyRed | Item::DragonflyWing | Item::Midge => return crate::buzz::model(i),
+        Item::Fox | Item::FoxFore | Item::FoxHind | Item::Badger | Item::BadgerFore | Item::BadgerHind | Item::Hedgehog | Item::Owl | Item::OwlHead => return crate::folk::model(i),
         Item::Flitter | Item::FlitterLeft | Item::FlitterRight => return crate::flitter::model(i),
         Item::TinHare | Item::TinDuck | Item::TinStag | Item::TinBear | Item::ClayDisc | Item::Shotgun => return crate::range::model(i),
         Item::Flake | Item::FeedTin | Item::Net | Item::NetFull => return crate::bait::model(i),
@@ -2077,125 +2110,6 @@ fn hide(dark: bool) -> Vec3 {
     if dark { vec3(0.17, 0.16, 0.19) } else { vec3(0.62, 0.34, 0.18) }
 }
 
-/// Kleiner runder Comicdrache in Teilen; der Rumpf hat die Füße im Ursprung, alles andere sein Gelenk.
-fn dragon(m: &mut Model, i: Item) {
-    let green = vec3(0.60, 0.80, 0.22);
-    let belly = vec3(0.98, 0.92, 0.56);
-    let horn = vec3(0.98, 0.62, 0.22);
-    let skin = |p: Vec3, low: f32| if p.y < low { belly } else if ((p.x * 31.0).sin() * (p.z * 23.0 + p.y * 17.0).sin()) > 0.72 { green * 0.80 } else { green };
-    let spike = |m: &mut Model, at: Vec3, s: f32| m.gem(at, Vec3::X * 0.028 * s, Vec3::Y * 0.125 * s, Vec3::Z * 0.080 * s, horn);
-    match i {
-        Item::DragonBody => {
-            m.loft(&[
-                (vec3(0.0, 0.66, -0.60), 0.07, 0.07, 0.08),
-                (vec3(0.0, 0.64, -0.50), 0.20, 0.20, 0.22),
-                (vec3(0.0, 0.62, -0.26), 0.31, 0.29, 0.32),
-                (vec3(0.0, 0.62, 0.02), 0.33, 0.31, 0.35),
-                (vec3(0.0, 0.66, 0.28), 0.27, 0.29, 0.32),
-                (vec3(0.0, 0.74, 0.46), 0.17, 0.19, 0.22),
-                (vec3(0.0, 0.80, 0.54), 0.05, 0.06, 0.08),
-            ], 4, 22, &|p| skin(p, if p.x.abs() < 0.17 { 0.50 + 0.25 * (p.z - 0.1).max(0.0) } else { 0.30 }), 0.1);
-            for (z, y) in [(0.26, 0.96), (0.08, 0.955), (-0.10, 0.94), (-0.28, 0.92), (-0.44, 0.86)] {
-                spike(m, vec3(0.0, y, z), 1.0);
-            }
-        }
-        Item::DragonHead => {
-            // Hals
-            m.loft(&[
-                (vec3(0.0, -0.08, -0.06), 0.15, 0.16, 0.19),
-                (vec3(0.0, 0.06, 0.06), 0.135, 0.13, 0.16),
-                (vec3(0.0, 0.22, 0.14), 0.12, 0.11, 0.13),
-                (vec3(0.0, 0.34, 0.22), 0.11, 0.09, 0.10),
-            ], 4, 16, &|p| if p.z > 0.13 + p.y * 0.35 && p.x.abs() < 0.09 { belly } else { skin(p, -9.0) }, 0.1);
-            // Oberkopf mit Schnauze, darunter der offene Unterkiefer
-            m.loft(&[
-                (vec3(0.0, 0.42, 0.04), 0.06, 0.06, 0.06),
-                (vec3(0.0, 0.43, 0.12), 0.19, 0.17, 0.15),
-                (vec3(0.0, 0.43, 0.28), 0.215, 0.19, 0.13),
-                (vec3(0.0, 0.40, 0.46), 0.165, 0.12, 0.075),
-                (vec3(0.0, 0.385, 0.62), 0.150, 0.095, 0.050),
-                (vec3(0.0, 0.385, 0.74), 0.125, 0.080, 0.045),
-                (vec3(0.0, 0.385, 0.79), 0.040, 0.030, 0.020),
-            ], 4, 20, &|p| skin(p, -9.0), 0.1);
-            m.loft(&[
-                (vec3(0.0, 0.31, 0.16), 0.10, 0.05, 0.05),
-                (vec3(0.0, 0.265, 0.34), 0.135, 0.030, 0.050),
-                (vec3(0.0, 0.225, 0.54), 0.115, 0.022, 0.045),
-                (vec3(0.0, 0.205, 0.67), 0.070, 0.018, 0.035),
-                (vec3(0.0, 0.200, 0.71), 0.015, 0.010, 0.012),
-            ], 3, 14, &|p| if p.y > 0.30 - (p.z - 0.16) * 0.18 && p.z > 0.24 { vec3(0.86, 0.26, 0.30) } else { belly }, 0.0);
-            m.blob(vec3(0.0, 0.265, 0.50), vec3(0.05, 0.016, 0.14), 0.0, 1, false, vec3(0.96, 0.44, 0.48), 0.0, 4);
-            for s in [-1.0, 1.0] {
-                m.blob(vec3(s * 0.135, 0.545, 0.30), vec3(0.075, 0.090, 0.075), 0.0, 2, false, vec3(0.99, 0.99, 0.95), 0.0, 5);
-                m.blob(vec3(s * 0.155, 0.548, 0.350), vec3(0.036, 0.060, 0.034), 0.0, 2, false, vec3(0.08, 0.07, 0.10), 0.0, 6);
-                m.blob(vec3(s * 0.168, 0.575, 0.380), Vec3::splat(0.012), 0.0, 1, false, Vec3::ONE, 0.0, 7);
-                m.blob(vec3(s * 0.135, 0.590, 0.285), vec3(0.084, 0.055, 0.080), 0.0, 2, false, green * 0.9, 0.0, 8);
-                m.blob(vec3(s * 0.062, 0.465, 0.735), vec3(0.030, 0.026, 0.030), 0.0, 1, false, green * 0.92, 0.0, 9);
-                m.blob(vec3(s * 0.062, 0.475, 0.758), Vec3::splat(0.014), 0.0, 1, false, DARK * 0.6, 0.0, 10);
-                m.rod(vec3(s * 0.10, 0.57, 0.12), vec3(s * 0.155, 0.70, 0.02), 0.038, 0.026, 8, horn, 0.0);
-                m.rod(vec3(s * 0.155, 0.70, 0.02), vec3(s * 0.165, 0.80, -0.08), 0.026, 0.005, 8, horn * 1.05, 0.0);
-                // Zackige Ohren und Zähne
-                m.gem(vec3(s * 0.235, 0.44, 0.10), vec3(s * 0.10, 0.05, -0.05), Vec3::Y * 0.055, Vec3::Z * 0.03, horn * 0.95);
-                for z in [0.56, 0.68] {
-                    m.gem(vec3(s * 0.105, 0.325, z), Vec3::X * 0.016, Vec3::Y * 0.045, Vec3::Z * 0.016, Vec3::ONE);
-                }
-            }
-            for (y, z) in [(0.62, 0.10), (0.50, 0.0), (0.30, 0.0), (0.12, -0.08)] {
-                spike(m, vec3(0.0, y, z), 0.8);
-            }
-        }
-        Item::DragonTail => {
-            m.loft(&[
-                (vec3(0.0, 0.0, 0.10), 0.18, 0.18, 0.19),
-                (vec3(0.0, -0.05, -0.12), 0.145, 0.14, 0.15),
-                (vec3(0.0, -0.20, -0.42), 0.095, 0.09, 0.10),
-                (vec3(0.0, -0.28, -0.72), 0.060, 0.06, 0.06),
-                (vec3(0.0, -0.20, -1.00), 0.035, 0.035, 0.035),
-                (vec3(0.0, -0.10, -1.12), 0.012, 0.012, 0.012),
-            ], 4, 14, &|p| skin(p, -9.0), 0.1);
-            for (y, z, s) in [(0.10, -0.16, 0.9), (-0.06, -0.40, 0.75), (-0.18, -0.62, 0.6)] {
-                spike(m, vec3(0.0, y, z), s);
-            }
-            m.gem(vec3(0.0, -0.02, -1.20), Vec3::X * 0.13, Vec3::Y * 0.10, Vec3::Z * 0.13, horn);
-        }
-        Item::DragonWing => {
-            // Drei Finger, dazwischen Haut; zeigt nach +X
-            let (elbow, tips) = (vec3(0.46, 0.20, 0.06), [vec3(1.12, 0.20, 0.06), vec3(0.98, 0.06, -0.38), vec3(0.62, -0.02, -0.62)]);
-            let root = vec3(0.0, 0.0, -0.36);
-            m.rod(Vec3::ZERO, elbow, 0.045, 0.036, 8, green * 0.92, 0.0);
-            for t in tips {
-                m.rod(elbow, t, 0.030, 0.010, 7, green * 0.92, 0.0);
-            }
-            m.gem(elbow + vec3(0.0, 0.05, 0.03), Vec3::X * 0.02, Vec3::Y * 0.06, Vec3::Z * 0.02, horn);
-            let edge = |a: Vec3, b: Vec3| (a + b) / 2.0 + (elbow - (a + b) / 2.0) * 0.16;
-            let web = vec3(0.99, 0.74, 0.34);
-            for (a, b) in [(tips[0], tips[1]), (tips[1], tips[2]), (tips[2], root)] {
-                let e = edge(a, b);
-                for q in [[elbow, a, e, e], [elbow, e, b, b]] {
-                    m.plate(q, q[0] + Vec3::Y, web);
-                    m.plate(q, q[0] - Vec3::Y, web * 0.94);
-                }
-            }
-            for side in [1.0, -1.0] {
-                m.plate([Vec3::ZERO, elbow, root, root], Vec3::Y * side, web);
-            }
-        }
-        _ => {
-            m.loft(&[
-                (vec3(0.0, 0.16, 0.0), 0.05, 0.08, 0.08),
-                (vec3(0.0, 0.05, 0.0), 0.115, 0.15, 0.13),
-                (vec3(0.0, -0.12, 0.01), 0.100, 0.115, 0.105),
-                (vec3(0.0, -0.32, 0.01), 0.078, 0.085, 0.080),
-                (vec3(0.0, -0.45, 0.04), 0.098, 0.135, 0.090),
-                (vec3(0.0, -0.52, 0.05), 0.092, 0.130, 0.085),
-            ], 3, 14, &|p| skin(p, -9.0), 0.1);
-            for x in [-0.055, 0.0, 0.055] {
-                m.gem(vec3(x, -0.485, 0.18), Vec3::X * 0.022, Vec3::Y * 0.030, Vec3::Z * 0.045, belly);
-            }
-        }
-    }
-}
-
 /// Rumpf mit Widerrist, Hüfthöckern, rundem Bauch, Euter und Schwanz; Hufe im Ursprung, Blick nach +Z.
 fn cow_body(m: &mut Model, dark: bool) {
     let spot = hide(dark);
@@ -2512,17 +2426,21 @@ pub fn wreck(w: &Wreck) -> Model {
 const COW: Vec3 = vec3(0.96, 0.95, 0.91);
 const GOAT: Vec3 = vec3(0.93, 0.90, 0.83);
 
-const KINDS: [PropKind; 15] = [
+const KINDS: [PropKind; 22] = [
     PropKind::Tree, PropKind::Fruit, PropKind::Autumn, PropKind::Pine, PropKind::Bush, PropKind::Flower, PropKind::Grass, PropKind::Rock, PropKind::Reed, PropKind::Stump, PropKind::Lily, PropKind::Weed, PropKind::Kelp, PropKind::Pebbles, PropKind::Boulder,
+    PropKind::Oak, PropKind::Sequoia, PropKind::Fern, PropKind::Moss, PropKind::Coral, PropKind::Anemone, PropKind::Shells,
 ];
 
 pub fn small(kind: PropKind) -> bool {
-    !matches!(kind, PropKind::Tree | PropKind::Fruit | PropKind::Autumn | PropKind::Pine)
+    !matches!(kind, PropKind::Tree | PropKind::Fruit | PropKind::Autumn | PropKind::Pine | PropKind::Oak | PropKind::Sequoia)
 }
 
 /// Größe eines einzelnen Exemplars.
 pub fn scale(p: &Prop) -> f32 {
     let k = (p.seed >> 9 & 7) as f32 * 0.05;
+    if matches!(p.kind, PropKind::Oak | PropKind::Sequoia) {
+        return 0.80 + k;
+    }
     if p.kind == PropKind::Boulder { 0.7 + 3.0 * k } else if small(p.kind) { 0.75 + k } else { 1.0 + k }
 }
 
@@ -2589,7 +2507,8 @@ mod tests {
                 let lo = m.v.iter().fold(Vec3::splat(9.0), |a, p| a.min(p.pos));
                 let hi = m.v.iter().fold(Vec3::splat(-9.0), |a, p| a.max(p.pos));
                 let d = hi - lo;
-                assert!(d.min_element() > 0.35, "{:?} ist flach: {d}", KINDS[k / 3]);
+                // Muscheln liegen flach am Strand
+                assert!(d.min_element() > if KINDS[k / 3] == PropKind::Shells { 0.1 } else { 0.35 }, "{:?} ist flach: {d}", KINDS[k / 3]);
                 assert!(m.v.iter().all(|p| p.pos.is_finite() && (p.normal.length() - 1.0).abs() < 0.01));
                 if near {
                     println!("{:?} {}: {d:.1} m, {} Dreiecke", KINDS[k / 3], k % 3, m.i.len() / 3);

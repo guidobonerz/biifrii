@@ -509,6 +509,7 @@ pub fn waves(g: &Game) -> Vec<crate::spine::Wavy> {
     let mut out = Vec::new();
     crate::wild::waves(g, &mut out);
     crate::abyss::waves(g, &mut out);
+    crate::sea::waves(g, &mut out);
     crate::tiny::waves(g, &mut out);
     out
 }
@@ -536,9 +537,11 @@ pub fn props(g: &Game) -> Vec<(Item, Mat4)> {
     crate::range::props(g, &mut out);
     crate::sub::props(g, &mut out);
     crate::abyss::props(g, &mut out);
+    crate::village::props(g, &mut out);
     crate::tiny::props(g, &mut out);
     crate::buzz::props(g, &mut out);
     crate::ants::props(g, &mut out);
+    crate::folk::props(g, &mut out);
     crate::minigolf::props(&g.things.golf, g.time, &mut out);
     if let Some(q) = &g.things.slalom {
         q.props(&g.world, &mut out);

@@ -92,7 +92,7 @@ impl Canal {
                     let cell = (end / 4.0).round().as_ivec2();
                     let good = known.iter().find(|k| k.0.contains(&cell)).map(|k| k.1).unwrap_or_else(|| {
                         let l = flood(end, 1600, &at);
-                        let good = l.len() >= 40 && l.is_disjoint(&home);
+                        let good = l.len() >= 40 && l.is_disjoint(&home) && w.may(end, true);
                         known.push((l, good));
                         good
                     });

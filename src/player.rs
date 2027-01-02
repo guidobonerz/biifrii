@@ -201,6 +201,9 @@ pub const FLY: f32 = 12.0;
 const LIFT: f32 = 6.5;
 pub const CEILING: f32 = 24.0;
 const CLIMB: f32 = 2.3;
+/// Auf Leitern: Tempo, im Laufschritt, und Höhe je Kletterzyklus
+const LADDER: (f32, f32) = (7.5, 10.0);
+const RUNGS: f32 = 4.2;
 /// Dauer eines Kletterzyklus (rechter und linker Zug) und des Hochziehens.
 pub const CLIMB_CYCLE: f32 = 1.15;
 pub const MANTLE: f32 = 0.95;
@@ -497,7 +500,8 @@ impl Player {
         if !matches!(self.state, State::Climb | State::Mantle | State::Slide | State::Zip) && i.dir.length() > 0.15 {
             // Weich in die Laufrichtung drehen
             let a = self.face.angle_between(i.dir);
-            self.face = Vec2::from_angle(a * (16.0 * dt).min(1.0)).rotate(self.face).normalize();
+            let quick = if self.state == State::Fly && self.magic(crate::fungus::Magic::Dragon) { 3.8 } else { 16.0 };
+            self.face = Vec2::from_angle(a * (quick * dt).min(1.0)).rotate(self.face).normalize();
         }
         let (before, was) = (self.pos, self.state);
         if crate::parkour::start(self, w, t, i, dt) {
@@ -522,6 +526,11 @@ impl Player {
         self.collide_crates(w, t, i, dt);
         if !matches!(self.state, State::Climb | State::Mantle | State::Zip) {
             for s in &t.solids {
+                // Wer im Wasser auf ein Dach sinkt, bleibt darauf
+                if s.roof && was == State::Swim && before.y > s.top - 0.35 && self.pos.y < s.top && s.covers(flat(self.pos), 0.0) {
+                    (self.pos.y, self.vel.y) = (s.top, self.vel.y.max(0.0));
+                    continue;
+                }
                 // Unter einer Decke stößt nur der Kopf an
                 if s.roof && self.pos.y < s.low {
                     if self.pos.y > s.low - 1.75 && s.covers(flat(self.pos), 0.0) && self.vel.y > 0.0 {
@@ -717,7 +726,8 @@ impl Player {
         self.anim += dt;
         self.apex = self.apex.max(self.pos.y);
         // Mit Flugzeit im Bauch hebt der zweite Sprung ab
-        if i.jump && self.flight > 0.0 && self.coyote <= 0.0 && self.anim > 0.05 {
+        let dragon = self.magic(crate::fungus::Magic::Dragon);
+        if (i.jump && self.airtime() > 0.0 && self.coyote <= 0.0 && self.anim > 0.05) || (dragon && i.jump_held && self.vel.y < 3.5) {
             self.take_off();
             return;
         }
@@ -839,7 +849,7 @@ impl Player {
     fn chute(&mut self, w: &World, t: &Things, i: &Input, dt: f32) {
         self.anim += dt;
         self.canopy = ((self.anim - 0.2) / 0.6).clamp(0.0, 1.0);
-        if i.jump && self.flight > 0.0 && self.anim > 0.4 {
+        if i.jump && self.airtime() > 0.0 && self.anim > 0.4 {
             self.take_off();
             return;
         }
@@ -877,16 +887,22 @@ impl Player {
     fn fly(&mut self, w: &World, t: &Things, i: &Input, dt: f32) {
         self.anim += dt;
         // Der Teppich fliegt, so lange man will
-        self.flight = if self.carpet { self.flight } else { (self.flight - dt).max(0.0) };
-        if self.flight <= 0.0 && !self.carpet {
+        let dragon = self.magic(crate::fungus::Magic::Dragon);
+        self.flight = if self.carpet || dragon { self.flight } else { (self.flight - dt).max(0.0) };
+        if self.airtime() <= 0.0 && !self.carpet {
             self.bail(w, t);
             return;
         }
-        self.accelerate(i.dir * if i.run { FLY } else { WALK }, if self.bird || self.carpet { 15.0 } else { 20.0 }, dt);
+        if dragon {
+            // Schwer und schnell: Er braucht Schwung und gleitet aus
+            self.accelerate(i.dir * if i.run { FLY * 1.25 } else { FLY * 0.65 }, if i.dir.length() > 0.1 { 11.0 } else { 6.0 }, dt);
+        } else {
+            self.accelerate(i.dir * if i.run { FLY } else { WALK }, if self.bird || self.carpet { 15.0 } else { 20.0 }, dt);
+        }
         let level = |q: Vec2| { let (h, rim, _) = w.sample(q.x, q.y); (h.max(w.water(q.x, q.y)), rim.max(w.water(q.x, q.y))) };
         let (_, rim) = level(flat(self.pos));
         let mut lift = if i.jump_held { LIFT } else if i.dive { -LIFT } else { 0.0 };
-        if self.pos.y > rim + if self.bird || self.carpet { CEILING * 1.6 } else { CEILING } {
+        if self.pos.y > rim + if self.bird || self.carpet || dragon { CEILING * 1.6 } else { CEILING } {
             lift = lift.min(-1.5);
         }
         // Vor einer Felswand rechtzeitig hochziehen
@@ -1104,10 +1120,12 @@ impl Player {
                 self.jump(3.5);
                 return;
             }
-            let go = i.dir.dot(dir);
+            // Auch schräg gehalten geht es mit vollem Tempo hinauf
+            let go = (i.dir.dot(dir) * 1.5).clamp(-1.0, 1.0);
             if go.abs() > 0.15 {
-                self.pos.y += go * 2.9 * dt;
-                self.anim += go * 1.3 * dt;
+                let rise = go * if i.run { LADDER.1 } else { LADDER.0 } * dt;
+                self.pos.y += rise;
+                self.anim += rise / RUNGS * CLIMB_CYCLE;
             }
             if self.pos.y > top - 1.55 && go > 0.15 {
                 self.set(State::Mantle);

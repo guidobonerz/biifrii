@@ -168,6 +168,8 @@ pub const WOOD: Area = swatch(5);
 pub const BLUE: Area = swatch(6);
 pub const YELLOW: Area = swatch(7);
 pub const EARTH: Area = swatch(8);
+/// Mitte des rosa Farbkleckses
+pub const PETAL: Area = [68.0, 308.0, 2.0, 2.0];
 pub const NET: Area = [0.0, 256.0, 64.0, 32.0];
 pub const BOARD: Area = [72.0, 256.0, 32.0, 22.0];
 pub const HOLE: Area = [112.0, 256.0, 16.0, 16.0];
@@ -506,6 +508,7 @@ fn accent(c: char) -> Option<(char, i32, u16)> {
         'À' => ('A', -2, 0b110),
         'É' => ('E', -2, 0b011),
         'È' => ('E', -2, 0b110),
+        'Ê' => ('E', -2, 0b010),
         'Í' => ('I', -2, 0b011),
         'Ó' => ('O', -2, 0b011),
         'Ú' => ('U', -2, 0b011),

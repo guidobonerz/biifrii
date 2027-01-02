@@ -31,6 +31,8 @@ const CROWN: f32 = 5.4;
 const LOG: f32 = 0.32;
 pub const HANG: f32 = 2.6;
 const SWING: f32 = 0.30;
+/// Absprung von Balken zu Balken
+const HOP: f32 = 4.2;
 /// Wasserbombe: ganz nah, ganz weit, Zeit bis dahin
 const BOMB: (f32, f32, f32) = (1.0, 6.0, 1.3);
 /// Hier liegen reihum die Zielscheiben für Wasserbomben.
@@ -78,6 +80,8 @@ pub struct Forest {
     lean: (f32, f32),
     /// Steht gerade auf dem Drahtseil
     pub roping: bool,
+    /// Ziel des Hüpfers über die Balken
+    hop: Option<usize>,
     /// Drahtseil und Balken geschafft
     done: (bool, bool),
     seen: (bool, bool),
@@ -265,7 +269,7 @@ impl Forest {
         }).collect();
         let l = NODES[LAST];
         let zip = (put(l.0, base + l.2 + 2.45, l.1 - l.3 + 0.1), put(LANDING.0, ground(LANDING.0, LANDING.1) + 2.15, LANDING.1));
-        Forest { spot, floors, spans, ladders, zip, mark: 0, time: 0.0, lean: (0.0, 0.0), roping: false, done: (false, false), seen: (false, false) }
+        Forest { spot, floors, spans, ladders, zip, mark: 0, time: 0.0, lean: (0.0, 0.0), roping: false, hop: None, done: (false, false), seen: (false, false) }
     }
 
     fn turn(&self) -> Quat {
@@ -407,15 +411,65 @@ impl Forest {
         !(room(q, -0.12) && q.y < y + high - 0.1) && self.spot.local(flat(q)).y > a - 0.1
     }
 
+    /// Auf den hängenden Balken: An der Kante hüpft die Figur von selbst weiter und landet sicher auf dem nächsten.
+    fn hop(&mut self, p: &mut Player, input: &mut Input, dt: f32) {
+        let Some(s) = self.spans.iter().find(|s| s.way == Way::Logs) else { return };
+        let (d, l, long) = (s.dir(), s.local(p.pos), s.long());
+        let side = vec2(-d.y, d.x);
+        let n = s.logs().count() + 1;
+        // Halt 0 ist die Plattform davor, dann kommen die Balken, `n` ist die Plattform dahinter
+        let stop = |k: usize| if k == 0 { -0.2 } else if k == n { long + 0.2 } else { long / n as f32 * k as f32 };
+        let above = p.pos.y - s.high(l.x);
+        if p.state == State::Air && self.hop.is_none() && p.vel.y < 0.0 && (0.0..long).contains(&l.x) && l.y.abs() < 0.9 && (0.0..3.0).contains(&above) {
+            // Auch wer selbst gesprungen ist, findet beim Herunterkommen den nächsten Balken
+            self.hop = (0..=n).min_by(|a, b| (stop(*a) - l.x).abs().total_cmp(&(stop(*b) - l.x).abs()));
+        }
+        if p.state == State::Air && let Some(k) = self.hop {
+            let at = stop(k);
+            let drop = (p.pos.y - s.high(at)).max(0.0);
+            let left = ((p.vel.y + (p.vel.y * p.vel.y + 2.0 * G * drop).sqrt()) / G).max(dt);
+            let across = if (1..n).contains(&k) { swing(k, self.time + left) } else { l.y.clamp(-0.5, 0.5) };
+            let go = (d * (at - l.x) + side * (across - l.y)) / left;
+            let go = go.clamp_length_max(4.5);
+            (p.vel.x, p.vel.z) = (go.x, go.y);
+            // Wie mit gehaltener Taste, sonst fiele der Hüpfer zu kurz aus
+            (input.dir, input.jump, input.jump_held, input.run) = (go / 4.5, false, true, false);
+            return;
+        }
+        self.hop = None;
+        if p.state != State::Ground || l.y.abs() > 0.95 || above.abs() > 0.3 {
+            return;
+        }
+        let Some(now) = (if (-0.8..=0.15).contains(&l.x) { Some(0) } else if (long - 0.15..long + 0.8).contains(&l.x) { Some(n) } else { (1..n).find(|k| (l.x - stop(*k)).abs() < LOG + 0.1) }) else { return };
+        let on_log = (1..n).contains(&now);
+        let along = input.dir.dot(d);
+        let way = if along > 0.3 { 1 } else if along < -0.3 { -1 } else { 0 };
+        let edge = if now == 0 { 0.0 } else if now == n { long } else { stop(now) + LOG * way as f32 };
+        let near = way != 0 && (edge - l.x) * (way as f32) < 0.14;
+        let next = now as i32 + way;
+        let press = input.jump && (on_log || near);
+        if on_log {
+            input.run = false;
+        }
+        if (0..=n as i32).contains(&next) && ((way != 0 && near) || press) {
+            self.hop = Some(next as usize);
+            p.enter(State::Air);
+            p.vel.y = HOP;
+            p.face = if way == 0 { p.face } else { d * way as f32 };
+            (input.jump, input.jump_held, input.run) = (false, true, false);
+        }
+    }
+
     /// Vor der Bewegung der Figur: Gleichgewicht, mitschwingen, Geländer.
     pub fn guide(&mut self, p: &mut Player, input: &mut Input, dt: f32) {
         let before = self.time;
         self.time += dt;
         self.roping = false;
+        let time = self.time;
+        self.hop(p, input, dt);
         if p.state != State::Ground {
             return;
         }
-        let time = self.time;
         let Some(s) = self.spans.iter().find(|s| s.top(p.pos, 0.1, before).is_some_and(|y| (p.pos.y - y).abs() < 0.3)) else { return };
         let (d, l) = (s.dir(), s.local(p.pos));
         let side = vec2(-d.y, d.x);
@@ -435,7 +489,9 @@ impl Forest {
             }
             Way::Logs => {
                 if let Some((k, _)) = s.logs().find(|(_, x)| (l.x - x).abs() < LOG + 0.1) {
-                    let move_ = side * (swing(k, time) - swing(k, before));
+                    // Der Balken nimmt die Figur mit, seine beiden Seile halten sie
+                    let off = l.y - swing(k, before);
+                    let move_ = side * (swing(k, time) - swing(k, before) + off.clamp(-0.28, 0.28) - off);
                     (p.pos.x, p.pos.z) = (p.pos.x + move_.x, p.pos.z + move_.y);
                 }
             }
@@ -748,7 +804,7 @@ pub fn grip() -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Game;
+    use crate::game::{DT, Game};
     use crate::sports::Offer;
 
     fn stand(g: &mut Game, at: Vec3, face: Vec2) {
@@ -787,6 +843,52 @@ mod tests {
                     });
                     assert!(near, "Welt {seed}, Übergang {i}: Seil endet bei {q} in der Luft");
                     assert!(from.distance(to) < 2.8, "Welt {seed}, Übergang {i}: {from} {to}");
+                }
+            }
+        }
+    }
+
+    /// Hinauf zum Hochseilgarten dauert es nicht lange, auch wenn man schräg drückt.
+    #[test]
+    fn the_ropes_are_reached_quickly() {
+        for seed in 0..10 {
+            for (k, n) in CLIMBS.into_iter().enumerate() {
+                for tilt in [0.0, 0.6] {
+                    let mut g = Game::new(seed);
+                    let f = g.things.forest.as_ref().unwrap();
+                    let (d, foot, high) = (f.spot.dir, f.feet()[k], f.ladders[k].1 - f.ladders[k].0.y);
+                    stand(&mut g, foot, d);
+                    let mut steps = 0;
+                    assert!(walk(&mut g, Vec2::from_angle(tilt).rotate(d), 120 * 12, |g| { steps += 1; g.player.state == State::Ground && g.things.forest.as_ref().unwrap().floor(g.player.pos) == Some(n) }));
+                    let t = steps as f32 * DT;
+                    println!("Welt {seed}, Leiter {k}: {high:.1} m in {t:.1} s");
+                    assert!(t < 1.4 + high / 7.0, "Welt {seed}, Leiter {k}: {high} m in {t} s");
+                }
+            }
+        }
+    }
+
+    /// Über die hängenden Balken kommt jeder, der einfach geradeaus läuft: hin und zurück, auch schräg, im Laufschritt oder mit Springen.
+    #[test]
+    fn walking_crosses_the_swinging_logs() {
+        for seed in 0..8 {
+            for (k, (tilt, run, jump)) in [(0.0, false, false), (0.0, true, false), (0.35, false, false), (-0.35, true, false), (0.0, false, true)].into_iter().enumerate() {
+                let mut g = Game::new(seed);
+                let s = &g.things.forest.as_ref().unwrap().spans[5];
+                let (a, b) = (s.a, s.b);
+                let d = flat(b - a).normalize();
+                for (from, d, goal) in [(a, d, LAST), (b, -d, 5)] {
+                    stand(&mut g, from - vec3(d.x, 0.0, d.y) * 0.9, d);
+                    // Wer zu einem anderen Zeitpunkt losläuft, trifft die Balken woanders
+                    (0..k * 90).for_each(|_| g.step_world(&Input::default()));
+                    let there = (0..120 * 12).any(|i| {
+                        // Über der Zielplattform ist Schluss mit Springen
+                        let over = flat(g.player.pos - from).dot(d) > flat(b - a).length() - 0.2;
+                        g.step_world(&Input { dir: Vec2::from_angle(tilt).rotate(d), run, jump: jump && !over && i % 20 == 0, ..Default::default() });
+                        assert!(g.player.state != State::Zip, "Welt {seed}, Lauf {k}: abgestürzt");
+                        g.player.state == State::Ground && g.things.forest.as_ref().unwrap().floor(g.player.pos) == Some(goal)
+                    });
+                    assert!(there, "Welt {seed}, Lauf {k}: {:?} {}", g.player.state, g.player.pos);
                 }
             }
         }

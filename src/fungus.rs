@@ -4,10 +4,12 @@ use crate::models::Item;
 use crate::player::{Player, State};
 use crate::things::Things;
 use crate::world::{World, smooth};
-use macroquad::math::{Mat4, Quat, Vec3, vec3};
+use macroquad::math::Vec3;
 
 /// So lange wirkt ein Pilz.
 pub const TRIP: f32 = 15.0;
+/// Als Drache länger, damit sich das Fliegen lohnt
+const DRAGON: f32 = 45.0;
 /// Danach steht an derselben Stelle ein neuer.
 const REGROW: f32 = 90.0;
 /// Reichweite des Feuers
@@ -38,11 +40,11 @@ impl Magic {
 
     /// So lange wirkt er; winzig braucht man für jeden Weg länger.
     pub fn time(self) -> f32 {
-        if self == Magic::Tiny { 60.0 } else { TRIP }
+        match self { Magic::Tiny => 60.0, Magic::Dragon => DRAGON, _ => TRIP }
     }
 
     pub fn news(self) -> &'static str {
-        match self { Magic::Dragon => "DU BIST EIN DRACHE! SPEI FEUER! +5", Magic::Nose => "WAS FÜR EINE NASE! +5", Magic::Eyes => "SO SCHÖNE FARBEN! +5", Magic::Tiny => "HUCH! DU BIST KLEIN WIE EIN KÄFER! +5" }
+        match self { Magic::Dragon => "DU BIST EIN DRACHE! FLIEG LOS! +5", Magic::Nose => "WAS FÜR EINE NASE! +5", Magic::Eyes => "SO SCHÖNE FARBEN! +5", Magic::Tiny => "HUCH! DU BIST KLEIN WIE EIN KÄFER! +5" }
     }
 }
 
@@ -84,7 +86,12 @@ impl Player {
 
     /// Maul des Drachen
     pub fn maw(&self) -> Vec3 {
-        self.pos + vec3(self.face.x * 1.25, 1.16, self.face.y * 1.25)
+        self.pos + crate::dragon::maw(self)
+    }
+
+    /// So lange kann die Figur noch fliegen; ein Drache immer.
+    pub fn airtime(&self) -> f32 {
+        self.trip.filter(|t| t.kind == Magic::Dragon).map_or(self.flight, |t| t.left.max(self.flight))
     }
 }
 
@@ -106,7 +113,7 @@ impl Things {
 
     /// Feuerstoß aus `from`: Kühe fliehen, Dosen fallen, Fladen gehen hoch, Feuerstellen brennen.
     pub fn scorch(&mut self, w: &World, from: Vec3, d: Vec3) {
-        let to = from + vec3(d.x, 0.0, d.z) * FLAME - Vec3::Y * 0.3;
+        let to = from + d * FLAME;
         // Mauern und Felsen halten das Feuer auf
         let to = self.trace(w, from, to, None).map_or(to, |c| c.at);
         let line = to - from;
@@ -125,43 +132,10 @@ impl Things {
     }
 }
 
-/// Teile des Drachen an der Stelle der Figur.
-pub fn dragon(p: &Player, time: f32) -> Vec<(Item, Mat4)> {
-    let k = p.trip.map_or(0.0, |t| t.size()).max(0.05);
-    let run = (p.speed() / 5.0).min(1.0);
-    let ground = p.state == State::Ground;
-    let step = p.anim * 2.6;
-    let bob = if ground { 0.05 * run * (step * 2.0).sin().abs() } else { 0.0 };
-    let pitch = if ground { 0.0 } else { (-p.vel.y * 0.04).clamp(-0.35, 0.35) };
-    let turn = Quat::from_rotation_y(crate::drive::yaw_of(p.face)) * Quat::from_rotation_x(pitch);
-    let base = Mat4::from_scale_rotation_translation(Vec3::splat(k), turn, p.pos + Vec3::Y * bob);
-    let put = |at: Vec3, rot: Quat| base * Mat4::from_rotation_translation(rot, at);
-    // Am Boden ruhen die Flügel halb gefaltet, in der Luft schlagen sie
-    let flap = if ground { 0.75 + 0.06 * (time * 2.2).sin() } else { 0.15 + 0.65 * (time * 13.0).sin() };
-    let mirror = Mat4::from_scale(vec3(-1.0, 1.0, 1.0));
-    let wing = put(vec3(0.20, 0.90, 0.10), Quat::from_rotation_z(flap));
-    let leg = |x: f32, z: f32, phase: f32| {
-        let a = if ground { (step + phase).sin() * 0.65 * run } else { 0.7 };
-        (Item::DragonLeg, put(vec3(x, 0.52, z), Quat::from_rotation_x(a)))
-    };
-    let nod = 0.04 * (time * 2.0).sin() - 0.10 * run - pitch * 0.6;
-    let half = std::f32::consts::PI;
-    vec![
-        (Item::DragonBody, base),
-        (Item::DragonHead, put(vec3(0.0, 0.84, 0.42), Quat::from_rotation_x(nod))),
-        (Item::DragonTail, put(vec3(0.0, 0.66, -0.50), Quat::from_rotation_y(0.28 * (time * 2.6).sin()))),
-        (Item::DragonWing, wing),
-        (Item::DragonWing, base * mirror * Mat4::from_rotation_translation(Quat::from_rotation_z(flap), vec3(0.20, 0.90, 0.10))),
-        leg(0.20, 0.30, 0.0),
-        leg(-0.20, 0.30, half),
-        leg(0.22, -0.34, half),
-        leg(-0.22, -0.34, 0.0),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use macroquad::math::vec3;
     use crate::game::Game;
     use crate::player::{Gesture, Input};
     use crate::sports::Offer;
@@ -187,7 +161,7 @@ mod tests {
         assert!(g.player.magic(kind), "{kind:?}");
     }
 
-    /// Nahe am Start wächst jede Sorte; jede Wirkung hält rund 15 Sekunden.
+    /// Nahe am Start wächst jede Sorte; jede Wirkung hält so lange, wie sie soll.
     #[test]
     fn mushrooms_work_for_a_while() {
         for seed in 0..10 {

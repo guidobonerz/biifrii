@@ -47,13 +47,14 @@ pub fn find(w: &World) -> Option<Basin> {
     let q = w.places();
     let (mouth, _) = crate::grotto::mouth(w);
     let boat = flat(q.boat.pos);
-    let wet = |p: Vec2| { let k = w.natural(p.x.round() as i32, p.y.round() as i32); k.h < -1.1 && k.rim - k.h < 0.1 };
+    let wet = |p: Vec2| { let k = w.natural(p.x.round() as i32, p.y.round() as i32); k.h < -1.1 && k.rim - k.h < 0.1 && w.may(p, true) };
     // So groß darf das Becken bei `p` höchstens sein, ohne anderem in die Quere zu kommen
     let room = |p: Vec2| {
         let mut r = (boat.distance(p) - 8.0).min(q.tower.place(0.0, 8.0).distance(p) - 18.0).min(flat(mouth).distance(p) - 9.0).min(crate::tarn::middle(&q.falls).distance(p) - crate::tarn::BLEND - 6.0);
         r = r.min(w.beside_sites(p));
         r = w.river.as_ref().map_or(r, |k| r.min(k.off(p) - 9.0));
         r = w.canal.as_ref().map_or(r, |k| r.min(k.off(p) - 9.0));
+        r = w.grove.as_ref().map_or(r, |k| r.min(k.off(p) - 9.0));
         [w.surf, w.rodeo, w.booth, w.range].iter().flatten().fold(r, |r, s| r.min(flat(s.pos).distance(p) - 26.0)).min(WIDE.1)
     };
     let search = |mid: Vec2, half: i32, step: f32| {
@@ -92,11 +93,11 @@ const GIANT: f32 = 3.6;
 /// So lange ruht der Riese, nachdem er Tinte gespritzt hat.
 const SULK: f32 = 14.0;
 
-struct Octo {
-    pos: Vec3,
-    yaw: f32,
-    jet: f32,
-    way: Vec3,
+pub struct Octo {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub jet: f32,
+    pub way: Vec3,
     goal: Vec2,
     t: f32,
     n: i32,
@@ -142,7 +143,7 @@ impl Deep {
             }
             still.push((item, Mat4::from_scale_rotation_translation(Vec3::splat(0.8 + 0.6 * unit(h >> 9)), Quat::from_rotation_y(unit(h >> 5) * TAU), on(q))));
         }
-        let octos = [2.4f32, 4.2].map(|a| { let q = basin.mid + Vec2::from_angle(turn + a) * basin.r * 0.34; Octo { pos: on(q), yaw: a, jet: 0.0, way: Vec3::Y, goal: q, t: 2.0 + a, n: a as i32 } });
+        let octos = [2.4f32, 4.2].map(|a| { let q = basin.mid + Vec2::from_angle(turn + a) * basin.r * 0.34; Octo::new(on(q), a) });
         Deep { basin, swim, octos, giant: (on(lair), turn, 0.0, 0.0), still, smoke, t: 0.0, awake: false }
     }
 
@@ -217,7 +218,11 @@ pub fn glimmer(tick: i32, p: &crate::player::Player, bits: &mut Vec<Bit>) {
 }
 
 impl Octo {
-    fn step(&mut self, w: &World, b: &Basin, me: Vec3, bits: &mut Vec<Bit>) {
+    pub fn new(pos: Vec3, yaw: f32) -> Self {
+        Octo { pos, yaw, jet: 0.0, way: Vec3::Y, goal: flat(pos), t: 2.0 + yaw, n: yaw as i32 }
+    }
+
+    pub fn step(&mut self, w: &World, b: &Basin, me: Vec3, bits: &mut Vec<Bit>) {
         self.t -= DT;
         let scared = self.pos.distance(me) < 3.0 && self.jet < 0.2;
         if scared || self.t < 0.0 {

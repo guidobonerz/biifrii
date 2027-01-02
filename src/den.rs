@@ -4,7 +4,7 @@ use crate::game::{Camera, DT, Pad};
 use crate::models::{Model, STEEL};
 use crate::player::{Gesture, Player, State};
 use crate::sports::{Noise, Sports};
-use crate::world::{hash, unit};
+use crate::world::{hash, smooth, unit};
 use macroquad::math::{Mat4, Quat, Vec2, Vec3, vec2, vec3};
 
 /// Boden des Zimmers, weit über der Welt; dort rechnet niemand mit Wasser.
@@ -18,6 +18,9 @@ const DESK: (Vec3, Vec3) = (vec3(0.35, 0.76, -2.22), vec3(0.95, 0.025, 0.36));
 const BED: (Vec3, f32, f32, f32) = (vec3(2.42, 0.0, 0.35), 0.52, 1.12, 0.50);
 /// So schnell gehen die Schranktüren auf: langsam, solange sie quietschen
 const SWING: f32 = 0.23;
+/// Zwischenszene, wenn der Schrank aufgeht: erst glüht nur der Spalt, dann zwei Schnitte, dann Schluss
+const GLEAM: f32 = 1.1;
+const CUTS: [f32; 3] = [3.0, 5.2, 7.6];
 /// Schrank: Mitte der Rückwand, Tiefe, halbe Breite, Höhe
 const CLOSET: (Vec3, f32, f32, f32) = (vec3(-3.0, 0.0, -0.45), 0.72, 0.72, 2.15);
 /// Fenster: Mitte, halbe Breite und Höhe
@@ -78,6 +81,8 @@ pub struct Den {
     /// Schranktüren (0..1)
     pub closet: f32,
     opened: bool,
+    /// Zwischenszene: So lange läuft sie schon
+    pub show: Option<f32>,
     /// Geht gerade durch den Schrank
     leaving: Option<f32>,
     /// Liegt im Bett
@@ -98,14 +103,14 @@ pub struct Den {
 
 impl Default for Den {
     fn default() -> Self {
-        Den { light: false, lamp: false, want: [false; 4], open: [0.0; 4], empty: [false; 4], closet: 0.0, opened: false, leaving: None, asleep: false, reading: false, spell: Default::default(), solved: false, now: None, more: false, held: true, back: (Vec3::ZERO, vec2(0.0, -1.0)), tick: 0 }
+        Den { light: false, lamp: false, want: [false; 4], open: [0.0; 4], empty: [false; 4], closet: 0.0, opened: false, show: None, leaving: None, asleep: false, reading: false, spell: Default::default(), solved: false, now: None, more: false, held: true, back: (Vec3::ZERO, vec2(0.0, -1.0)), tick: 0 }
     }
 }
 
 impl Den {
     /// Beschriftung der Aktionstaste.
     pub fn offer(&self) -> &'static str {
-        if self.leaving.is_some() {
+        if self.leaving.is_some() || self.show.is_some() {
             return "";
         }
         if self.reading {
@@ -115,8 +120,8 @@ impl Den {
             return "AUFSTEHEN";
         }
         match self.now {
-            Some(Thing::Closet) if self.opened && self.closet < 0.6 => "",
-            Some(Thing::Closet) if self.opened => "IN DEN SCHRANK STEIGEN",
+            // Durch den offenen Schrank geht man einfach hindurch
+            Some(Thing::Closet) if self.opened => "",
             Some(Thing::Closet) => "KLEIDERSCHRANK ÖFFNEN",
             Some(Thing::Switch) if self.light => "LICHT AUS",
             Some(Thing::Switch) => "LICHT AN",
@@ -156,13 +161,13 @@ impl Den {
     }
 
     pub fn unlock(&mut self, s: &mut Sports) {
-        (self.solved, self.opened) = (true, true);
+        (self.solved, self.opened, self.show) = (true, true, Some(0.0));
         s.noises.push(Noise::Creak);
         s.message = Some(("WAS IST DAS FÜR EIN LICHT?".to_string(), 2.8));
     }
 
     pub fn mark(&self) -> Option<Vec3> {
-        (!self.reading && !self.asleep && self.leaving.is_none()).then_some(self.now).flatten().map(|t| FLOOR + t.at())
+        (!self.reading && !self.asleep && self.leaving.is_none() && self.show.is_none()).then_some(self.now).flatten().map(|t| FLOOR + t.at())
     }
 
     /// Wie grau das Zimmer ist: Nur der offene Schrank bringt etwas Farbe herein.
@@ -183,6 +188,7 @@ impl Den {
         (self.opened, self.leaving, self.asleep, self.reading, self.held) = (!first, None, false, false, true);
         // Wer von draußen kommt, kennt den Weg
         self.solved |= !first;
+        self.show = None;
         self.closet = !first as i32 as f32;
         let (at, face) = if first { (vec3(1.2, 0.0, 0.9), vec2(-0.75, -0.66)) } else { (vec3(-1.75, 0.0, -0.45), vec2(1.0, 0.0)) };
         p.enter(State::Ground);
@@ -215,7 +221,7 @@ impl Den {
             let to = self.want[k] as i32 as f32;
             self.open[k] += (to - self.open[k]).clamp(-2.6 * DT, 2.6 * DT);
         }
-        let to = self.opened as i32 as f32;
+        let to = (self.opened && self.show.is_none_or(|t| t > GLEAM)) as i32 as f32;
         self.closet += (to - self.closet).clamp(-SWING * DT, SWING * DT);
         if let Some((_, t)) = &mut s.message {
             *t -= DT;
@@ -225,6 +231,10 @@ impl Den {
         }
         let press = pad.act && !self.held;
         self.held = pad.act;
+        if let Some(t) = self.show {
+            self.reveal(t + DT, press || pad.jump, p, s, cam);
+            return false;
+        }
         if let Some(t) = &mut self.leaving {
             // Hinein ins Licht
             *t += DT;
@@ -252,12 +262,66 @@ impl Den {
             return false;
         }
         self.walk(p, cam, pad);
+        if self.passing(p, cam, pad) {
+            self.use_it(Thing::Closet, p, s);
+            self.film(cam, p, pad);
+            return false;
+        }
         self.choose(p, pad.cycle, time);
         if press && let Some(t) = self.now {
             self.use_it(t, p, s);
         }
         self.film(cam, p, pad);
         false
+    }
+
+    /// Zwischenszene wie im Trailer: Licht dringt durch den Spalt, die Türen schwingen auf, Blüten wehen herein.
+    fn reveal(&mut self, t: f32, skip: bool, p: &mut Player, s: &mut Sports, cam: &mut Camera) {
+        let c = CLOSET.0;
+        let was = t - DT;
+        self.show = Some(t);
+        for (at, n) in [(GLEAM, Noise::Creak), (CUTS[0], Noise::Found), (CUTS[1], Noise::Rustle)] {
+            if was < at && t >= at {
+                s.noises.push(n);
+            }
+        }
+        // Die Figur steht vor dem Schrank und geht staunend einen Schritt näher
+        let near = smooth(CUTS[0] + 0.5, CUTS[1], t);
+        let pace = if (CUTS[0] + 0.5..CUTS[1]).contains(&t) { 0.28 } else { 0.0 };
+        (p.pos, p.face) = (FLOOR + vec3(-0.85 - 0.40 * near, 0.0, c.z), vec2(-1.0, 0.0));
+        p.vel = vec3(-pace, 0.0, 0.0);
+        p.anim += pace * DT;
+        p.lean = Vec2::ZERO;
+        let (eye, focus, fov) = if t < CUTS[0] {
+            // Totale quer durchs Zimmer, langsam heran
+            let k = smooth(0.0, CUTS[0], t);
+            (vec3(1.75, 1.55, 2.25).lerp(vec3(1.25, 1.42, 1.90), k), vec3(-1.25, 1.02, -0.70), 0.98)
+        } else if t < CUTS[1] {
+            // Über die Schulter in die Öffnung
+            let k = smooth(CUTS[0], CUTS[1], t);
+            (vec3(1.05, 1.30, 0.55).lerp(vec3(0.55, 1.42, 0.30), k), vec3(-2.5, 1.02, c.z), 0.92)
+        } else {
+            // Gegenschuss aus dem Schrank ins Gesicht
+            let k = smooth(CUTS[1], CUTS[2], t);
+            (vec3(-2.45, 1.18, c.z + 0.30).lerp(vec3(-2.60, 1.24, c.z + 0.16), k), p.pos - FLOOR + vec3(0.0, 1.12, 0.0), 0.86)
+        };
+        (cam.eye, cam.focus, cam.fov) = (FLOOR + eye, FLOOR + focus, fov);
+        if t > CUTS[2] || (skip && t > 0.6) {
+            (self.show, self.closet) = (None, 1.0);
+            // Auch wer überspringt, steht danach direkt vor der Öffnung
+            p.pos = FLOOR + vec3(-1.25, 0.0, c.z);
+            p.vel = Vec3::ZERO;
+            (cam.yaw, cam.pitch) = (p.face.x.atan2(-p.face.y), 0.24);
+            cam.focus = p.pos + Vec3::Y * 1.12;
+            self.film(cam, p, &Pad::default());
+        }
+    }
+
+    /// Läuft die Figur gerade in den offenen Schrank hinein?
+    fn passing(&self, p: &Player, cam: &Camera, pad: &Pad) -> bool {
+        let dir = cam.right() * pad.mv.x - cam.forward() * pad.mv.y;
+        let (c, at) = (CLOSET.0, p.pos - FLOOR);
+        self.opened && self.closet >= 0.6 && dir.x < -0.3 && at.x < c.x + CLOSET.1 + BODY + 0.10 && (at.z - c.z).abs() < CLOSET.2
     }
 
     fn walk(&self, p: &mut Player, cam: &Camera, pad: &Pad) {
@@ -404,6 +468,59 @@ impl Den {
         out
     }
 
+    /// Licht und Blüten der Zwischenszene.
+    fn shine(&self, out: &mut Vec<([Vec3; 4], Glow, f32)>) {
+        let Some(t) = self.show else { return };
+        let c = CLOSET.0;
+        let front = c.x + CLOSET.1 + 0.03;
+        let bright = smooth(0.1, GLEAM, t) * (1.0 + 0.10 * (t * 9.0).sin());
+        if self.closet < 0.12 {
+            // Erst glüht nur der Spalt zwischen den Türen
+            let w = 0.008 + 0.010 * bright;
+            out.push(([vec3(front, 2.06, c.z + w), vec3(front, 2.06, c.z - w), vec3(front, 0.10, c.z - w), vec3(front, 0.10, c.z + w)].map(|p| p + FLOOR), Glow::Sun, 1.1 * bright));
+        }
+        // Strahlen fächern aus der Öffnung ins Zimmer
+        let gap = 0.01 + 0.55 * smooth(0.0, 0.8, self.closet);
+        let fade = bright * (1.0 - 0.75 * smooth(0.5, 1.0, self.closet));
+        for k in 0..11 {
+            let u = |n: i32| unit(hash(k, n, 61));
+            let a = (k as f32 / 10.0 - 0.5) * 1.9 + 0.05 * (t * (0.5 + u(1)) + k as f32).sin();
+            let from = vec3(front, 0.45 + 1.3 * u(2), c.z + gap * (k as f32 / 5.0 - 1.0) * 0.9);
+            let long = 1.5 + 1.3 * u(3);
+            let to = from + vec3(a.cos(), 0.75 * (u(4) - 0.62), a.sin()) * long;
+            let (r, far) = (Vec3::Y * 0.015, Vec3::Y * (0.06 + 0.10 * u(5)));
+            out.push(([from + r, to + far, to - far, from - r].map(|p| p + FLOOR), Glow::Beam, (0.30 + 0.30 * u(6)) * fade));
+        }
+        // Beim Aufgehen ist die Öffnung zuerst reines Licht
+        let blaze = bright * (1.0 - smooth(0.25, 0.75, self.closet));
+        let (x, w) = (front - 0.22, 0.66);
+        for s in [-1.0, 1.0] {
+            let (mid, side) = (c.z, c.z + w * s);
+            out.push(([vec3(x, 2.08, mid), vec3(x, 2.08, side), vec3(x, 0.08, side), vec3(x, 0.08, mid)].map(|p| p + FLOOR), Glow::Beam, 1.7 * blaze));
+        }
+        // Schein um den Spalt herum
+        for (r, a) in [(0.05, 0.40), (0.20, 0.14)] {
+            for s in [-1.0, 1.0] {
+                let (x, side) = (front + 0.03, c.z + (gap + r) * s);
+                out.push(([vec3(x, 2.10, c.z), vec3(x, 2.10, side), vec3(x, 0.05, side), vec3(x, 0.05, c.z)].map(|p| p + FLOOR), Glow::Beam, a * blaze));
+            }
+        }
+        // Blütenblätter und Laub wehen an der Figur vorbei
+        for k in 0..120 {
+            let u = |n: i32| unit(hash(k, n, 67));
+            let s = t - 2.3 - 4.4 * u(1);
+            if !(0.0..3.4).contains(&s) {
+                continue;
+            }
+            let (push, a) = (0.75 + 0.8 * u(2), s * (1.5 + 1.5 * u(3)) + 9.0 * u(4));
+            let y = (0.45 + 1.35 * u(5) + 0.10 * (a * 1.3).sin() - 0.05 * s * s).max(0.03);
+            let at = vec3(c.x + 0.30 + push * s, y, c.z + (u(6) - 0.5) * (0.9 + 0.55 * s) + 0.16 * a.sin());
+            let (q, size) = (Quat::from_rotation_y(a * 1.7) * Quat::from_rotation_x(a * 2.3), (0.014 + 0.012 * u(7)) * smooth(0.0, 0.3, s) * smooth(3.4, 2.8, s));
+            let (i, j) = (q * Vec3::X * size * 1.5, q * Vec3::Y * size);
+            out.push(([at - i + j, at + i + j, at + i - j, at - i - j].map(|p| p + FLOOR), [Glow::Petal, Glow::Petal, Glow::Sun, Glow::Leaf][k as usize % 4], 1.1));
+        }
+    }
+
     /// Selbst leuchtende Flächen: Ecken, Farbe, Deckkraft.
     pub fn glows(&self, time: f32) -> Vec<([Vec3; 4], Glow, f32)> {
         let mut out = Vec::new();
@@ -419,6 +536,7 @@ impl Den {
             let (w, l) = (0.0065 + 0.004 * unit(h >> 3), 0.022 + 0.05 * unit(h >> 14));
             out.push(([vec3(x - w, y + l, -2.585), vec3(x + w, y + l, -2.585), vec3(x + w, y, -2.585), vec3(x - w, y, -2.585)].map(|p| p + FLOOR), Glow::Rain, 0.9));
         }
+        self.shine(&mut out);
         let c = CLOSET.0;
         let quad = |a: Vec3, b: Vec3, up: f32| [a + Vec3::Y * up, b + Vec3::Y * up, b, a].map(|p| p + FLOOR);
         if self.closet > 0.01 {
@@ -431,6 +549,21 @@ impl Den {
             for k in 0..5 {
                 let (z, h) = (r + 0.16 + k as f32 * 0.24, 0.10 + 0.09 * ((k * 3) % 4) as f32);
                 out.push((quad(vec3(x + 0.01, 0.70, z + 0.17), vec3(x + 0.01, 0.70, z - 0.17), h), Glow::Leaf, 1.1));
+            }
+            // Wolken, ein Baum und Blumen auf der Wiese
+            for (z, y, w, h) in [(-0.34, 1.60, 0.17, 0.07), (-0.28, 1.66, 0.09, 0.06), (0.12, 1.26, 0.15, 0.06), (0.18, 1.31, 0.08, 0.05)] {
+                let z = c.z + z + 0.02 * (time * 0.4).sin();
+                out.push((quad(vec3(x + 0.008, y, z + w), vec3(x + 0.008, y, z - w), h), Glow::Pale, 1.1));
+            }
+            out.push((quad(vec3(x + 0.03, 0.62, c.z - 0.24), vec3(x + 0.03, 0.62, c.z - 0.30), 0.44), Glow::Bark, 1.1));
+            for (z, y, w, h) in [(-0.27, 0.98, 0.22, 0.20), (-0.27, 1.10, 0.14, 0.18)] {
+                out.push((quad(vec3(x + 0.035, y, c.z + z + w), vec3(x + 0.035, y, c.z + z - w), h), Glow::Leaf, 1.1));
+            }
+            for k in 0..22 {
+                let u = |n: i32| unit(hash(k, n, 83));
+                let (z, y) = (c.z + (u(1) * 2.0 - 1.0) * 0.60, 0.14 + 0.50 * u(2));
+                let r = 0.022 - 0.018 * (y - 0.14);
+                out.push((quad(vec3(x + 0.04, y, z + r), vec3(x + 0.04, y, z - r), 2.0 * r), [Glow::Petal, Glow::Sun, Glow::Pale][k as usize % 3], 1.1));
             }
             out.push((quad(vec3(x + 0.01, 1.52, c.z + 0.36), vec3(x + 0.01, 1.52, c.z + 0.10), 0.26), Glow::Sun, 1.1));
             // Lichtschein auf dem Boden davor
@@ -465,6 +598,10 @@ pub enum Glow {
     /// Lampenlicht und Regen im grauen Zimmer
     Pale,
     Rain,
+    Petal,
+    Bark,
+    /// Durchscheinendes Licht: erst Ecken 0 und 3, dort ist es am hellsten
+    Beam,
 }
 
 const PAPER: Vec3 = vec3(0.50, 0.52, 0.49);
@@ -784,7 +921,7 @@ mod tests {
             wait(g, 1, Pad { cycle: 1, ..Default::default() });
         }
         assert_eq!(g.den.now, Some(t));
-        assert!(!g.den.offer().is_empty());
+        assert!(!g.den.offer().is_empty() || (t == Thing::Closet && g.den.opened));
         wait(g, 2, Pad { act: true, ..Default::default() });
         wait(g, 2, Pad::default());
     }
@@ -851,10 +988,17 @@ mod tests {
         g.den.spell.text.clear();
         word(&mut g, "Sesam öffne dich");
         assert!(!g.den.reading);
+        // Zwischenszene: erst nur Licht im Spalt, dann gehen die Türen langsam auf
         wait(&mut g, 100, Pad::default());
+        assert!(g.den.show.is_some() && g.den.closet == 0.0 && g.den.offer().is_empty());
+        wait(&mut g, 160, Pad { mv: vec2(1.0, 0.0), ..Default::default() });
         assert!((0.1..0.5).contains(&g.den.closet), "die Türen gehen langsam auf");
-        wait(&mut g, 500, Pad::default());
-        assert!(g.den.closet == 1.0);
+        for _ in 0..700 {
+            wait(&mut g, 1, Pad::default());
+            let (lo, hi) = (FLOOR - vec3(ROOM.x, 0.0, ROOM.z), FLOOR + ROOM);
+            assert!(g.cam.eye.cmpgt(lo).all() && g.cam.eye.cmplt(hi).all(), "Kamera außerhalb: {}", g.cam.eye);
+        }
+        assert!(g.den.show.is_none() && g.den.closet == 1.0);
         assert!(g.home);
         touch(&mut g, Thing::Closet);
         wait(&mut g, 120, Pad::default());
@@ -867,6 +1011,39 @@ mod tests {
         touch(&mut g, Thing::Closet);
         wait(&mut g, 120, Pad::default());
         assert!(!g.home && g.player.pos.distance(was) < 0.6);
+    }
+
+    /// Die Zwischenszene lässt sich überspringen, danach steht der Schrank offen.
+    #[test]
+    fn the_reveal_can_be_skipped() {
+        let mut g = Game::new(3);
+        g.enter_den(true);
+        g.den.unlock(&mut g.sports);
+        wait(&mut g, 90, Pad::default());
+        assert!(g.den.show.is_some());
+        wait(&mut g, 1, Pad { jump: true, ..Default::default() });
+        wait(&mut g, 2, Pad::default());
+        assert!(g.home && g.den.show.is_none() && g.den.closet == 1.0);
+        // Stehen bleiben führt nicht hinaus, einfach weiterlaufen schon, ganz ohne Taste
+        wait(&mut g, 240, Pad::default());
+        assert!(g.home && g.den.offer().is_empty());
+        wait(&mut g, 240, Pad { mv: vec2(0.0, -1.0), ..Default::default() });
+        assert!(!g.home, "{}", g.player.pos - FLOOR);
+    }
+
+    /// Ein geschlossener Schrank lässt niemanden durch, und wer von draußen kommt, läuft nicht gleich wieder hinaus.
+    #[test]
+    fn only_the_open_closet_lets_you_through() {
+        let mut g = Game::new(3);
+        g.enter_den(true);
+        g.player.pos = FLOOR + vec3(-1.25, 0.0, CLOSET.0.z);
+        g.player.face = vec2(-1.0, 0.0);
+        g.cam.yaw = g.player.face.x.atan2(-g.player.face.y);
+        wait(&mut g, 300, Pad { mv: vec2(0.0, -1.0), ..Default::default() });
+        assert!(g.home);
+        g.enter_den(false);
+        wait(&mut g, 300, Pad { mv: vec2(0.0, -1.0), ..Default::default() });
+        assert!(g.home);
     }
 
     #[test]

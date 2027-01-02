@@ -98,9 +98,9 @@ pub fn find(w: &World) -> Vec<Plug> {
             known.extend(&rough);
             let special = |c: &IVec2| {
                 let p = c.as_vec2() * 4.0;
-                [q.boat, q.tower].iter().any(|s| flat(s.pos).distance(p) < 24.0) || w.river.as_ref().is_some_and(|r| r.off(p) < 12.0) || w.canal.as_ref().is_some_and(|c| c.off(p) < 7.0) || w.deep.is_some_and(|d| d.off(p) < 5.0)
+                [q.boat, q.tower].iter().any(|s| flat(s.pos).distance(p) < 24.0) || w.river.as_ref().is_some_and(|r| r.off(p) < 12.0) || w.canal.as_ref().is_some_and(|c| c.off(p) < 7.0) || w.deep.is_some_and(|d| d.off(p) < 5.0) || w.grove.as_ref().is_some_and(|g| g.off(p) < 10.0) || w.village.as_ref().is_some_and(|v| v.off(p) < 6.0)
             };
-            if !whole || rough.len() < 9 || rough.iter().any(special) {
+            if !whole || rough.len() < 9 || !w.may(p, false) || rough.iter().any(special) {
                 continue;
             }
             let mut memo = HashMap::new();

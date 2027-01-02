@@ -6,6 +6,7 @@ mod bird;
 mod canopy;
 mod cherry;
 mod cans;
+mod dragon;
 mod drive;
 mod fireworks;
 mod game;
@@ -20,8 +21,10 @@ mod parkour;
 mod pal;
 mod geode;
 mod grotto;
+mod grove;
 mod hero;
 mod fishing;
+mod folk;
 mod fun;
 mod fungus;
 mod input;
@@ -36,6 +39,7 @@ mod models;
 mod milk;
 mod minigolf;
 mod mountain;
+mod moon;
 mod music;
 mod paint;
 mod park;
@@ -68,6 +72,9 @@ mod vine;
 mod wild;
 mod spine;
 mod abyss;
+mod sea;
+mod village;
+mod version;
 mod ants;
 mod fauna;
 mod glow;
@@ -259,6 +266,20 @@ fn signs(c: &mut Canvas, g: &Game) {
     if let Some(c) = &g.things.canal && let Some((q, _)) = c.portals().into_iter().min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p))).filter(|q| q.0.distance(p) < 90.0) {
         list.push(("FLUSSTUNNEL", q + Vec3::Y * 4.6, false));
     }
+    if let Some(q) = g.world.grove.as_ref().filter(|q| q.off(vec2(p.x, p.z)) > 0.0) {
+        list.push(("URWALD", q.spot.pos + Vec3::Y * 9.0, s.wooded));
+    } else if let Some(q) = g.world.grove.as_ref().map(|q| q.hut()).filter(|q| q.pos.distance(p) > 9.0) {
+        list.push(("WALDHÜTTE", q.pos + Vec3::Y * 6.2, s.returned));
+    }
+    if let Some(q) = g.world.village.as_ref().filter(|q| q.off(vec2(p.x, p.z)) < if s.sunken { 120.0 } else { 45.0 } && p.y > world::WATER - 2.0) {
+        list.push((if s.sunken { "VERSUNKENES DORF" } else { "KIRCHTURM IM SEE" }, vec3(q.church.pos.x, world::WATER + 9.0, q.church.pos.z), s.sunken));
+    }
+    if let Some(q) = g.things.flag.filter(|q| q.distance(p) < 45.0) {
+        list.push(("FLAGGE", q + Vec3::Y * 2.9, false));
+    }
+    if let Some(q) = g.things.crag.filter(|q| q.pos.distance(p) < if s.mooned { 130.0 } else { 40.0 }) {
+        list.push((if s.mooned { "WEG ZUM MOND" } else { "FELSSPALT" }, q.pos + Vec3::Y * 4.2, s.mooned));
+    }
     if let Some(q) = g.things.cherry.as_ref().filter(|q| q.pos.distance(p) < 60.0) {
         list.push(("KIRSCHBAUM", q.pos + Vec3::Y * 6.0, s.cherries > 0));
     }
@@ -443,7 +464,17 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         return;
     }
     if let Some(q) = &g.title {
-        title::draw(c, q.row, pad);
+        title::draw(c, q.row, version::news(), pad);
+        return;
+    }
+    if g.home && g.under().is_none() && !paused && let Some(t) = g.den.show {
+        // Zwischenszene im Kinoformat
+        let bar = c.h / 9;
+        c.rect(0, 0, c.w, bar, [8, 8, 12]);
+        c.rect(0, c.h - bar, c.w, bar, [8, 8, 12]);
+        if t > 1.5 {
+            c.text_center(c.h - bar / 2 - 3, 1, if pad { "A: ÜBERSPRINGEN" } else { "LEERTASTE: ÜBERSPRINGEN" }, [168, 172, 182]);
+        }
         return;
     }
     if !g.home {
@@ -501,7 +532,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         } else if g.sports.bangers > 0 && g.sports.matches == 0 && g.things.pat_near(p, face).is_some() {
             c.text_center(c.h - 90, 1, "FÜR DEN BÖLLER FEHLEN DIR ZÜNDHÖLZER.", WHITE);
         }
-        if let Some(t) = vine::hint(g).or_else(|| milk::hint(g)).or_else(|| cherry::hint(g)).or_else(|| plug::hint(g)).or_else(|| rope::hint(g)).or_else(|| sub::hint(g)).or_else(|| glow::hint(g)).or_else(|| ants::hint(g)).or_else(|| range::hint(g)) {
+        if let Some(t) = vine::hint(g).or_else(|| milk::hint(g)).or_else(|| cherry::hint(g)).or_else(|| plug::hint(g)).or_else(|| rope::hint(g)).or_else(|| sub::hint(g)).or_else(|| glow::hint(g)).or_else(|| ants::hint(g)).or_else(|| range::hint(g)).or_else(|| grove::hint(g)).or_else(|| moon::hint(g)) {
             c.text_center(c.h - 90, 1, t, WHITE);
         }
         if let Some(f) = g.things.forest.as_ref().filter(|f| f.floor(p) == Some(0) && f.sill(p, face).is_none() && !matches!(g.sports.act, sports::Act::Bomb { .. })) {
@@ -518,8 +549,10 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
             Some(false) => c.text_center(c.h - 30, 1, "WARTE, BIS EINER ANBEISST", WHITE),
             None => {}
         }
-        if g.player.carpet {
+        if g.player.carpet || (g.player.magic(fungus::Magic::Dragon) && g.player.state == player::State::Fly) {
             c.text_center(c.h - 13, 1, if pad { "A HALTEN: STEIGEN   B HALTEN: SINKEN UND LANDEN" } else { "LEERTASTE HALTEN: STEIGEN   C HALTEN: LANDEN" }, WHITE);
+        } else if g.player.magic(fungus::Magic::Dragon) {
+            c.text_center(c.h - 13, 1, if pad { "A HALTEN: ABHEBEN   X HALTEN: FEUER" } else { "LEERTASTE HALTEN: ABHEBEN   F HALTEN: FEUER" }, WHITE);
         } else if g.player.flight > 0.0 {
             // Restliche Flugzeit
             let (x, k) = (c.w / 2 - 50, (g.player.flight / if g.player.bird { bird::TIME } else { sports::FLIGHT }).min(1.0));
@@ -530,7 +563,7 @@ fn hud(c: &mut Canvas, g: &Game, show_signs: bool, paused: bool, title: bool, pa
         if let Some(t) = g.player.trip {
             // Restliche Wirkung des Pilzes
             let (x, k) = (c.w / 2 - 50, t.left / t.kind.time());
-            let y = if g.player.flight > 0.0 { 26 } else { 8 };
+            let y = if g.player.flight > 0.0 && t.kind != fungus::Magic::Dragon { 26 } else { 8 };
             c.text_center(y, 1, t.kind.name(), WHITE);
             c.rect(x - 1, y + 8, 102, 6, [24, 26, 44]);
             c.rect(x, y + 9, (100.0 * k).ceil() as i32, 4, [250, 120, 200]);
@@ -739,6 +772,15 @@ async fn main() {
     game.player.girl = set.girl;
     if std::env::var("PIXEL_BENCH").is_err() {
         game.open_title();
+        version::ask();
+    }
+    // PIXEL_BENCH=wald misst im Urwald statt am Start
+    if std::env::var("PIXEL_BENCH").is_ok_and(|v| v == "wald") && let Some(q) = &game.world.grove {
+        let p = q.at(vec2(3.0, -38.0));
+        game.player.pos = vec3(p.x, game.world.height(p.x, p.y) + 0.2, p.y);
+        let d = q.spot.dir;
+        game.cam.yaw = d.x.atan2(-d.y);
+        game.stream(usize::MAX);
     }
     if set.full {
         set_fullscreen(true);
@@ -752,6 +794,8 @@ async fn main() {
     // Aufgeschlagene Hilfeseite; solange sie offen ist, ruht das Spiel
     let mut page: Option<usize> = None;
     let mut last_page = 0;
+    // Seite mit der Versionsnummer, nur von der Hauptseite aus
+    let mut info = false;
     // Eingeschaltete Spielekonsole; die Welt ruht derweil
     let mut console: Option<arcade::Console> = None;
     game.stream(usize::MAX);
@@ -770,7 +814,7 @@ async fn main() {
         turn *= speed;
         let typing = game.writing();
         let typed: Vec<char> = std::iter::from_fn(get_char_pressed).collect();
-        let was_open = typing || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
+        let was_open = typing || info || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         let leave = controls.back || controls.pause || is_key_pressed(KeyCode::Escape) || is_mouse_button_pressed(MouseButton::Left);
         if let Some(q) = &mut console {
             if controls.back || controls.pause || is_key_pressed(KeyCode::Escape) {
@@ -804,6 +848,11 @@ async fn main() {
             if controls.back || key(&[KeyCode::Escape]) {
                 game.fold();
             }
+        } else if info {
+            if controls.confirm || controls.west {
+                version::visit();
+            }
+            info = !leave;
         } else if let Some(k) = bag {
             let k = inventory::step(k, if controls.bag { 0 } else { controls.leaf }, controls.line);
             let tool = inventory::TOOLS[k];
@@ -860,7 +909,7 @@ async fn main() {
         } else if controls.bag && !paused && game.title.is_none() {
             bag = inventory::TOOLS.iter().position(|t| *t == game.sports.tool);
         }
-        let open = (typing && game.writing()) || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
+        let open = (typing && game.writing()) || info || page.is_some() || row.is_some() || bag.is_some() || console.is_some();
         if was_open && !open {
             controls.hush();
         }
@@ -904,6 +953,10 @@ async fn main() {
                     title::CHOOSE => game.choose(),
                     title::SETUP => row = Some(0),
                     title::HELP => page = Some(last_page),
+                    title::INFO => {
+                        info = true;
+                        version::ask();
+                    }
                     _ => break,
                 }
                 // Derselbe Tastendruck soll dort nichts auslösen
@@ -1018,6 +1071,7 @@ async fn main() {
             _ if let Some(q) = &mut console => q.draw(&mut overlay, controls.has_pad()),
             _ if bag.is_some() => inventory::draw(&mut overlay, &game.sports, bag.unwrap_or(0), controls.has_pad()),
             _ if row.is_some() => setup::draw(&mut overlay, &set, (row.unwrap_or(0), sure), controls.has_pad(), setup::clock()),
+            _ if info => version::draw(&mut overlay, version::news(), controls.has_pad()),
             Some(n) => help::draw(&mut overlay, n, controls.has_pad()),
             None => hud(&mut overlay, &game, set.signs, paused, hint > 9.5 && !game.home, controls.has_pad()),
         }

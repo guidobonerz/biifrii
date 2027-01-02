@@ -1,6 +1,6 @@
 //! Fische in den Seen, Holzscheite und Feuerstellen.
 
-use crate::models::Model;
+use crate::models::{Item, Model};
 use crate::things::flat;
 use crate::world::{World, hash, unit};
 use macroquad::math::{Quat, Vec2, Vec3, vec2, vec3};
@@ -13,6 +13,7 @@ pub struct Fish {
     pub t: f32,
     /// Zappelt an der Harpune.
     pub hooked: bool,
+    pub sort: Sort,
     speed: f32,
     /// Schwanzschlag: Phase und Stärke 0..1
     pub phase: f32,
@@ -27,10 +28,67 @@ pub struct Fish {
     level: f32,
 }
 
+/// Fischarten; die Reihenfolge ist die der Modelle beim Zeichnen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Sort {
+    Perch,
+    Carp,
+    Rudd,
+    Trout,
+    Tang,
+    Clown,
+}
+
+impl Sort {
+    pub const ITEMS: [Item; 6] = [Item::Perch, Item::Carp, Item::Rudd, Item::Trout, Item::Tang, Item::Clown];
+
+    /// Forellen mögen fließendes, kaltes Wasser: Fluss und Bergsee gehören ihnen und den Karpfen kaum.
+    fn pick(w: &World, at: Vec2, id: u32) -> Self {
+        let cold = w.river.as_ref().is_some_and(|r| r.off(at) < 6.0) || w.water(at.x, at.y) > crate::world::WATER + 0.5;
+        match id % 6 {
+            0 | 3 if w.salty(at) => Sort::Clown,
+            _ if w.salty(at) => Sort::Tang,
+            k if cold => if k == 0 { Sort::Rudd } else { Sort::Trout },
+            0 | 3 => Sort::Carp,
+            1 | 4 => Sort::Rudd,
+            2 => Sort::Trout,
+            _ => Sort::Perch,
+        }
+    }
+}
+
+/// Rotfeder: hoher goldener Körper mit roten Flossen. Forelle: schlank, rosa Seitenstreifen, dunkle Tupfen.
+pub fn model(trout: bool) -> Model {
+    let mut m = crate::models::item(Item::Perch);
+    for q in &mut m.v {
+        let p = q.pos;
+        let fin = q.color.x > 0.9 && q.color.y < 0.5;
+        let eye = p.x.abs() > 0.027 && (0.12..0.18).contains(&p.z) && p.y > 0.0 && (q.color.max_element() > 0.99 || q.color.max_element() < 0.2);
+        if !eye {
+            q.color = match (trout, fin) {
+                (false, true) => vec3(0.95, 0.20, 0.12),
+                (false, _) => if p.y > 0.055 { vec3(0.50, 0.52, 0.24) } else if p.y < -0.05 { vec3(0.97, 0.94, 0.82) } else { vec3(0.90, 0.78, 0.42) },
+                (true, true) => vec3(0.66, 0.50, 0.30),
+                (true, _) => if p.y > 0.035 { vec3(0.34, 0.40, 0.22) } else if p.y > -0.035 { vec3(0.94, 0.52, 0.50) } else { vec3(0.94, 0.92, 0.80) },
+            };
+        }
+        q.pos *= if trout { vec3(0.95, 0.80, 1.12) } else { vec3(1.0, 1.14, 0.96) };
+    }
+    if trout {
+        for (k, s) in (0..9).flat_map(|k| [-1.0f32, 1.0].map(|s| (k, s))) {
+            let (z, y) = (0.135 - 0.034 * k as f32, 0.034 + 0.020 * (k % 3) as f32);
+            // Auf der Körperoberfläche, also auf dem Ellipsoid
+            let x = 0.052 * (1.0 - (y / 0.084).powi(2) - ((z - 0.022) / 0.235).powi(2)).max(0.02).sqrt();
+            m.gem(vec3(x * s, y, z), Vec3::X * 0.004, Vec3::Y * 0.009, Vec3::Z * 0.009, vec3(0.13, 0.13, 0.10));
+        }
+    }
+    m
+}
+
 impl Fish {
-    /// Karpfen ziehen allein am Grund entlang, Barsche im Schwarm.
+    /// Karpfen und Clownfische ziehen allein am Grund entlang, die übrigen im Schwarm.
     pub fn carp(&self) -> bool {
-        self.id.is_multiple_of(3)
+        matches!(self.sort, Sort::Carp | Sort::Clown)
     }
 
     /// Richtung des Körpers samt Nicken und Schräglage.
@@ -155,16 +213,26 @@ impl Shoal {
             .min_by(|a, b| score(a).total_cmp(&score(b)))
     }
 
-    fn hatch(&mut self, pos: Vec3, r: u32) {
+    fn hatch(&mut self, w: &World, pos: Vec3, r: u32) {
         self.next_id += 1;
-        self.fish.push(Fish { id: self.next_id, pos, yaw: (r % 628) as f32 / 100.0, t: 0.0, hooked: false, speed: 0.8, phase: unit(r) * TAU, beat: 0.5, spin: 0.0, pitch: 0.0, roll: 0.0, kick: (0.5, true), level: unit(hash(self.tick, 5, 32)) });
+        self.fish.push(Fish { id: self.next_id, pos, yaw: (r % 628) as f32 / 100.0, t: 0.0, hooked: false, sort: Sort::pick(w, flat(pos), self.next_id), speed: 0.8, phase: unit(r) * TAU, beat: 0.5, spin: 0.0, pitch: 0.0, roll: 0.0, kick: (0.5, true), level: unit(hash(self.tick, 5, 32)) });
+    }
+
+    /// Für Prüfbilder: Karpfen, Rotfeder und Forelle von der Seite.
+    pub fn show(&mut self, w: &World, at: Vec3) {
+        self.fish.clear();
+        for (k, sort) in [Sort::Carp, Sort::Rudd, Sort::Trout].into_iter().enumerate() {
+            self.hatch(w, at + vec3(0.75 * (k as f32 - 1.0), 0.0, 0.0), 0);
+            let f = self.fish.last_mut().expect("eben geschlüpft");
+            (f.sort, f.yaw, f.t) = (sort, 1.3, 1.0);
+        }
     }
 
     pub fn update(&mut self, w: &World, player: Vec3, scary: bool, baits: &[crate::bait::Bait], dt: f32) {
         use crate::bait::{SHALLOW, SMELL};
         self.tick += 1;
         // In trockenen Schluchten liegt der Boden unter dem Seespiegel, Wasser ist dort trotzdem keins
-        let bed = |x: f32, z: f32| { let (h, rim, _) = w.sample(x, z); if rim - h < 1.0 && w.surf.is_none_or(|s| flat(s.pos).distance(vec2(x, z)) > crate::surf::EVEN + 1.0) { h } else { rim.max(h) + 9.0 } };
+        let bed = |x: f32, z: f32| { let (h, rim, _) = w.sample(x, z); if rim - h < 1.0 && w.surf.is_none_or(|s| flat(s.pos).distance(vec2(x, z)) > crate::surf::EVEN + 1.0) { w.village.as_ref().and_then(|v| v.lid(vec2(x, z))).map_or(h, |y| h.max(y)) } else { rim.max(h) + 9.0 } };
         // Wird der See zu flach, sind die Fische fort
         self.fish.retain(|f| f.hooked || (flat(f.pos - player).length() < 55.0 && w.water(f.pos.x, f.pos.z) - bed(f.pos.x, f.pos.z) > if baits.is_empty() { 0.8 } else { SHALLOW - 0.15 }));
         // Futter lockt von weiter draußen welche an
@@ -172,7 +240,7 @@ impl Shoal {
             let r = hash(self.tick, 8, 35);
             let q = flat(b.pos) + Vec2::from_angle(unit(r) * TAU) * (3.5 + 5.0 * unit(r >> 9));
             if w.water(q.x, q.y) - bed(q.x, q.y) > 1.25 {
-                self.hatch(vec3(q.x, w.height(q.x, q.y) + 0.45, q.y), r);
+                self.hatch(w, vec3(q.x, w.height(q.x, q.y) + 0.45, q.y), r);
             }
         }
         if self.tick % 12 == 0 && self.fish.len() < MANY {
@@ -184,11 +252,11 @@ impl Shoal {
             if h < w.water(q.x, q.y) - 1.5 {
                 let h = h.max(w.water(q.x, q.y) - 7.0);
                 let y = h + 0.5 + (w.water(q.x, q.y) - 0.6 - h - 0.5) * ((r >> 7) % 100) as f32 / 100.0;
-                self.hatch(vec3(q.x, y, q.y), r);
+                self.hatch(w, vec3(q.x, y, q.y), r);
             }
         }
         let head = |yaw: f32| vec2(yaw.sin(), yaw.cos());
-        let others: Vec<(u32, Vec3, Vec2, bool)> = self.fish.iter().filter(|f| !f.hooked).map(|f| (f.id, f.pos, head(f.yaw), f.carp())).collect();
+        let others: Vec<(u32, Vec3, Vec2, Sort)> = self.fish.iter().filter(|f| !f.hooked).map(|f| (f.id, f.pos, head(f.yaw), f.sort)).collect();
         for f in &mut self.fish {
             f.t += dt;
             if f.hooked {
@@ -214,7 +282,7 @@ impl Shoal {
                 if l < 0.8 {
                     tight -= flat(to).normalize_or(dir) * (1.0 - l / 0.8);
                 }
-                if !carp && !other {
+                if !carp && *other == f.sort {
                     (mid, along, n) = (mid + to, along + *d, n + 1.0);
                 }
             }

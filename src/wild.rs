@@ -234,7 +234,8 @@ impl Critter {
 /// Seewasser, mindestens `deep` tief; Schluchten, Becken und abgelassene Seen zählen nicht.
 fn lake(w: &World, q: Vec2, deep: f32) -> bool {
     let (h, rim, _) = w.sample(q.x, q.y);
-    h < WATER - deep && rim - h < 1.0 && w.water(q.x, q.y) > WATER - 0.05 && w.surf.is_none_or(|s| flat(s.pos).distance(q) > crate::surf::EVEN + 2.0)
+    // Im Waldsee ist es friedlich
+    !w.wooded(q) && w.village.as_ref().is_none_or(|v| v.off(q) > 0.0) && h < WATER - deep && rim - h < 1.0 && w.water(q.x, q.y) > WATER - 0.05 && w.surf.is_none_or(|s| flat(s.pos).distance(q) > crate::surf::EVEN + 2.0)
 }
 
 impl Jaws {
@@ -256,7 +257,8 @@ impl Jaws {
     /// Ringsum genug Platz zum Kreisen?
     fn fits(self, w: &World, q: Vec2) -> bool {
         let (deep, _) = self.needs();
-        lake(w, q, deep) && (0..12).all(|k| lake(w, q + Vec2::from_angle(k as f32 * TAU / 12.0) * 3.2, deep))
+        // Das Krokodil lebt im Süßwasser, der Hai im Meer
+        w.salty(q) == (self == Jaws::Shark) && w.village.as_ref().is_none_or(|v| v.off(q) > 4.0) && lake(w, q, deep) && (0..12).all(|k| lake(w, q + Vec2::from_angle(k as f32 * TAU / 12.0) * 3.2, deep))
     }
 }
 
@@ -374,9 +376,9 @@ impl Wild {
             return;
         }
         let k = hash(self.tick as i32, p.pos.z as i32, w.seed ^ 92);
-        let kind = if (k >> 24).is_multiple_of(2) { Jaws::Croc } else { Jaws::Shark };
         let d = Vec2::from_angle(unit(k) * TAU);
         let at = flat(p.pos) + d * (12.0 + 26.0 * unit(k >> 8));
+        let kind = if w.salty(at) { Jaws::Shark } else { Jaws::Croc };
         if kind.fits(w, at) && things.frozen(vec3(at.x, WATER, at.y)).is_none() {
             self.beast = Some(Beast::new(kind, at, d.perp()));
         }
@@ -411,7 +413,7 @@ pub fn update(g: &mut Game) {
         let had = b.hunt;
         b.hunt = prey && b.gone.is_none() && b.t > DIVE && l < if had { SIGHT * 1.6 } else { SIGHT };
         if b.hunt && !had {
-            g.sports.message = Some((if b.kind == Jaws::Croc { "EIN KROKODIL! SCHNELL ANS UFER!" } else { "EIN SÜSSWASSERHAI! SCHNELL ANS UFER!" }.to_string(), 2.6));
+            g.sports.message = Some((if b.kind == Jaws::Croc { "EIN KROKODIL! SCHNELL ANS UFER!" } else { "EIN HAI! SCHNELL ANS UFER!" }.to_string(), 2.6));
             g.sports.noises.push(Noise::Plosh);
         }
         b.step(&g.world, &g.things, p, prey, DT);
@@ -742,7 +744,7 @@ mod tests {
         let mut met = Vec::new();
         for seed in 0..12 {
             let mut g = Game::new(seed);
-            let Some(q) = haunt(&g.world, Jaws::Shark) else { continue };
+            let Some(q) = haunt(&g.world, if seed % 2 == 0 { Jaws::Shark } else { Jaws::Croc }) else { continue };
             g.player.pos = vec3(q.x, WATER + 0.5, q.y);
             g.stream(usize::MAX);
             let mut wild = Wild::default();

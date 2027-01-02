@@ -69,7 +69,8 @@ pub fn start(p: &mut Player, w: &World, t: &Things, i: &Input, dt: f32) -> bool 
         return false;
     }
     let time = left(p, w, t);
-    let free = p.flow.turn.is_none() && p.gesture == Gesture::None && p.anim > 0.05;
+    // Drachen fliegen, statt Salti zu schlagen
+    let free = !p.magic(crate::fungus::Magic::Dragon) && p.flow.turn.is_none() && p.gesture == Gesture::None && p.anim > 0.05;
     let tap = i.jump && p.flight <= 0.0 && p.roll == 0.0 && p.turns == 0;
     let want = if tap { Some(Move::Front) } else if hit[0] { Some(Move::Back) } else if hit[1] { Some(Move::Side) } else { None };
     if free && time > 0.36 && want.is_some() {

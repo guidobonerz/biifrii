@@ -4,14 +4,16 @@ use crate::den::FLOOR;
 use crate::game::{Camera, DT};
 use crate::player::{Player, State};
 use crate::textures::{Canvas, Rgb};
+use crate::version::News;
 use macroquad::math::{Vec2, Vec3, vec2, vec3};
 
-pub const ROWS: [&str; 5] = ["SPIELEN", "SPIELFIGUR", "SETUP / LANGUAGE", "HILFE", "BEENDEN"];
+pub const ROWS: [&str; 6] = ["SPIELEN", "SPIELFIGUR", "SETUP / LANGUAGE", "HILFE", "INFO", "BEENDEN"];
 pub const PLAY: usize = 0;
 pub const CHOOSE: usize = 1;
 pub const SETUP: usize = 2;
 pub const HELP: usize = 3;
-pub const QUIT: usize = 4;
+pub const INFO: usize = 4;
+pub const QUIT: usize = 5;
 
 const LEFT: i32 = 28;
 const TOP: i32 = 92;
@@ -48,7 +50,7 @@ pub fn hit(x: i32, y: i32) -> Option<usize> {
     ((LEFT - 12..LEFT + 160).contains(&x) && (0..ROWS.len() as i32).contains(&k)).then_some(k as usize)
 }
 
-pub fn draw(c: &mut Canvas, row: usize, pad: bool) {
+pub fn draw(c: &mut Canvas, row: usize, news: Option<News>, pad: bool) {
     const PALE: Rgb = [206, 210, 220];
     const GOLD: Rgb = [255, 226, 96];
     c.logo(18, 4);
@@ -58,6 +60,9 @@ pub fn draw(c: &mut Canvas, row: usize, pad: bool) {
             c.text(LEFT - 12, y, 2, ">", GOLD);
         }
         c.text(LEFT, y, 2, name, if k == row { GOLD } else { PALE });
+    }
+    if let Some(News::Newer(v)) = news {
+        c.text(LEFT + 48, TOP + INFO as i32 * STEP + 3, 1, &format!("NEUE VERSION {v}"), GOLD);
     }
     c.text_center(c.h - 14, 1, if pad { "STICK: WÄHLEN   A: ÖFFNEN" } else { "PFEILE ODER MAUS: WÄHLEN   ENTER: ÖFFNEN" }, PALE);
 }

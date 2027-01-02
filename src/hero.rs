@@ -210,7 +210,7 @@ fn leaping(p: &Player) -> Pose {
         q.head.x = -0.35;
         q.hand = [vec3(0.50, 0.00, 0.26), vec3(-0.50, 0.00, 0.26)];
         q.foot = [vec3(0.68, 0.62, 0.28), vec3(-0.68, 0.62, 0.28)];
-        q.toe = [1.0; 2];
+        q.toe = [-1.25; 2];
         return q;
     }
     let mut up = Pose::STAND;
@@ -835,7 +835,7 @@ fn stunting(p: &Player) -> Pose {
         q.head.x = -0.25;
         q.hand = [vec3(0.50, 0.02, 0.30), vec3(-0.50, 0.02, 0.30)];
         q.foot = [vec3(0.66, 0.66, 0.34), vec3(-0.66, 0.66, 0.34)];
-        q.toe = [1.0; 2];
+        q.toe = [-1.25; 2];
         return q;
     }
     airborne(p)
@@ -1701,6 +1701,21 @@ impl Hero {
 mod tests {
     use super::*;
     use crate::game::{DT, Game, Pad};
+
+    /// Beim Grätschen zeigen die Fußspitzen nach oben, im Lauf wie auf dem Trampolin.
+    #[test]
+    fn toes_point_up_in_the_split() {
+        let mut p = Game::new(1).player;
+        p.flow.split = true;
+        p.stunt.split = true;
+        for q in [leaping(&p), stunting(&p)] {
+            for s in 0..2 {
+                let toe = Quat::from_rotation_x(q.toe[s]) * Vec3::Z;
+                assert!(toe.y > 0.8, "Fußspitze zeigt nach {toe}");
+                assert!(q.foot[s].x.abs() > 0.5);
+            }
+        }
+    }
 
     /// Arme und Beine behalten in jeder Haltung ihre Länge, Hände und Füße erreichen ihr Ziel.
     #[test]

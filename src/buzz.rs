@@ -59,7 +59,7 @@ pub struct Buzz {
 /// Offenes Wasser eines Sees, kein Bach und kein Becken
 fn lake(w: &World, q: Vec2) -> bool {
     let (h, rim, _) = w.sample(q.x, q.y);
-    rim - h < 0.3 && h < WATER - 0.35 && w.water(q.x, q.y) > WATER - 0.05 && !w.river.as_ref().is_some_and(|r| r.off(q) < 7.0) && w.surf.is_none_or(|s| flat(s.pos).distance(q) > crate::surf::EVEN + 2.0)
+    !w.salty(q) && rim - h < 0.3 && h < WATER - 0.35 && w.water(q.x, q.y) > WATER - 0.05 && !w.river.as_ref().is_some_and(|r| r.off(q) < 7.0) && w.surf.is_none_or(|s| flat(s.pos).distance(q) > crate::surf::EVEN + 2.0)
 }
 
 fn blooms(w: &World, p: Vec3) -> Vec<Vec3> {
@@ -366,7 +366,9 @@ mod tests {
         let mut caught = 0;
         for seed in 0..5 {
             let mut g = Game::new(seed);
-            let b = g.world.places().boat.pos;
+            // Am Badesee, denn übers Meer fliegen sie nicht
+            let b = g.world.places().tower.place(0.0, 9.0);
+            let b = vec3(b.x, WATER, b.y);
             g.player.enter(State::Swim);
             g.player.pos = b;
             g.stream(usize::MAX);

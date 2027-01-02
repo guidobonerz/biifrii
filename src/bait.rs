@@ -1,5 +1,6 @@
 //! Fischfutter und Kescher: Futter aufs Wasser streuen, warten, bis Fische kommen, einen herauskeschern.
 
+use crate::fishing::Sort;
 use crate::fishing::Shoal;
 use crate::fun::Fun;
 use crate::game::{DT, Game};
@@ -99,13 +100,13 @@ impl Sports {
                     self.noises.push(Noise::Plosh);
                     self.netted = at.zip(self.dip).is_some_and(|(a, d)| a.distance(d) < SLIP);
                     if self.netted {
-                        let carp = id.is_multiple_of(3);
+                        let sort = things.shoal.fish.iter().find(|f| f.id == id).map(|f| f.sort);
                         things.shoal.fish.retain(|f| f.id != id);
                         self.fish += 1;
                         self.scooped += 1;
                         self.points += 10;
                         self.noises.push(Noise::Found);
-                        self.message = Some((if carp { "EIN KARPFEN IM KESCHER! +10" } else { "EIN BARSCH IM KESCHER! +10" }.to_string(), 2.4));
+                        self.message = Some((match sort { Some(Sort::Clown) => "EIN CLOWNFISCH IM KESCHER! +10", Some(Sort::Tang) => "EIN DOKTORFISCH IM KESCHER! +10", Some(Sort::Carp) => "EIN KARPFEN IM KESCHER! +10", Some(Sort::Rudd) => "EINE ROTFEDER IM KESCHER! +10", Some(Sort::Trout) => "EINE FORELLE IM KESCHER! +10", _ => "EIN BARSCH IM KESCHER! +10" }.to_string(), 2.4));
                     } else {
                         self.message = Some(("ENTWISCHT! GLEICH NOCH MAL.".to_string(), 1.8));
                     }

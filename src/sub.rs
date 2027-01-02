@@ -62,7 +62,7 @@ pub fn find(w: &World) -> Option<Dock> {
     let places = w.places();
     let (mouth, _) = crate::grotto::mouth(w);
     let (boat, tower) = (flat(places.boat.pos), places.tower.place(0.0, 6.0));
-    let clear = |p: Vec2| w.deep.is_none_or(|d| d.off(p) > 4.0) && boat.distance(p) > 9.0 && tower.distance(p) > 17.0 && flat(mouth).distance(p) > 14.0 && w.river.as_ref().is_none_or(|r| r.off(p) > 9.0) && w.canal.as_ref().is_none_or(|c| c.off(p) > 9.0) && w.surf.is_none_or(|s| flat(s.pos).distance(p) > 24.0);
+    let clear = |p: Vec2| w.salty(p) && w.deep.is_none_or(|d| d.off(p) > 4.0) && boat.distance(p) > 9.0 && tower.distance(p) > 17.0 && flat(mouth).distance(p) > 14.0 && w.river.as_ref().is_none_or(|r| r.off(p) > 9.0) && w.canal.as_ref().is_none_or(|c| c.off(p) > 9.0) && w.surf.is_none_or(|s| flat(s.pos).distance(p) > 24.0);
     let ring = |p: Vec2, r: f32, n: i32| (0..n).map(move |k| p + Vec2::from_angle(k as f32 * TAU / n as f32) * r);
     let fit = |p: Vec2, deep: f32| {
         let h = bed(w, p);
